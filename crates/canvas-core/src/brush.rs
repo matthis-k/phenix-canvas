@@ -72,45 +72,79 @@ impl<B:Brush> Tool for BrushTool<B>{
         provider.validate(1,&input)?;ctx.document.insert(ctx.layer,provider.id(),1,input)?;Ok(())
     }
 }
-/// Parameter-domain tracking, independent of brush payloads or rendering.
-/// The stack contains only the retained path, not the discarded retrace.
-fn trace(guide:&CurveGuide<'_>,samples:&[PointerSample],view:Viewport,reversible:bool)->Result<(Vec<PointerSample>,f64,f64)>{
-    let first=guide.project(samples[0].position).ok_or("curve projection failed")?;
-    let mut last_t=first.parameter;let origin=last_t;let mut direction=0.;
-    let mut stack=vec![(origin,PointerSample{position:first.point,..samples[0]})];
-    let length:f64=samples.windows(2).map(|w|(w[1].position.x-w[0].position.x).hypot(w[1].position.y-w[0].position.y)).sum();
-    // Bound the dense interpolation independently of the raw event rate.
-    let step=(2./view.scale).max(length/(20000usize.saturating_sub(samples.len()).max(1) as f64));
-    for w in samples.windows(2){
+/// Retained parameter-domain traversal, independent of brush payloads.
+/// Only an unchanged input prefix may reuse this state. Reversible tracing
+/// keeps original dynamics on the retained path, not on discarded motion.
+struct TraceState {
+    raw:Vec<PointerSample>,
+    step:f64,
+    object_id:u64,
+    reversible:bool,
+    view:Viewport,
+    last_t:f64,
+    origin:f64,
+    direction:f64,
+    stack:Vec<(f64,PointerSample)>,
+}
+impl TraceState {
+    fn new(guide:&CurveGuide<'_>,first:PointerSample,view:Viewport,step:f64,reversible:bool)->Result<Self>{
+        let p=guide.project(first.position).ok_or("curve projection failed")?;
+        if !p.parameter.is_finite(){return Err("invalid curve parameter".into());}
+        Ok(Self{raw:vec![first],step,object_id:guide.object_id,reversible,view,last_t:p.parameter,origin:p.parameter,direction:0.,stack:vec![(p.parameter,PointerSample{position:p.point,..first})]})
+    }
+    fn extend(&mut self,guide:&CurveGuide<'_>,samples:&[PointerSample])->Result<()>{
+        let start=self.raw.len()-1;
+    for w in samples[start..].windows(2){
         let len=(w[1].position.x-w[0].position.x).hypot(w[1].position.y-w[0].position.y);
-        let count=(len/step).ceil().max(1.) as usize;
+        let count=(len/self.step).ceil().max(1.) as usize;
         for i in 1..=count{
             let mut s=w[0].interpolate(w[1],i as f64/count as f64);
             let p=guide.project(s.position).ok_or("curve projection failed")?;
-            let t=if guide.closed(){last_t+(p.parameter-last_t+0.5).rem_euclid(1.)-0.5}else{p.parameter};
-            last_t=t;s.position=p.point;
-            if !reversible{if stack.len()<20000{stack.push((t,s));}continue;}
-            if (t-origin).abs()<1e-9{stack.truncate(1);continue;}
-            let sign=(t-origin).signum();
-            if direction==0.||direction!=sign{stack.truncate(1);direction=sign;}
+            if !p.parameter.is_finite(){return Err("invalid curve parameter".into());}
+            let t=if guide.closed(){self.last_t+(p.parameter-self.last_t+0.5).rem_euclid(1.)-0.5}else{p.parameter};
+            self.last_t=t;s.position=p.point;
+            if !self.reversible{if self.stack.len()<20000{self.stack.push((t,s));}continue;}
+            if (t-self.origin).abs()<1e-9{self.stack.truncate(1);continue;}
+            let sign=(t-self.origin).signum();
+            if self.direction==0.||self.direction!=sign{self.stack.truncate(1);self.direction=sign;}
+            let origin=self.origin;let direction=self.direction;
             let progress=|u:f64|(u-origin)*direction;
             let target=progress(t);
-            if target>progress(stack.last().unwrap().0)+1e-9{
-                if stack.len()<20000{stack.push((t,s));}
+            if target>progress(self.stack.last().unwrap().0)+1e-9{
+                if self.stack.len()<20000{self.stack.push((t,s));}
             }else{
                 let mut removed=None;
-                while stack.len()>1&&progress(stack.last().unwrap().0)>target+1e-9{removed=stack.pop();}
+                while self.stack.len()>1&&progress(self.stack.last().unwrap().0)>target+1e-9{removed=self.stack.pop();}
                 if let Some((u,old))=removed{
-                    let (v,base)=*stack.last().unwrap();
+                    let (v,base)=*self.stack.last().unwrap();
                     if (t-v).abs()>1e-9&&(u-v).abs()>1e-9{
-                        let mut tip=base.interpolate(old,((t-v)/(u-v)).clamp(0.,1.));tip.position=guide.point_at(t);stack.push((t,tip));
+                        let mut tip=base.interpolate(old,((t-v)/(u-v)).clamp(0.,1.));tip.position=guide.point_at(t);self.stack.push((t,tip));
                     }
                 }
             }
         }
     }
-    let end=stack.last().unwrap().0;
-    Ok((stack.into_iter().map(|(_,s)|s).collect(),origin,end))
+
+        self.raw.extend_from_slice(&samples[start+1..]);Ok(())
+    }
+}
+fn trace(guide:&CurveGuide<'_>,samples:&[PointerSample],view:Viewport,reversible:bool,cache:&mut Option<TraceState>)->Result<(Vec<PointerSample>,f64,f64)>{
+    let length:f64=samples.windows(2).map(|w|(w[1].position.x-w[0].position.x).hypot(w[1].position.y-w[0].position.y)).sum();
+    if !length.is_finite(){return Err("invalid stroke length".into());}
+    let step=(2./view.scale).max(length/(20000usize.saturating_sub(samples.len()).max(1) as f64));
+    let reuse=cache.as_ref().is_some_and(|c|c.step==step&&c.view==view&&c.object_id==guide.object_id&&c.reversible==reversible&&samples.starts_with(&c.raw));
+    // The provider/curve order is stable within the uninterrupted gesture.
+    // Host invalidates the cache when the document or viewport changes.
+    if !reuse{*cache=Some(TraceState::new(guide,samples[0],view,step,reversible)?);}
+    let state=cache.as_mut().unwrap();
+    if let Err(e)=state.extend(guide,samples){*cache=None;return Err(e);}
+    let end=state.stack.last().unwrap().0;
+    Ok((state.stack.iter().map(|(_,s)|*s).collect(),state.origin,end))
+}
+#[derive(Default)]
+struct BrushPreviewState {
+    trace:Option<TraceState>,
+    brush:Option<PreviewCache>,
 }
 struct PreparedStroke {
     samples:Vec<PointerSample>,
@@ -119,7 +153,7 @@ struct PreparedStroke {
     format:MeasurementFormat,
 }
 impl<B:Brush> BrushTool<B>{
-    fn prepare(&self,raw:&[PointerSample],ctx:&ToolRead<'_>,preview:bool)->Result<Option<PreparedStroke>>{
+    fn prepare(&self,raw:&[PointerSample],ctx:&ToolRead<'_>,preview:bool,trace_state:&mut Option<TraceState>)->Result<Option<PreparedStroke>>{
         let mut settings=resolve_parameters(&self.parameters(),ctx.settings)?;
         let mut samples=document_samples(raw,ctx.view)?;
         let mut details=Presentation::default();
@@ -130,30 +164,35 @@ impl<B:Brush> BrushTool<B>{
             if let Some(guide)=ctx.nearest_curve(samples[0].position,20./ctx.view.scale)?{
                 let reversible=settings["reversible_guides"].as_bool().unwrap_or(true);
                 let moved=samples.len()>1;
-                let (projected,start,end)=trace(&guide,&samples,ctx.view,reversible)?;
+                let (projected,start,end)=trace(&guide,&samples,ctx.view,reversible,trace_state)?;
                 samples=projected;
                 if reversible&&(end-start).abs()<=1e-8&&moved{return Ok(None);}
                 if preview&&reversible&&(end-start).abs()>1e-8{
                     format=ctx.measurement_format_at(samples[0].position,radians)?;
                     guide.traversal_details(start,end,ctx.view,&mut details);
                 }
-            }else{settings["follow_guides"]=serde_json::json!(false);}
-        }
+            }else{*trace_state=None;settings["follow_guides"]=serde_json::json!(false);}
+        }else{*trace_state=None;}
         Ok(Some(PreparedStroke{samples,settings,details,format}))
     }
 }
 impl<B:Brush> GestureTool for BrushTool<B>{
     fn input(&self,samples:&[PointerSample],ctx:&ToolRead<'_>)->Result<Option<Value>>{
-        let Some(s)=self.prepare(samples,ctx,false)? else{return Ok(None);};
+        let Some(s)=self.prepare(samples,ctx,false,&mut None)? else{return Ok(None);};
         Ok(Some(self.0.build(&s.samples,&s.settings,ctx)?))
     }
     fn preview_samples(&self,ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&PreviewHistory>)->Result<GesturePreview>{
         let mut p=GesturePreview::new(ctx.view);
-        if let Some(s)=self.prepare(samples,ctx,true)?{
-            p.cache=self.0.preview_stroke(&s.samples,&s.settings,ctx,previous.and_then(|h|h.cache.as_ref()),&mut p.paths)?;
-            s.details.emit(ctx.view,s.format,&mut p.paths);
+        let cache=previous.and_then(|h|h.cache.as_ref()).and_then(|c|c.clone().downcast::<std::sync::Mutex<BrushPreviewState>>().ok())
+            .unwrap_or_else(||std::sync::Arc::new(std::sync::Mutex::new(BrushPreviewState::default())));
+        {
+            let mut state=cache.lock().map_err(|_|"poisoned brush preview cache")?;
+            if let Some(s)=self.prepare(samples,ctx,true,&mut state.trace)?{
+                state.brush=self.0.preview_stroke(&s.samples,&s.settings,ctx,state.brush.as_ref(),&mut p.paths)?;
+                s.details.emit(ctx.view,s.format,&mut p.paths);
+            }
         }
-        Ok(p)
+        p.cache=Some(cache);Ok(p)
     }
     fn preview(&self,ctx:&ToolRead<'_>,input:&Value)->Result<GesturePreview>{
         let mut p=GesturePreview::new(ctx.view);

@@ -19,11 +19,11 @@ fn main(){
                 let mut s=PointerSample::new(Point::new(200.+85.*t.cos()+t*1.5,200.+85.*t.sin()),0.5+0.45*(t*0.73).sin());
                 s.time_ms=Some(i as f64*8.);s
             }).collect();
-            let mut history:Option<PreviewHistory>=None;
+            
             let mut cold=vec![];let mut retained=vec![];let mut items=0;
             // Warm up both paths and then compare the same 32 appends.
             let warm=e.preview_incremental(tool,&samples[..n-32],None).unwrap();
-            history=Some(warm.history(n-32));
+            let mut history:Option<PreviewHistory>=Some(warm.history(n-32));
             for len in n-31..=n{
                 let now=Instant::now();let a=e.preview(tool,&samples[..len]).unwrap();cold.push(now.elapsed());
                 let now=Instant::now();let b=e.preview_incremental(tool,&samples[..len],history.as_ref()).unwrap();retained.push(now.elapsed());

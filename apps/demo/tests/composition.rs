@@ -1278,3 +1278,22 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
         assert_eq!(e.preview(tool,&samples).unwrap().paths,e.render().unwrap().groups.last().unwrap().1);
     }
 }
+
+#[test] fn incremental_guided_preview_matches_full_retrace_and_seam_crossing(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();
+    e.apply_gesture("phenix.geometry.construct.circle",0,&gesture((100.,100.),(150.,100.))).unwrap();
+    let t=canvas_ink::PENCIL;
+    e.apply(t,0,json!({"settings":{"follow_guides":true,"reversible_guides":true}})).unwrap();
+    let angles=[330.,350.,10.,40.,70.,40.,10.,350.,330.,300.,280.];
+    let samples:Vec<_>=angles.into_iter().enumerate().map(|(i,a):(_,f64)|{
+        let a=a.to_radians();let mut s=canvas_core::PointerSample::new(Point::new(100.+50.*a.cos(),100.+50.*a.sin()),0.2+i as f64*0.06);
+        s.time_ms=Some(i as f64*10.);s
+    }).collect();
+    let mut history=None;
+    for n in [1,2,3,4,5,6,7,8,9,10,11,4,9,11]{
+        let a=e.preview(t,&samples[..n]).unwrap();
+        let b=e.preview_incremental(t,&samples[..n],history.as_ref()).unwrap();
+        assert_eq!(a.paths,b.paths,"length {n}");
+        history=Some(b.history(n));
+    }
+}
