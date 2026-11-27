@@ -31,10 +31,10 @@ pub trait Brush:Send+Sync{
     fn build(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>)->Result<Value>;
     /// Preview from prepared samples. The default uses the ordinary payload
     /// codec; brushes with a typed renderer can avoid that round trip.
-    fn preview_stroke(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
+    fn preview_stroke(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>,_previous:Option<&PreviewCache>,out:&mut Vec<Primitive>)->Result<Option<PreviewCache>>{
         let payload=self.build(samples,settings,ctx)?;
         self.object_type().validate(1,&payload)?;
-        self.object_type().render(1,&payload,out)
+        self.object_type().render(1,&payload,out)?;Ok(None)
     }
 }
 pub struct BrushTool<B:Brush>(pub B);
@@ -147,10 +147,10 @@ impl<B:Brush> GestureTool for BrushTool<B>{
         let Some(s)=self.prepare(samples,ctx,false)? else{return Ok(None);};
         Ok(Some(self.0.build(&s.samples,&s.settings,ctx)?))
     }
-    fn preview_samples(&self,ctx:&ToolRead<'_>,samples:&[PointerSample],_previous:Option<&PreviewHistory>)->Result<GesturePreview>{
+    fn preview_samples(&self,ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&PreviewHistory>)->Result<GesturePreview>{
         let mut p=GesturePreview::new(ctx.view);
         if let Some(s)=self.prepare(samples,ctx,true)?{
-            self.0.preview_stroke(&s.samples,&s.settings,ctx,&mut p.paths)?;
+            p.cache=self.0.preview_stroke(&s.samples,&s.settings,ctx,previous.and_then(|h|h.cache.as_ref()),&mut p.paths)?;
             s.details.emit(ctx.view,s.format,&mut p.paths);
         }
         Ok(p)

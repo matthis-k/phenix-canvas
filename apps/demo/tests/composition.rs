@@ -719,10 +719,10 @@ impl phenix_plugin::PluginInstance for ExternalBrushPlugin{
     for i in 0..20{let x=20.+i as f64*25.;e.apply_gesture(pen,0,&gesture((x,20.),(x,70.))).unwrap();}
     let samples:Vec<_>=(0..21).map(|i|canvas_core::PointerSample::new(Point::new(10.+i as f64*25.,45.),0.5)).collect();
     let first=e.preview(eraser,&samples[..10]).unwrap();
-    let history=canvas_core::PreviewHistory{sample_count:10,hidden_objects:first.hidden_objects};
+    let history=first.history(10);
     let incremental=e.preview_incremental(eraser,&samples,Some(&history)).unwrap();
     assert_eq!(incremental.hidden_objects,e.preview(eraser,&samples).unwrap().hidden_objects);
-    let history=canvas_core::PreviewHistory{sample_count:samples.len(),hidden_objects:incremental.hidden_objects};
+    let history=incremental.history(samples.len());
     e.apply_gesture_incremental(eraser,0,&samples,Some(&history)).unwrap();assert!(e.document().objects().is_empty());
     assert!(e.undo());assert_eq!(e.document().objects().len(),20);
 }
@@ -1260,5 +1260,21 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
         let preview=e.preview(tool,&samples).unwrap();
         assert!(e.apply_gesture(tool,0,&samples).unwrap());
         assert_eq!(preview.paths,e.render().unwrap().groups.last().unwrap().1,"{tool}");
+    }
+}
+
+#[test] fn incremental_texture_matches_full_preview_during_extension_and_retraction(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();
+    let samples:Vec<_>=(0..180).map(|i|{let t=i as f64*0.10;canvas_core::PointerSample::new(Point::new(100.+t.cos()*40.,100.+t.sin()*40.),0.5+0.45*(t*0.7).sin())}).collect();
+    for tool in [canvas_ink::PENCIL,canvas_ink::GREASE_PENCIL,canvas_ink::WATERCOLOR_PENCIL]{
+        let mut history=None;
+        for n in [1,2,6,40,100,140,90,180,1,30]{
+            let inc=e.preview_incremental(tool,&samples[..n],history.as_ref()).unwrap();
+            let full=e.preview(tool,&samples[..n]).unwrap();
+            assert_eq!(inc.paths,full.paths,"{tool} length {n}");
+            history=Some(inc.history(n));
+        }
+        e.apply_gesture(tool,0,&samples).unwrap();
+        assert_eq!(e.preview(tool,&samples).unwrap().paths,e.render().unwrap().groups.last().unwrap().1);
     }
 }

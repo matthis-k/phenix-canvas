@@ -64,10 +64,10 @@ fn cubic(a:Point,b:Point,c:Point,d:Point,t:f64)->Point{
 /// Arc-length sampling of the same centerline used by the underlying ink.
 /// Grain density is independent of collinear input event count. Batches of
 /// equal-alpha dabs avoid a separate render primitive for every grain.
-pub fn render(
+pub(crate) fn render(
     texture:Texture,samples:&[Sample],segments:impl Iterator<Item=PathCommand>,
     color:Color,width:f64,width_at:impl Fn(f64)->f64,alpha_at:impl Fn(f64)->f64,
-    budget:usize,out:&mut Vec<Primitive>
+    budget:usize,mut cache:Option<&mut BandCache>,out:&mut Vec<Primitive>
 )->Result<()>{
     texture.validate()?;
     if texture.strength==0.||texture.coverage==0.{return Ok(());}
@@ -125,7 +125,7 @@ pub fn render(
         // The first band uses the original seed. Other bands use a fixed
         // seed derived from their index, not from the eventual stroke length.
         if band>0{local.seed^=band.wrapping_mul(0x9e3779b97f4a7c15);}
-        render_band(local,&chunk,color,width,grain,max_width,&width_at,&alpha_at,out)?;
+        render_band(local,&chunk,color,grain,max_width,&width_at,&alpha_at,if band==0{cache.take()}else{None},out)?;
         if end>=total||index+1>=polyline.len(){break;}
         start_sample=*chunk.last().unwrap();start=end;remaining=remaining.saturating_sub(stations*lanes);
         if remaining<MAX_LANES*4{
@@ -133,7 +133,7 @@ pub fn render(
             // preserve all already rendered bands and cover the remaining tail.
             let mut tail=vec![start_sample];tail.extend_from_slice(&polyline[index+1..]);
             let grain=grain.max((total-start)/(0.75*32.));
-            render_band(local,&tail,color,width,grain,max_width,&width_at,&alpha_at,out)?;
+            render_band(local,&tail,color,grain,max_width,&width_at,&alpha_at,None,out)?;
             break;
         }
         grain*=4.;band+=1;
@@ -141,20 +141,26 @@ pub fn render(
     Ok(())
 }
 fn distance_between(a:Point,b:Point)->f64{distance(a,b)}
-fn render_band(
-    texture:Texture,polyline:&[Sample],color:Color,width:f64,grain:f64,contact_width:f64,
-    width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,out:&mut Vec<Primitive>
-)->Result<()>{
-    let first=&polyline[0];
-    let total:f64=polyline.windows(2).map(|w|distance(w[0].position,w[1].position)).sum();
-    let step=grain*0.75;
-    let _=width;
-    let mut buckets:[[Vec<PathCommand>;LEVELS];SIZES]=std::array::from_fn(|_|std::array::from_fn(|_|vec![]));
-    let mut station=0usize;
-    // Pigment is a device- and renderer-independent spatial representation.
-    // Each site stores optical coverage, not a time-integrated brush opacity.
-    let mut pigment=std::collections::BTreeMap::<(i64,i64),PigmentDab>::new();
-    let mut emit=|sample:Sample,dx:f64,dy:f64|{
+/// Per-edge checkpoints retain exactly the same station schedule as full
+/// rendering. A changed tail rolls back contributions in reverse order,
+/// including pigment deposited onto earlier parts of the stroke.
+#[derive(Clone,Copy)]
+struct Checkpoint{station:usize,traveled:f64,next:f64,journal:usize}
+enum Change{Pigment((i64,i64),Option<PigmentDab>),Bucket(usize,usize)}
+pub(crate) struct BandCache{
+    polyline:Vec<Sample>,
+    checkpoints:Vec<Checkpoint>,
+    journal:Vec<Change>,
+    station:usize,traveled:f64,next:f64,
+    buckets:[[Vec<PathCommand>;LEVELS];SIZES],
+    pigment:std::collections::BTreeMap<(i64,i64),PigmentDab>,
+    dot:bool,
+}
+impl Default for BandCache{
+    fn default()->Self{Self{polyline:vec![],checkpoints:vec![],journal:vec![],station:0,traveled:0.,next:0.,buckets:std::array::from_fn(|_|std::array::from_fn(|_|vec![])),pigment:Default::default(),dot:false}}
+}
+impl BandCache{
+    fn deposit(&mut self,texture:Texture,grain:f64,sample:Sample,dx:f64,dy:f64,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,journal:bool){
         let p=sample.position;let pressure=sample.pressure;
         let inclination=sample.tilt.map_or(0.,|t|t.inclination.sin());
         let side=1.+texture.tilt_gain*inclination.powi(2);
@@ -171,7 +177,7 @@ fn render_band(
         let probability=texture.coverage*(0.10+0.90*pressure.sqrt());
         let pressure_alpha=alpha_at(pressure)*texture.strength/side.sqrt();
         for lane in 0..lanes{
-            let seed=texture.seed ^ (station as u64).wrapping_mul(0xd6e8feb86659fd93) ^ (lane as u64).wrapping_mul(0xa0761d6478bd642f);
+            let seed=texture.seed ^ (self.station as u64).wrapping_mul(0xd6e8feb86659fd93) ^ (lane as u64).wrapping_mul(0xa0761d6478bd642f);
             let transverse=2.*((lane as f64+unit(seed))/lanes as f64)-1.;
             // Pressure recruits more paper contact sites; no time input.
             let offset=transverse*radius;
@@ -196,38 +202,79 @@ fn render_band(
                 let site=((q.x/spacing).floor() as i64,(q.y/spacing).floor() as i64);
                 let site_seed=(site.0 as u64).wrapping_mul(0x9e3779b97f4a7c15)^(site.1 as u64).wrapping_mul(0xd6e8feb86659fd93);
                 let center=Point::new((site.0 as f64+0.2+0.6*unit(site_seed))*spacing,(site.1 as f64+0.2+0.6*unit(site_seed^0x8ebc6af09c88c6e3))*spacing);
-                let entry=pigment.entry(site).or_insert(PigmentDab{position:center,size,alpha:0.});
+                if journal{self.journal.push(Change::Pigment(site,self.pigment.get(&site).copied()));}
+                let entry=self.pigment.entry(site).or_insert(PigmentDab{position:center,size,alpha:0.});
                 entry.size=entry.size.max(size);
                 entry.alpha=accumulate(entry.alpha,alpha,texture.accumulation);
-            }else{emit_dab(&mut buckets,PigmentDab{position:q,size,alpha});}
+            }else{
+                if level>0{
+                    let level=level.min(LEVELS)-1;
+                    if journal{self.journal.push(Change::Bucket(size-1,level));}
+                    emit_dab(&mut self.buckets,PigmentDab{position:q,size,alpha});
+                }
+            }
         }
-        station+=1;
-    };
-    let mut traveled=0.;
-    let mut next=0.;
-    if total==0.{emit(*first,1.,0.);}
-    else{
-        for pair in polyline.windows(2){
-            let a=pair[0];let b=pair[1];
-            let len=distance(a.position,b.position);
+        self.station+=1;
+    }
+    fn rollback(&mut self,edges:usize){
+        if let Some(c)=self.checkpoints.get(edges).copied(){
+            while self.journal.len()>c.journal{
+                match self.journal.pop().unwrap(){
+                    Change::Pigment(site,old)=>{if let Some(old)=old{self.pigment.insert(site,old);}else{self.pigment.remove(&site);}}
+                    Change::Bucket(size,level)=>{let b=&mut self.buckets[size][level];b.truncate(b.len()-2);}
+                }
+            }
+            self.station=c.station;self.traveled=c.traveled;self.next=c.next;
+            self.checkpoints.truncate(edges);
+        }
+    }
+    fn update(&mut self,texture:Texture,polyline:&[Sample],grain:f64,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,journal:bool){
+        let total:f64=polyline.windows(2).map(|w|distance(w[0].position,w[1].position)).sum();
+        if total==0.{
+            if !self.dot||self.polyline.first()!=polyline.first(){
+                *self=Self::default();self.deposit(texture,grain,polyline[0],1.,0.,width_at,alpha_at,false);self.dot=true;
+            }
+            self.polyline.clear();self.polyline.extend_from_slice(polyline);return;
+        }
+        if self.dot{*self=Self::default();}
+        let shared=self.polyline.iter().zip(polyline).take_while(|(a,b)|a==b).count();
+        let edges=shared.saturating_sub(1);
+        self.rollback(edges);
+        for pair in polyline[edges..].windows(2){
+            self.checkpoints.push(Checkpoint{station:self.station,traveled:self.traveled,next:self.next,journal:self.journal.len()});
+            let a=pair[0];let b=pair[1];let len=distance(a.position,b.position);
             if len<=0.{continue;}
             let dx=(b.position.x-a.position.x)/len;let dy=(b.position.y-a.position.y)/len;
-            while next<=traveled+len&&next<=total{
-                let t=((next-traveled)/len).clamp(0.,1.);
-                emit(a.interpolate(b,t),dx,dy);
-                next+=step;
+            while self.next<=self.traveled+len&&self.next<=total{
+                let t=((self.next-self.traveled)/len).clamp(0.,1.);
+                self.deposit(texture,grain,a.interpolate(b,t),dx,dy,width_at,alpha_at,journal);
+                self.next+=grain*0.75;
             }
-            traveled+=len;
+            self.traveled+=len;
+        }
+        self.polyline.truncate(shared);self.polyline.extend_from_slice(&polyline[shared..]);
+    }
+    fn emit(&self,color:Color,grain:f64,contact_width:f64,out:&mut Vec<Primitive>){
+        let mut buckets=self.buckets.clone();
+        for &dab in self.pigment.values(){emit_dab(&mut buckets,dab);}
+        for (size,levels) in buckets.into_iter().enumerate(){
+            for (i,commands) in levels.into_iter().enumerate(){
+                if !commands.is_empty(){
+                    out.push(Primitive::Path{commands,fill:None,stroke:Some(Stroke{color,width:grain.min(contact_width)*(size+1) as f64/SIZES as f64,opacity:(i+1) as f64/LEVELS as f64})});
+                }
+            }
         }
     }
-    for dab in pigment.into_values(){emit_dab(&mut buckets,dab);}
-    for (size,levels) in buckets.into_iter().enumerate(){
-        for (i,commands) in levels.into_iter().enumerate(){
-            if !commands.is_empty(){
-                out.push(Primitive::Path{commands,fill:None,stroke:Some(Stroke{color,width:grain.min(contact_width)*(size+1) as f64/SIZES as f64,opacity:(i+1) as f64/LEVELS as f64})});
-            }
-        }
-    }
+}
+fn render_band(
+    texture:Texture,polyline:&[Sample],color:Color,grain:f64,contact_width:f64,
+    width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,cache:Option<&mut BandCache>,out:&mut Vec<Primitive>
+)->Result<()>{
+    let mut fresh=BandCache::default();
+    let journal=cache.is_some();
+    let state=cache.unwrap_or(&mut fresh);
+    state.update(texture,polyline,grain,width_at,alpha_at,journal);
+    state.emit(color,grain,contact_width,out);
     Ok(())
 }
 
