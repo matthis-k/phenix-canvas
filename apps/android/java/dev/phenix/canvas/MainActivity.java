@@ -1693,6 +1693,15 @@ public final class MainActivity extends Activity {
         String label; float labelX,labelY; Path path; float[] points,mesh; int[] meshColors; Paint fill, stroke; Matrix transform; Long object, image; RectF rect,bounds;
     }
     private static int color(JSONArray a) throws JSONException { return Color.rgb(a.getInt(0), a.getInt(1), a.getInt(2)); }
+    private static float[] packedFloats(String text)throws JSONException{
+        try{
+            byte[] bytes=android.util.Base64.decode(text,android.util.Base64.NO_WRAP);
+            if(bytes.length%4!=0)throw new JSONException("Invalid coordinate batch");
+            float[] out=new float[bytes.length/4];
+            java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(out);
+            return out;
+        }catch(IllegalArgumentException e){throw new JSONException("Invalid coordinate encoding");}
+    }
     private static List<DrawPath> decodeScene(String text) throws JSONException {
         return text==null?new ArrayList<>():decodeScene(new JSONObject(text));
     }
@@ -1711,14 +1720,14 @@ public final class MainActivity extends Activity {
                 if(!group.isNull("object"))d.object=group.getLong("object");
                 if(data.has("label")){JSONArray xy=data.getJSONArray("position");d.label=data.getString("label");d.labelX=(float)xy.getDouble(0);d.labelY=(float)xy.getDouble(1);d.fill=new Paint(Paint.ANTI_ALIAS_FLAG);d.fill.setColor(color(data.getJSONArray("color")));d.fill.setTextAlign(Paint.Align.CENTER);d.fill.setTextSize((float)data.getDouble("size"));result.add(d);continue;}
                 if(data.has("image")){JSONArray r=data.getJSONArray("rect");float x=(float)r.getDouble(0),y=(float)r.getDouble(1);d.image=data.getLong("image");d.rect=new RectF(x,y,x+(float)r.getDouble(2),y+(float)r.getDouble(3));d.bounds=d.rect;result.add(d);continue;}
-                JSONArray ribbon=data.optJSONArray("ribbon");
-                if(ribbon!=null){
-                    if(ribbon.length()<10||ribbon.length()%5!=0)throw new JSONException("Invalid ribbon");
-                    int n=ribbon.length()/5;float[] verts=new float[n*4];int[] colors=new int[n*2];int rgb=color(data.getJSONArray("color"))&0xffffff;
+                if(data.has("ribbon")){
+                    float[] ribbon=packedFloats(data.getString("ribbon"));
+                    if(ribbon.length<10||ribbon.length%5!=0)throw new JSONException("Invalid ribbon");
+                    int n=ribbon.length/5;float[] verts=new float[n*4];int[] colors=new int[n*2];int rgb=color(data.getJSONArray("color"))&0xffffff;
                     boolean uniform=true;int firstAlpha=-1;Path contour=new Path();
                     for(int i=0;i<n;i++){
-                        for(int k=0;k<4;k++)verts[i*4+k]=(float)ribbon.getDouble(i*5+k);
-                        int a=(int)Math.round(255*Math.max(0,Math.min(1,ribbon.getDouble(i*5+4))));
+                        System.arraycopy(ribbon,i*5,verts,i*4,4);
+                        int a=(int)ribbon[i*5+4];
                         if(i==0){firstAlpha=a;contour.moveTo(verts[0],verts[1]);}else{uniform&=firstAlpha==a;contour.lineTo(verts[i*4],verts[i*4+1]);}
                         colors[2*i]=colors[2*i+1]=(a<<24)|rgb;
                     }
@@ -1728,23 +1737,22 @@ public final class MainActivity extends Activity {
                     if(!uniform){d.mesh=verts;d.meshColors=colors;d.fill.setColor(Color.WHITE);}
                     result.add(d);continue;
                 }
-                JSONArray points=data.optJSONArray("points");
-                if(points!=null){
-                    if(points.length()==0||points.length()%2!=0)throw new JSONException("Invalid point batch");
-                    d.points=new float[points.length()];
-                    for(int j=0;j<points.length();j++)d.points[j]=(float)points.getDouble(j);
+                if(data.has("points")){
+                    d.points=packedFloats(data.getString("points"));
+                    if(d.points.length==0||d.points.length%2!=0)throw new JSONException("Invalid point batch");
                 }else{
                     d.path=new Path();
-                    JSONArray commands=data.getJSONArray("commands");
-                    for(int j=0;j<commands.length();j++){
-                        JSONArray c=commands.getJSONArray(j);
-                        switch(c.getString(0)){
-                            case "M":d.path.moveTo((float)c.getDouble(1),(float)c.getDouble(2));break;
-                            case "L":d.path.lineTo((float)c.getDouble(1),(float)c.getDouble(2));break;
-                            case "C":d.path.cubicTo((float)c.getDouble(1),(float)c.getDouble(2),(float)c.getDouble(3),(float)c.getDouble(4),(float)c.getDouble(5),(float)c.getDouble(6));break;
-                            case "Z":d.path.close();break;
-                            default:throw new JSONException("Unknown graphics command");
-                        }
+                    float[] commands=packedFloats(data.getString("commands"));
+                    for(int j=0;j<commands.length;){
+                        float op=commands[j++];
+                        if(op==0f||op==1f){
+                            if(j+2>commands.length)throw new JSONException("Truncated path command");
+                            if(op==0f)d.path.moveTo(commands[j],commands[j+1]);else d.path.lineTo(commands[j],commands[j+1]);j+=2;
+                        }else if(op==2f){
+                            if(j+6>commands.length)throw new JSONException("Truncated cubic");
+                            d.path.cubicTo(commands[j],commands[j+1],commands[j+2],commands[j+3],commands[j+4],commands[j+5]);j+=6;
+                        }else if(op==3f)d.path.close();
+                        else throw new JSONException("Unknown graphics command");
                     }
                 }
                 if (!data.isNull("fill")) { d.fill = new Paint(Paint.ANTI_ALIAS_FLAG); d.fill.setColor(color(data.getJSONArray("fill"))); d.fill.setStyle(Paint.Style.FILL); }

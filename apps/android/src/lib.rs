@@ -88,12 +88,28 @@ unsafe fn string(ptr: *const c_char) -> Result<String> {
 fn result_string(f: impl FnOnce() -> Result<Value>) -> *mut c_char {
     guard(std::ptr::null_mut(), || Ok(CString::new(serde_json::to_string(&f()?)?)?.into_raw()))
 }
+/// Android consumes f32 coordinates already. Transport those bits directly
+/// rather than allocating a JSON number for every coordinate. Standard base64
+/// keeps the existing UTF-8 C ABI and avoids platform-specific dependencies.
+fn packed_floats(values:impl IntoIterator<Item=f32>)->String{
+    const ALPHABET:&[u8;64]=b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let iter=values.into_iter();let mut bytes=Vec::with_capacity(iter.size_hint().0.saturating_mul(4));
+    for v in iter{bytes.extend_from_slice(&v.to_le_bytes());}
+    let mut out=String::with_capacity(bytes.len().div_ceil(3)*4);
+    for c in bytes.chunks(3){
+        let a=c[0] as usize;let b=c.get(1).copied().unwrap_or(0) as usize;let d=c.get(2).copied().unwrap_or(0) as usize;
+        out.push(ALPHABET[a>>2] as char);out.push(ALPHABET[((a&3)<<4)|(b>>4)] as char);
+        out.push(if c.len()>1{ALPHABET[((b&15)<<2)|(d>>6)] as char}else{'='});
+        out.push(if c.len()>2{ALPHABET[d&63] as char}else{'='});
+    }
+    out
+}
 fn scene_json(scene: Scene) -> Value {
     let groups: Vec<_> = scene.groups.into_iter().map(|(transform, primitives, object)| {
         let paths: Vec<_> = primitives.into_iter().map(|p| match p {
             Primitive::OverlayLabel{position,text,size,color}=>json!({"label":text,"position":[position.x,position.y],"size":size,"color":[color.0,color.1,color.2]}),
             Primitive::Image{asset,rect}=>json!({"image":asset,"rect":rect}),
-            Primitive::Ribbon{sections,color}=>json!({"ribbon":sections.iter().flat_map(|s|[s.left.x,s.left.y,s.right.x,s.right.y,s.opacity]).collect::<Vec<_>>(),"color":[color.0,color.1,color.2]}),
+            Primitive::Ribbon{sections,color}=>json!({"ribbon":packed_floats(sections.iter().flat_map(|s|[s.left.x as f32,s.left.y as f32,s.right.x as f32,s.right.y as f32,(s.opacity.clamp(0.,1.)*255.).round() as f32])),"color":[color.0,color.1,color.2]}),
             Primitive::Path { commands, fill, stroke } => {
                 let stroke=stroke.map(|s| json!({"color":[s.color.0,s.color.1,s.color.2],"width":s.width,"opacity":s.opacity}));
                 // Transport compact point batches for generic round-cap
@@ -102,16 +118,17 @@ fn scene_json(scene: Scene) -> Value {
                 if fill.is_none()&&stroke.is_some()&&!commands.is_empty()&&commands.len()%2==0&&commands.chunks_exact(2).all(|c|{
                     matches!(c,[PathCommand::Move(a),PathCommand::Line(b)] if (a.x-b.x).hypot(a.y-b.y)<=0.00101)
                 }){
-                    let points:Vec<f64>=commands.chunks_exact(2).flat_map(|c|match c[0]{PathCommand::Move(p)=>[p.x,p.y],_=>unreachable!()}).collect();
+                    let points=packed_floats(commands.chunks_exact(2).flat_map(|c|match c[0]{PathCommand::Move(p)=>[p.x as f32,p.y as f32],_=>unreachable!()}));
                     return json!({"points":points,"fill":null,"stroke":stroke});
                 }
-                let commands: Vec<_> = commands.into_iter().map(|c| match c {
-                    PathCommand::Move(p) => json!(["M",p.x,p.y]),
-                    PathCommand::Line(p) => json!(["L",p.x,p.y]),
-                    PathCommand::Cubic(a,b,c) => json!(["C",a.x,a.y,b.x,b.y,c.x,c.y]),
-                    PathCommand::Close => json!(["Z"]),
-                }).collect();
-                json!({"commands":commands,"fill":fill.map(|c| [c.0,c.1,c.2]),
+                let mut words=Vec::with_capacity(commands.len()*3);
+                for c in commands{match c{
+                    PathCommand::Move(p)=>words.extend([0.,p.x as f32,p.y as f32]),
+                    PathCommand::Line(p)=>words.extend([1.,p.x as f32,p.y as f32]),
+                    PathCommand::Cubic(a,b,c)=>words.extend([2.,a.x as f32,a.y as f32,b.x as f32,b.y as f32,c.x as f32,c.y as f32]),
+                    PathCommand::Close=>words.push(3.),
+                }}
+                json!({"commands":packed_floats(words),"fill":fill.map(|c| [c.0,c.1,c.2]),
                     "stroke":stroke})
             }
         }).collect();
@@ -283,7 +300,14 @@ mod tests {
         let commands=vec![PathCommand::Move(Point::new(1.,2.)),PathCommand::Line(Point::new(1.001,2.)),PathCommand::Move(Point::new(3.,4.)),PathCommand::Line(Point::new(3.,4.001))];
         let scene=Scene{groups:vec![(Transform::default(),vec![Primitive::Path{commands,fill:None,stroke:Some(stroke)}],None)],unavailable:vec![]};
         let wire=scene_json(scene);let p=&wire["groups"][0]["paths"][0];
-        assert_eq!(p["points"],json!([1.,2.,3.,4.]));assert!(p.get("commands").is_none());
+        assert_eq!(p["points"],json!("AACAPwAAAEAAAEBAAACAQA=="));assert!(p.get("commands").is_none());
+    }
+    #[test]
+    fn packed_coordinate_transport_has_stable_byte_order_and_padding(){
+        assert_eq!(packed_floats([]),"");
+        assert_eq!(packed_floats([1.]),"AACAPw==");
+        assert_eq!(packed_floats([1.,2.]),"AACAPwAAAEA=");
+        assert_eq!(packed_floats([1.,2.,3.]),"AACAPwAAAEAAAEBA");
     }
     #[test]
     fn composed_gestures_use_same_scene() -> Result<()> {
