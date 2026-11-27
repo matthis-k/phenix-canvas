@@ -10,10 +10,12 @@ struct Session {
     file: PathBuf,
     dirty: bool,
     published:BTreeMap<u64,Object>,
-    live:Option<LivePreview>,
+    live:Option<LiveSlot>,
 }
 
-struct LivePreview{epoch:i64,tool:String,samples:Vec<PointerSample>,history:Option<canvas_core::PreviewHistory>}
+struct LiveSlot{epoch:i64,tool:String,work:Option<LivePreview>}
+struct LivePreview{snapshot:canvas_core::PreviewSnapshot,samples:Vec<PointerSample>,history:Option<canvas_core::PreviewHistory>}
+static NEXT_GESTURE:std::sync::atomic::AtomicI64=std::sync::atomic::AtomicI64::new(1);
 impl Session {
     fn open(file: PathBuf) -> Result<Self> {
         let document = if file.exists() { canvas_core::load(&file)? } else { Document::default() };
@@ -25,9 +27,26 @@ impl Session {
             file,
         })
     }
+    fn begin_preview(&mut self,id:String)->Result<i64>{
+        if self.editor.contributions().gesture(&id).is_none(){return Err("unknown gesture tool".into());}
+        let epoch=NEXT_GESTURE.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        self.live=Some(LiveSlot{epoch,tool:id,work:Some(LivePreview{snapshot:self.editor.preview_snapshot(),samples:vec![],history:None})});
+        Ok(epoch)
+    }
+    fn end_preview(&mut self,epoch:i64){
+        if self.live.as_ref().is_some_and(|l|l.epoch==epoch){self.live=None;}
+    }
+    fn take_preview(&mut self,id:&str,epoch:i64)->Option<LivePreview>{
+        self.live.as_mut().filter(|l|l.epoch==epoch&&l.tool==id).and_then(|l|l.work.take())
+    }
+    fn restore_preview(&mut self,id:&str,epoch:i64,work:LivePreview)->bool{
+        if let Some(l)=self.live.as_mut().filter(|l|l.epoch==epoch&&l.tool==id&&l.work.is_none()){
+            l.work=Some(work);true
+        }else{false}
+    }
     fn commit(&mut self, id: &str, samples: &[PointerSample]) -> Result<()> {
-        let live=self.live.take();
-        let history=live.as_ref().filter(|l|l.tool==id&&samples.starts_with(&l.samples)).and_then(|l|l.history.as_ref());
+        let live=self.live.take().filter(|l|l.tool==id).and_then(|l|l.work);
+        let history=live.as_ref().filter(|l|samples.starts_with(&l.samples)).and_then(|l|l.history.as_ref());
         self.dirty |= self.editor.apply_gesture_incremental(id,self.editor.active_layer(),samples,history)?;
         Ok(())
     }
@@ -205,30 +224,43 @@ pub unsafe extern "C" fn canvas_control_hit(id:*const c_char,x:f64,y:f64)->bool{
     guard(false,||{let id=unsafe{string(id)}?;session(|s|s.editor.touch_target(&id,canvas_core::Point::new(x,y)))})
 }
 /// # Safety
+/// id points to a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_begin_preview(id:*const c_char)->i64{
+    guard(0,||{let id=unsafe{string(id)}?;session(|s|s.begin_preview(id))})
+}
+#[no_mangle]
+pub extern "C" fn canvas_end_preview(epoch:i64){
+    guard((),||session(|s|{s.end_preview(epoch);Ok(())}))
+}
+/// # Safety
 /// Both pointers must be valid NUL-terminated UTF-8 strings for the call.
 #[no_mangle]
 pub unsafe extern "C" fn canvas_preview(id: *const c_char, samples: *const c_char,epoch:i64,start:usize) -> *mut c_char {
-    result_string(|| {
-        let id = unsafe { string(id) }?;
-        let samples: Vec<PointerSample> = serde_json::from_str(&unsafe { string(samples) }?)?;
-        session(|s| {
-            if start==0{
-                s.live=Some(LivePreview{epoch,tool:id.clone(),samples:vec![],history:None});
-            }
-            let live=s.live.as_mut().filter(|l|l.epoch==epoch&&l.tool==id&&start<=l.samples.len()).ok_or("invalid preview stream")?;
+    guard(std::ptr::null_mut(),||{
+        let id=unsafe{string(id)}?;
+        let samples:Vec<PointerSample>=serde_json::from_str(&unsafe{string(samples)}?)?;
+        // Only ownership transfer uses the session lock. Preview and wire
+        // encoding run against the snapshot while edits can proceed normally.
+        let Some(mut live)=session(|s|Ok(s.take_preview(&id,epoch)))?else{return Ok(std::ptr::null_mut());};
+        let result=(||->Result<Value>{
+            if start>live.samples.len(){return Err("invalid preview stream".into());}
             if start!=live.samples.len(){live.history=None;}
             live.samples.truncate(start);live.samples.extend(samples);
-            let preview=s.editor.preview_incremental(&id,&live.samples,live.history.as_ref())?;
+            let preview=live.snapshot.preview(&id,&live.samples,live.history.as_ref())?;
             live.history=Some(preview.history(live.samples.len()));
             let mut groups:Vec<_>=preview.groups.into_iter().map(|(t,p)|(t,p,None)).collect();
             groups.push((Transform::default(),preview.paths,None));
-            let mut value=scene_json(Scene { groups, unavailable: vec![] });
+            let mut value=scene_json(Scene{groups,unavailable:vec![]});
             value["view"]=serde_json::to_value(preview.view)?;
             value["hidden_objects"]=serde_json::to_value(preview.hidden_objects)?;
             value["object_transforms"]=serde_json::to_value(preview.object_transforms)?;
             value["replace_overlay"]=json!(preview.replace_overlay);
             Ok(value)
-        })
+        })();
+        if result.is_err(){live.samples.clear();live.history=None;}
+        if !session(|s|Ok(s.restore_preview(&id,epoch,live)))?{return Ok(std::ptr::null_mut());}
+        Ok(CString::new(serde_json::to_string(&result?)?)?.into_raw())
     })
 }
 /// # Safety
@@ -308,6 +340,20 @@ mod tests {
         assert_eq!(packed_floats([1.]),"AACAPw==");
         assert_eq!(packed_floats([1.,2.]),"AACAPwAAAEA=");
         assert_eq!(packed_floats([1.,2.,3.]),"AACAPwAAAEAAAEBA");
+    }
+    #[test]
+    fn stale_preview_cannot_reenter_session_after_cancel_or_new_gesture()->Result<()>{
+        let mut s=Session::open(std::env::temp_dir().join(format!("canvas-preview-token-{}.canvas",std::process::id())))?;
+        let id=canvas_ink::TOOL;
+        let a=s.begin_preview(id.into())?;let old=s.take_preview(id,a).unwrap();
+        let b=s.begin_preview(id.into())?;assert_ne!(a,b);
+        assert!(!s.restore_preview(id,a,old));
+        let current=s.take_preview(id,b).unwrap();
+        s.end_preview(b);assert!(!s.restore_preview(id,b,current));
+        let c=s.begin_preview(id.into())?;let work=s.take_preview(id,c).unwrap();
+        s.commit(id,&[PointerSample::new(Point::new(20.,20.),0.5)])?;
+        assert!(!s.restore_preview(id,c,work));assert_eq!(s.editor.document().objects().len(),1);
+        Ok(())
     }
     #[test]
     fn composed_gestures_use_same_scene() -> Result<()> {

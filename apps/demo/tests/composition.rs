@@ -1297,3 +1297,16 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
         history=Some(b.history(n));
     }
 }
+
+#[test] fn preview_snapshot_isolated_from_later_edits_and_view_changes(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();
+    let tool=canvas_ink::TOOL;let samples=gesture((10.,20.),(40.,60.));
+    let expected=e.preview(tool,&samples).unwrap();
+    let snapshot=e.preview_snapshot();
+    e.apply(tool,0,json!({"settings":{"width":20.}})).unwrap();
+    e.set_view(canvas_core::Viewport{offset:Point::new(0.,0.),scale:2.}).unwrap();
+    e.apply_gesture(tool,0,&samples).unwrap();
+    let old=std::thread::spawn(move||snapshot.preview(tool,&samples,None).unwrap()).join().unwrap();
+    assert_eq!(expected.paths,old.paths);assert_eq!(expected.view,old.view);
+    assert_ne!(old.paths,e.preview(tool,&samples).unwrap().paths);
+}

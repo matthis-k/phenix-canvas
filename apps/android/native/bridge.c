@@ -8,6 +8,8 @@ extern char *canvas_scene(const char *id);
 extern char *canvas_scene_update(const char *id,bool reset);
 extern char *canvas_hover(const char *id,double x,double y);
 extern bool canvas_control_hit(const char *id,double x,double y);
+extern long long canvas_begin_preview(const char *id);
+extern void canvas_end_preview(long long epoch);
 extern char *canvas_preview(const char *id, const char *samples,long long epoch,size_t start);
 extern bool canvas_commit(const char *id, const char *samples);
 extern bool canvas_undo(void);
@@ -49,6 +51,13 @@ JNIEXPORT jstring JNICALL Java_dev_phenix_canvas_MainActivity_nativeHover(JNIEnv
 JNIEXPORT jboolean JNICALL Java_dev_phenix_canvas_MainActivity_nativeControlHit(JNIEnv *env,jclass cls,jstring id,jdouble x,jdouble y){
     (void)cls;const char *i=(*env)->GetStringUTFChars(env,id,NULL);if(!i)return JNI_FALSE;
     bool ok=canvas_control_hit(i,x,y);(*env)->ReleaseStringUTFChars(env,id,i);return ok?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT jlong JNICALL Java_dev_phenix_canvas_MainActivity_nativeBeginPreview(JNIEnv *env,jclass cls,jstring id){
+    (void)cls;const char *i=(*env)->GetStringUTFChars(env,id,NULL);if(!i)return 0;
+    jlong epoch=(jlong)canvas_begin_preview(i);(*env)->ReleaseStringUTFChars(env,id,i);return epoch;
+}
+JNIEXPORT void JNICALL Java_dev_phenix_canvas_MainActivity_nativeEndPreview(JNIEnv *env,jclass cls,jlong epoch){
+    (void)env;(void)cls;canvas_end_preview((long long)epoch);
 }
 JNIEXPORT jstring JNICALL Java_dev_phenix_canvas_MainActivity_nativePreview(JNIEnv *env, jclass cls, jstring id, jstring samples,jlong epoch,jint start) {
     (void)cls;

@@ -413,12 +413,29 @@ impl Contributions {
 /// Snapshot transactions are intentionally a small experimental implementation.
 /// Bound retained history until incremental document changes replace snapshots.
 const HISTORY_LIMIT:usize=64;
-pub struct Editor { document: Document, contributions: Contributions, undo: Vec<Document>, redo: Vec<Document>, view: Viewport, selection: BTreeSet<u64>, active_layer:u64, settings:BTreeMap<String,Value>, focus:Option<Attachment>, control_state:BTreeMap<u64,Value>, requested_tool:Option<String>,clipboard:Option<ClipboardFragment> }
+pub struct Editor { document: Document, contributions: std::sync::Arc<Contributions>, undo: Vec<Document>, redo: Vec<Document>, view: Viewport, selection: BTreeSet<u64>, active_layer:u64, settings:BTreeMap<String,Value>, focus:Option<Attachment>, control_state:BTreeMap<u64,Value>, requested_tool:Option<String>,clipboard:Option<ClipboardFragment> }
+/// Read-only gesture snapshot. Shared contribution leases and immutable
+/// payloads remain alive while the host computes a preview off its UI thread.
+/// No undo/redo history is copied; no operation can commit this snapshot.
+pub struct PreviewSnapshot(Editor);
+impl PreviewSnapshot {
+    pub fn preview(&self,id:&str,samples:&[PointerSample],previous:Option<&PreviewHistory>)->Result<GesturePreview>{
+        self.0.preview_incremental(id,samples,previous)
+    }
+}
 impl Editor {
+    pub fn preview_snapshot(&self)->PreviewSnapshot{
+        PreviewSnapshot(Self{
+            document:self.document.clone(),contributions:self.contributions.clone(),
+            undo:vec![],redo:vec![],view:self.view,selection:self.selection.clone(),
+            active_layer:self.active_layer,settings:self.settings.clone(),focus:self.focus.clone(),
+            control_state:self.control_state.clone(),requested_tool:None,clipboard:self.clipboard.clone()
+        })
+    }
     pub fn new(document: Document, contributions: Contributions) -> Result<Self> {
         contributions.validate_known(&document)?;
         let active_layer=document.layers().iter().rev().find(|l|l.visible&&!l.locked).unwrap_or(&document.layers()[0]).id;
-        Ok(Self { document, contributions, undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),requested_tool:None,clipboard:None })
+        Ok(Self { document, contributions:std::sync::Arc::new(contributions), undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),requested_tool:None,clipboard:None })
     }
     pub fn document(&self) -> &Document { &self.document }
     pub fn contributions(&self) -> &Contributions { &self.contributions }

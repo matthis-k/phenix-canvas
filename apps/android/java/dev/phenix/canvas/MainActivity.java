@@ -53,6 +53,8 @@ public final class MainActivity extends Activity {
     private static native String nativeSceneUpdate(String tool,boolean reset);
     private static native String nativeHover(String tool,double x,double y);
     private static native boolean nativeControlHit(String tool,double x,double y);
+    private static native long nativeBeginPreview(String tool);
+    private static native void nativeEndPreview(long epoch);
     private static native String nativePreview(String tool, String samples,long epoch,int start);
     private static native boolean nativeCommit(String tool, String samples);
     private static native boolean nativeUndo();
@@ -194,6 +196,8 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) { super.onWindowFocusChanged(focused); if (focused) immersive(); else inputBindings.resetSignals(); }
     private final android.os.Handler saveHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService saveWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService previewWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean destroyed=false;
     private final java.util.concurrent.atomic.AtomicBoolean saveRunning=new java.util.concurrent.atomic.AtomicBoolean();
     private boolean saveScheduled=false;
     private final Runnable saveTask=this::runSave;
@@ -215,7 +219,8 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onDestroy(){
-        cancelScheduledSave();saveWorker.shutdown();
+        destroyed=true;if(drawing!=null)drawing.cancelGesture();
+        cancelScheduledSave();saveWorker.shutdown();previewWorker.shutdown();
         super.onDestroy();
     }
     /** Only this closed vector drawing vocabulary is understood by the host.
@@ -1958,7 +1963,7 @@ public final class MainActivity extends Activity {
             if(navPeak>3||e.getEventTime()-navStart>300)navTap=false;
             if((e.getFlags()&MotionEvent.FLAG_CANCELED)!=0){navTap=false;navCanceled=true;}
         }
-        private boolean previewScheduled=false;
+        private boolean previewScheduled=false,previewBusy=false;
         private long previewCount,previewTotalNs,previewWorstNs,previewNativeNs,previewWorstNativeNs;
         private void reportPreviewTiming(long commitNs){
             if(previewCount==0)return;
@@ -2018,7 +2023,7 @@ public final class MainActivity extends Activity {
                 MainActivity.this.showContextMenu(routed,media,x,y);
             }catch(JSONException e){message("Unable to open context menu");}
         }
-        void cancelGesture() { cancelHold();dropEdited();clearHover();removeCallbacks(previewFrame);previewScheduled=false;navigating=false; pointer = -1; samples = new JSONArray(); preview.clear(); clearPreviewEdits(); previewView=null; invalidate(); }
+        void cancelGesture() { if(gestureEpoch!=0){nativeEndPreview(gestureEpoch);gestureEpoch=0;}cancelHold();dropEdited();clearHover();removeCallbacks(previewFrame);previewScheduled=false;navigating=false; pointer = -1; samples = new JSONArray(); preview.clear(); clearPreviewEdits(); previewView=null; invalidate(); }
         private void drawPaths(Canvas canvas, List<DrawPath> paths) {drawPaths(canvas,paths,false);}
         private void drawPaths(Canvas canvas, List<DrawPath> paths, boolean applyPreview) {
             for (DrawPath d : paths) {
@@ -2080,32 +2085,66 @@ public final class MainActivity extends Activity {
             }catch(JSONException e){cancelGesture();}
         }
         private void schedulePreview(){if(!previewScheduled){previewScheduled=true;postOnAnimation(previewFrame);}}
+        /** One in-flight job, no backlog: motion arriving during rendering is
+         * coalesced into the next exact sample delta. Graphics objects are
+         * created on the worker and transferred to the UI only when complete. */
         private void updatePreview() {
-            if(previewSent==samples.length())return;
-            long started=System.nanoTime(),nativeNs=0;
-            try { JSONArray delta=new JSONArray();for(int i=previewSent;i<samples.length();i++)delta.put(samples.get(i));
-                long nativeStart=System.nanoTime();
-                String text=nativePreview(gestureTool,delta.toString(),gestureEpoch,previewSent);nativeNs=System.nanoTime()-nativeStart;clearPreviewEdits();if(text==null){previewSent=0;preview.clear();previewView=null;}else{
-                previewSent=samples.length();
-                JSONObject changes=new JSONObject(text);
-                preview=decodeScene(changes);previewView=decodeView(changes);
-                JSONArray hidden=changes.optJSONArray("hidden_objects");
-                if(hidden!=null)for(int i=0;i<hidden.length();i++)hiddenObjects.add(hidden.getLong(i));
-                replaceOverlay=changes.optBoolean("replace_overlay");
-                JSONObject transforms=changes.optJSONObject("object_transforms");
-                if(transforms!=null){
-                    java.util.Iterator<String> keys=transforms.keys();
+            if(previewBusy||gestureEpoch==0||previewSent==samples.length()||destroyed)return;
+            final long epoch=gestureEpoch;
+            final String tool=gestureTool;
+            final int start=previewSent,count=samples.length();
+            final String input;
+            try{JSONArray delta=new JSONArray();for(int i=start;i<count;i++)delta.put(samples.get(i));input=delta.toString();}
+            catch(JSONException e){return;}
+            previewBusy=true;
+            previewWorker.execute(()->{
+                long started=System.nanoTime(),nativeNs=0;
+                PreviewResult result=null;
+                try{
+                    String text=nativePreview(tool,input,epoch,start);nativeNs=System.nanoTime()-started;
+                    if(text!=null)result=new PreviewResult(new JSONObject(text));
+                }catch(JSONException|RuntimeException e){android.util.Log.w("PhenixCanvasPerf","Preview decode failed",e);}
+                final PreviewResult frame=result;
+                final long elapsed=System.nanoTime()-started,nativeElapsed=nativeNs;
+                saveHandler.post(()->{
+                    previewBusy=false;
+                    if(destroyed)return;
+                    if(gestureEpoch==epoch&&pointer>=0&&!navigating){
+                        previewCount++;previewTotalNs+=elapsed;previewWorstNs=Math.max(previewWorstNs,elapsed);
+                        previewNativeNs+=nativeElapsed;previewWorstNativeNs=Math.max(previewWorstNativeNs,nativeElapsed);
+                        clearPreviewEdits();
+                        if(frame!=null){
+                            previewSent=count;preview=frame.paths;previewView=frame.view;
+                            hiddenObjects.addAll(frame.hidden);objectTransforms.putAll(frame.transforms);replaceOverlay=frame.replace;
+                        }else{previewSent=0;preview.clear();previewView=null;}
+                        invalidate();
+                    }
+                    // Ignore stale completions. If another gesture started
+                    // while this job was running, schedule its latest input.
+                    if(pointer>=0&&!navigating&&gestureEpoch!=0&&((gestureEpoch!=epoch)||samples.length()>count))schedulePreview();
+                });
+            });
+        }
+        private final class PreviewResult {
+            final List<DrawPath> paths;
+            final Matrix view;
+            final Set<Long> hidden=new HashSet<>();
+            final java.util.Map<Long,Matrix> transforms=new java.util.HashMap<>();
+            final boolean replace;
+            PreviewResult(JSONObject changes)throws JSONException{
+                paths=decodeScene(changes);view=decodeView(changes);replace=changes.optBoolean("replace_overlay");
+                JSONArray ids=changes.optJSONArray("hidden_objects");
+                if(ids!=null)for(int i=0;i<ids.length();i++)hidden.add(ids.getLong(i));
+                JSONObject values=changes.optJSONObject("object_transforms");
+                if(values!=null){
+                    java.util.Iterator<String> keys=values.keys();
                     while(keys.hasNext()){
-                        String id=keys.next();JSONArray m=transforms.getJSONArray(id);
-                        Matrix matrix=new Matrix();
+                        String id=keys.next();JSONArray m=values.getJSONArray(id);Matrix matrix=new Matrix();
                         matrix.setValues(new float[]{(float)m.getDouble(0),(float)m.getDouble(2),(float)m.getDouble(4),(float)m.getDouble(1),(float)m.getDouble(3),(float)m.getDouble(5),0,0,1});
-                        objectTransforms.put(Long.parseLong(id),matrix);
+                        transforms.put(Long.parseLong(id),matrix);
                     }
                 }
-            } }
-            catch (JSONException e) { preview.clear(); clearPreviewEdits(); previewView=null; }
-            finally{long elapsed=System.nanoTime()-started;previewCount++;previewTotalNs+=elapsed;previewWorstNs=Math.max(previewWorstNs,elapsed);previewNativeNs+=nativeNs;previewWorstNativeNs=Math.max(previewWorstNativeNs,nativeNs);}
-            invalidate();
+            }
         }
         private boolean stylus(MotionEvent e,int index) { int type=e.getToolType(index);return type==MotionEvent.TOOL_TYPE_STYLUS || type==MotionEvent.TOOL_TYPE_ERASER; }
         private float[] focus(MotionEvent e,int skip) {
@@ -2138,7 +2177,7 @@ public final class MainActivity extends Activity {
         private void startDrawing(MotionEvent event,int i){
             clearHover();pointer=event.getPointerId(i);
             gestureTool=stylus(event,i)?inputBindings.resolve(activeTool,MainActivity.this::gestureTarget):activeTool;
-            samples=new JSONArray();preview.clear();gestureEpoch++;previewSent=0;
+            samples=new JSONArray();preview.clear();gestureEpoch=nativeBeginPreview(gestureTool);previewSent=0;
             previewCount=previewTotalNs=previewWorstNs=previewNativeNs=previewWorstNativeNs=0;
             penSequence=stylus(event,i);
             sample(event,i,-1);schedulePreview();armHold(gestureTool,event,i);
