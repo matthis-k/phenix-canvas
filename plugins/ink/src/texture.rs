@@ -67,7 +67,7 @@ fn cubic(a:Point,b:Point,c:Point,d:Point,t:f64)->Point{
 pub(crate) fn render(
     texture:Texture,samples:&[Sample],segments:impl Iterator<Item=PathCommand>,
     color:Color,width:f64,width_at:impl Fn(f64)->f64,alpha_at:impl Fn(f64)->f64,
-    budget:usize,mut cache:Option<&mut BandCache>,out:&mut Vec<Primitive>
+    budget:usize,mut cache:Option<&mut TextureCache>,out:&mut Vec<Primitive>
 )->Result<()>{
     texture.validate()?;
     if texture.strength==0.||texture.coverage==0.{return Ok(());}
@@ -125,7 +125,8 @@ pub(crate) fn render(
         // The first band uses the original seed. Other bands use a fixed
         // seed derived from their index, not from the eventual stroke length.
         if band>0{local.seed^=band.wrapping_mul(0x9e3779b97f4a7c15);}
-        render_band(local,&chunk,color,grain,max_width,&width_at,&alpha_at,if band==0{cache.take()}else{None},out)?;
+        let retained=cache.as_deref_mut().map(|c|c.band(band as usize));
+        render_band(local,&chunk,color,grain,max_width,&width_at,&alpha_at,retained,out)?;
         if end>=total||index+1>=polyline.len(){break;}
         start_sample=*chunk.last().unwrap();start=end;remaining=remaining.saturating_sub(stations*lanes);
         if remaining<MAX_LANES*4{
@@ -138,6 +139,7 @@ pub(crate) fn render(
         }
         grain*=4.;band+=1;
     }
+    if let Some(cache)=cache{cache.bands.truncate(band as usize+1);}
     Ok(())
 }
 fn distance_between(a:Point,b:Point)->f64{distance(a,b)}
@@ -147,7 +149,14 @@ fn distance_between(a:Point,b:Point)->f64{distance(a,b)}
 #[derive(Clone,Copy)]
 struct Checkpoint{station:usize,traveled:f64,next:f64,journal:usize}
 enum Change{Pigment((i64,i64),Option<PigmentDab>),Bucket(usize,usize)}
-pub(crate) struct BandCache{
+#[derive(Default)]
+pub(crate) struct TextureCache{bands:Vec<BandCache>}
+impl TextureCache{
+    fn band(&mut self,index:usize)->&mut BandCache{
+        if self.bands.len()<=index{self.bands.resize_with(index+1,BandCache::default);}&mut self.bands[index]
+    }
+}
+struct BandCache{
     polyline:Vec<Sample>,
     checkpoints:Vec<Checkpoint>,
     journal:Vec<Change>,

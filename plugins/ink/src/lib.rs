@@ -41,7 +41,7 @@ impl ObjectType for InkType {
         render_ink(&decode(schema,payload)?,None,out)
     }
 }
-fn render_ink(ink:&Ink,cache:Option<&mut texture::BandCache>,out:&mut Vec<Primitive>)->Result<()>{
+fn render_ink(ink:&Ink,cache:Option<&mut texture::TextureCache>,out:&mut Vec<Primitive>)->Result<()>{
         let samples = smooth(&ink.samples, ink.smoothing);
         let [r,g,b]=ink.color;
         let color=Color(r,g,b);
@@ -187,14 +187,14 @@ impl Brush for InkBrush{
         let Some(t)=ink.texture else{render_ink(&ink,None,out)?;return Ok(None);};
         let key=TextureKey{texture:t,width:ink.width,pressure:ink.pressure,opacity:ink.opacity,flow:ink.flow,pressure_opacity:ink.pressure_opacity};
         let cache=previous.and_then(|p|p.clone().downcast::<TexturePreview>().ok()).filter(|c|c.key==key)
-            .unwrap_or_else(||std::sync::Arc::new(TexturePreview{key,band:std::sync::Mutex::new(texture::BandCache::default())}));
+            .unwrap_or_else(||std::sync::Arc::new(TexturePreview{key,band:std::sync::Mutex::new(texture::TextureCache::default())}));
         {let mut band=cache.band.lock().map_err(|_|"poisoned pigment cache")?;render_ink(&ink,Some(&mut band),out)?;}
         Ok(Some(cache))
     }
 }
 #[derive(PartialEq)]
 struct TextureKey{texture:Texture,width:f64,pressure:bool,opacity:f64,flow:f64,pressure_opacity:f64}
-struct TexturePreview{key:TextureKey,band:std::sync::Mutex<texture::BandCache>}
+struct TexturePreview{key:TextureKey,band:std::sync::Mutex<texture::TextureCache>}
 impl InkBrush{
     fn ink(&self,samples:&[PointerSample],settings:&Value)->Result<Ink>{
         let samples=samples.to_vec();

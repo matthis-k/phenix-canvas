@@ -10,7 +10,7 @@ fn count(p:&[Primitive])->usize{p.iter().map(|p|match p{
     Primitive::Ribbon{sections,..}=>sections.len(),_=>1
 }).sum()}
 fn main(){
-    println!("tool,samples,cold_p50_ms,cold_p95_ms,retained_p50_ms,retained_p95_ms,geometry_items");
+    println!("tool,samples,cold_p50_ms,cold_p95_ms,retained_p50_ms,retained_p95_ms,geometry_items,commit_ms,first_render_ms");
     for (label,tool,guided) in [("pen",canvas_ink::TOOL,false),("graphite",canvas_ink::PENCIL,false),("grease",canvas_ink::GREASE_PENCIL,false),("watercolor",canvas_ink::WATERCOLOR_PENCIL,false),("guided-ellipse",canvas_ink::TOOL,true)]{
         for n in [128,512,2048]{
             let mut e=Editor::new(Document::default(),canvas_standard::contributions().unwrap()).unwrap();
@@ -35,7 +35,9 @@ fn main(){
                 assert_eq!(a.paths,b.paths,"{tool} {len}");
                 items=count(&b.paths);history=Some(b.history(len));
             }
-            println!("{label},{n},{:.3},{:.3},{:.3},{:.3},{items}",percentile(&mut cold,50),percentile(&mut cold,95),percentile(&mut retained,50),percentile(&mut retained,95));
+            let now=Instant::now();e.apply_gesture_incremental(tool,0,&samples,history.as_ref()).unwrap();let commit=now.elapsed().as_secs_f64()*1000.;
+            let now=Instant::now();let _=e.render().unwrap();let first_render=now.elapsed().as_secs_f64()*1000.;
+            println!("{label},{n},{:.3},{:.3},{:.3},{:.3},{items},{commit:.3},{first_render:.3}",percentile(&mut cold,50),percentile(&mut cold,95),percentile(&mut retained,50),percentile(&mut retained,95));
         }
     }
 }

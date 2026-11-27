@@ -19,6 +19,17 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat preview-bench.csv >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Generate real brush specimens
+        run: |
+          cargo run --release --locked -p canvas-demo --example brush_specimens -- brush-specimens
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends librsvg2-bin
+          for file in brush-specimens/*.svg; do rsvg-convert --zoom 2 "$file" -o "${file%.svg}.png"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brush-specimens
+          path: brush-specimens/
+          if-no-files-found: error
       - name: Test platform-independent input bindings
         run: |
           mkdir -p /tmp/canvas-input-tests
