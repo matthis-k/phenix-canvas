@@ -79,6 +79,57 @@ pub trait PayloadEditing:Send+Sync{
     fn edit(&self,schema:u32,payload:&Value,key:&str,position:Point)->Result<Value>;
     /// Optional local construction lines, visible only during editing.
     fn guide_lines(&self,_schema:u32,_payload:&Value)->Result<Vec<(Point,Point)>>{Ok(vec![])}
+    /// Providers own the semantics and presentation of their editing guides.
+    fn present_guides(&self,s:PresentationSubject<'_>,view:Viewport,out:&mut Vec<Primitive>)->Result<()>{
+        for (a,b) in self.guide_lines(s.schema,s.payload)?{
+            let a=s.transform.apply(a);let b=s.transform.apply(b);let len=dist(a,b);
+            let count=(len/(5./view.scale)).ceil().min(2048.) as usize;
+            if len>0.&&count>0{
+                let mut commands=vec![];
+                for i in (0..count).step_by(2){
+                    let at=|t:f64|Point::new(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);
+                    commands.push(PathCommand::Move(at(i as f64/count as f64)));
+                    commands.push(PathCommand::Line(at((i+1).min(count) as f64/count as f64)));
+                }
+                out.push(stroke(Color(70,140,230),1./view.scale,commands));
+            }
+        }
+        Ok(())
+    }
+    /// Same-type representation changes. A provider decides whether a
+    /// conversion exists, how it changes geometry and whether it loses data.
+    fn conversions(&self,_s:PresentationSubject<'_>)->Result<Vec<RepresentationConversion>>{Ok(vec![])}
+}
+
+#[derive(Clone,Debug)]
+pub struct RepresentationConversion{
+    pub key:String,
+    pub label:String,
+    pub draft:ObjectDraft,
+    pub warning:Option<String>,
+}
+pub fn conversion_choices(ctx:&ToolRead<'_>,id:u64)->Result<Vec<MenuChoice>>{
+    let Some(o)=editable(ctx,id)else{return Ok(vec![]);};
+    let Some(editing)=provider(ctx,o).and_then(|p|p.editing())else{return Ok(vec![]);};
+    Ok(editing.conversions(PresentationSubject{schema:o.schema,payload:&o.payload,transform:o.transform})?.into_iter().map(|c|{
+        let label=if let Some(w)=&c.warning{format!("{} — WARNING: {w}",c.label)}else{c.label};
+        MenuChoice{label,input:json!({"convert":{"id":id,"key":c.key,"accept_loss":c.warning.is_some()}})}
+    }).collect())
+}
+/// Re-resolve the proposal against the current object. The caller must
+/// explicitly accept loss; the plugin never trusts caller-supplied geometry.
+pub fn apply_conversion(ctx:&mut ToolContext<'_>,input:&Value,only_type:Option<&str>)->Result<()>{
+    let id=input["id"].as_u64().ok_or("missing conversion object")?;
+    let key=input["key"].as_str().ok_or("missing conversion key")?;
+    let read=ctx.read();
+    let o=editable(&read,id).ok_or("object not editable")?;
+    if only_type.is_some_and(|t|t!=o.type_id){return Err("wrong conversion type".into());}
+    let p=provider(&read,o).ok_or("missing provider")?;
+    let c=p.editing().ok_or("object has no editing capability")?.conversions(PresentationSubject{schema:o.schema,payload:&o.payload,transform:o.transform})?.into_iter().find(|c|c.key==key).ok_or("conversion unavailable")?;
+    if c.warning.is_some()&&input["accept_loss"].as_bool()!=Some(true){return Err(c.warning.unwrap().into());}
+    p.validate(o.schema,&c.draft.payload)?;
+    apply_adjustment(ctx,&Adjustment{id,transform:c.draft.transform,payload:Some(c.draft.payload)})
+
 }
 
 fn dist(a:Point,b:Point)->f64{(a.x-b.x).hypot(a.y-b.y)}
@@ -228,10 +279,14 @@ impl<S:Construction> Tool for ConstructionTool<S>{
         Ok(())
     }
     fn context_menu(&self,ctx:&ToolRead<'_>,at:Point)->Result<Option<ToolMenu>>{
-        if !self.0.shows_references(){return Ok(None);}
-        let Some(hit)=ctx.nearest_curve(at,10./ctx.view.scale)?else{return Ok(None);};
-        if !ctx.document.objects().iter().any(|o|o.id==hit.object_id&&o.type_id==self.0.object().id()&&ctx.document.layers().iter().any(|l|l.id==o.layer&&l.visible&&!l.locked)){return Ok(None);}
-        Ok(Some(ToolMenu{title:"Construction guide".into(),choices:vec![MenuChoice{label:"Delete guide".into(),input:json!({"construction":Command::Remove{id:hit.object_id}})}]}))
+        let hit=ctx.nearest_curve(at,10./ctx.view.scale)?;
+        let Some(id)=hit.map(|h|h.object_id).filter(|id|editable(ctx,*id).is_some_and(|o|o.type_id==self.0.object().id())).or_else(||{
+            ctx.selection.iter().copied().find(|id|editable(ctx,*id).is_some_and(|o|o.type_id==self.0.object().id())&&object_frame(ctx,editable(ctx,*id).unwrap()).ok().flatten().is_some_and(|f|f.contains(at)))
+        })else{return Ok(None);};
+        let mut choices=conversion_choices(ctx,id)?;
+        if self.0.shows_references(){choices.push(MenuChoice{label:"Delete guide".into(),input:json!({"construction":Command::Remove{id}})});}
+        if choices.is_empty(){return Ok(None);}
+        Ok(Some(ToolMenu{title:self.0.label().into(),choices}))
     }
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()>{
         if let Some(settings)=input.get("settings"){
@@ -243,6 +298,7 @@ impl<S:Construction> Tool for ConstructionTool<S>{
             ctx.settings["style"]=style;
             return Ok(());
         }
+        if let Some(convert)=input.get("convert"){return apply_conversion(ctx,convert,Some(self.0.object().id()));}
         if let Some(command)=input.get("construction"){
             match serde_json::from_value::<Command>(command.clone())?{
                 Command::Confirm=>{let p=points(&ctx.read())?;if !self.needs_confirm(ctx.settings)?||p.len()!=self.count(ctx.settings)?{return Err("no complete draft".into());}let shape=self.shape(&p,ctx.settings)?;self.insert(ctx,shape,true)}
@@ -498,22 +554,9 @@ pub fn apply_adjustment(ctx:&mut ToolContext<'_>,edit:&Adjustment)->Result<()>{
     ctx.selection.clear();ctx.selection.insert(edit.id);Ok(())
 }
 fn draw_adjustment(ctx:&ToolRead<'_>,o:&Object,frame:SelectionFrame,out:&mut Vec<Primitive>)->Result<()>{
-    let blue=Color(70,140,230);frame.draw(ctx.view,out);
+    frame.draw(ctx.view,out);
     if let Some(edit)=provider(ctx,o).and_then(|p|p.editing()){
-        for (a,b) in edit.guide_lines(o.schema,&o.payload)?{
-            let a=o.transform.apply(a);let b=o.transform.apply(b);let len=dist(a,b);
-            let dash=5./ctx.view.scale;
-            let count=(len/dash).ceil().min(2048.) as usize;
-            if len>0.&&count>0{
-                let mut commands=vec![];
-                for i in (0..count).step_by(2){
-                    let at=|t:f64|Point::new(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);
-                    commands.push(PathCommand::Move(at(i as f64/count as f64)));
-                    commands.push(PathCommand::Line(at((i+1).min(count) as f64/count as f64)));
-                }
-                out.push(stroke(blue,1./ctx.view.scale,commands));
-            }
-        }
+        edit.present_guides(PresentationSubject{schema:o.schema,payload:&o.payload,transform:o.transform},ctx.view,out)?;
     }
     for h in handle_positions(ctx,o)?{crate::layout::draw_control_at(&h,o.transform.apply(h.position),ctx.view,out);}
     Ok(())

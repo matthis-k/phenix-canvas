@@ -2,6 +2,7 @@
 use canvas_core::{Color,Curve,GeometryProvider,Capture,Construction,ConstructionTool,ObjectDraft,PayloadEditing,CanvasControl,ObjectContribution,ObjectType,PathCommand,Point, Primitive,Result,Stroke,ToolContribution,Transform};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
+use crate::modes::{self,Mode};
 
 pub const ELLIPSE_TOOL:&str="phenix.geometry.ellipse-tool";
 pub const OVAL_TOOL:&str="phenix.geometry.oval-tool";
@@ -32,7 +33,7 @@ fn length(p:Point)->f64{p.x.hypot(p.y)}
 fn style()->Stroke{Stroke{color:Color(36,107,93),width:2.,opacity:1.}}
 fn path(commands:Vec<PathCommand>)->Primitive{Primitive::Path{commands,fill:None,stroke:Some(style())}}
 #[derive(Clone,Copy,Debug,Serialize,Deserialize)]
-struct Ellipse{center:Point,axis:Point,minor:f64}
+struct Ellipse{center:Point,axis:Point,minor:f64,#[serde(default,skip_serializing_if="Mode::legacy")] mode:Mode}
 impl Ellipse{
     fn at(self,x:f64,y:f64)->Point{
         let frame=Transform::axis_frame(self.center,self.axis).expect("validated ellipse");
@@ -89,31 +90,68 @@ impl Construction for EllipseType{
     fn outline_color(&self)->Option<[u8;3]>{Some([36,107,93])}
     fn build(&self,p:&[Point],s:&Value)->Result<ObjectDraft>{
         let [center,tip,width]=axes_input(p,s);
-        axis_draft(center,tip,width,|major,minor|Ok(serde_json::to_value(Ellipse{center:Point::new(0.,0.),axis:Point::new(major,0.),minor})?))
+        axis_draft(center,tip,width,|major,minor|Ok(serde_json::to_value(Ellipse{center:Point::new(0.,0.),axis:Point::new(major,0.),minor,mode:Mode::for_settings(s,true)})?))
     }
+}
+/// Handles remain tied to construction axes, never to whichever dimension
+/// currently happens to be the longer one.
+fn rounded_handles(mode:Mode,w:f64,h:f64)->Vec<CanvasControl>{
+    match mode{
+        Mode::Aabb=>vec![CanvasControl::handle("corner",Point::new(w,h))],
+        Mode::Boundaries=>modes::bound_handles(Point::new(-w,-h),Point::new(w,h)),
+        Mode::Diameter=>vec![CanvasControl::handle("first_negative",Point::new(-w,0.)),CanvasControl::handle("first",Point::new(w,0.)),CanvasControl::handle("second",Point::new(0.,h))],
+        _=>vec![CanvasControl::handle("first",Point::new(w,0.)),CanvasControl::handle("second",Point::new(0.,h))],
+    }
+}
+fn rounded_guides(mode:Mode,w:f64,h:f64,t:Transform,view:canvas_core::Viewport,out:&mut Vec<Primitive>){
+    let p=|x,y|t.apply(Point::new(x,y));
+    match mode{
+        Mode::Aabb=>{modes::bounds_guides(out,Point::new(-w,-h),Point::new(w,h),t,view);modes::line(out,p(-w,-h),p(w,h),view,true,true);}
+        Mode::Boundaries=>modes::bounds_guides(out,Point::new(-w,-h),Point::new(w,h),t,view),
+        _=>{
+            modes::line(out,if mode==Mode::Diameter||mode==Mode::Legacy{p(-w,0.)}else{p(0.,0.)},p(w,0.),view,true,true);
+            modes::line(out,p(0.,0.),p(0.,h),view,true,true);
+        }
+    }
+}
+fn resize_box(mode:Mode,w:f64,h:f64,key:&str,q:Point)->Result<(Point,f64,f64)>{
+    let mut a=Point::new(-w,-h);let mut b=Point::new(w,h);
+    if mode==Mode::Boundaries&&modes::edit_bounds(&mut a,&mut b,key,q){
+        return Ok((modes::mid(a,b),(b.x-a.x)/2.,(b.y-a.y)/2.));
+    }
+    let (w,h)=match key{
+        "first"|"first_negative"=>(q.x.abs().max(0.01),h),
+        "second"=>(w,q.y.abs().max(0.01)),
+        "corner"=>(q.x.abs().max(0.01),q.y.abs().max(0.01)),
+        _=>return Err("unknown rounded handle".into()),
+    };Ok((Point::new(0.,0.),w,h))
 }
 impl PayloadEditing for EllipseType{
     fn handles(&self,s:u32,v:&Value)->Result<Vec<CanvasControl>>{
-        let e=ellipse(s,v)?;Ok(vec![CanvasControl::handle("first",e.at(1.,0.)),CanvasControl::handle("second",e.at(0.,1.))])
+        let e=ellipse(s,v)?;let t=Transform::axis_frame(e.center,e.axis).ok_or("invalid ellipse")?;
+        Ok(rounded_handles(e.mode,length(e.axis),e.minor).into_iter().map(|mut c|{c.position=t.apply(c.position);c}).collect())
     }
-    fn guide_lines(&self,s:u32,v:&Value)->Result<Vec<(Point,Point)>>{
-        let e=ellipse(s,v)?;Ok(vec![(e.at(-1.,0.),e.at(1.,0.)),(e.at(0.,-1.),e.at(0.,1.))])
+    fn present_guides(&self,s:canvas_core::PresentationSubject<'_>,view:canvas_core::Viewport,out:&mut Vec<Primitive>)->Result<()>{
+        let e=ellipse(s.schema,s.payload)?;let t=Transform::axis_frame(e.center,e.axis).ok_or("invalid ellipse")?.then(s.transform);
+        rounded_guides(e.mode,length(e.axis),e.minor,t,view,out);Ok(())
+    }
+    fn conversions(&self,s:canvas_core::PresentationSubject<'_>)->Result<Vec<canvas_core::RepresentationConversion>>{
+        let e=ellipse(s.schema,s.payload)?;let t=Transform::axis_frame(e.center,e.axis).ok_or("invalid ellipse")?.then(s.transform);
+        modes::proposals(e.mode,&[Mode::Aabb,Mode::Boundaries,Mode::Radius,Mode::Diameter],Point::new(0.,0.),length(e.axis),e.minor,t,|mode,c,w,h,t|{
+            Ok(ObjectDraft{payload:serde_json::to_value(Ellipse{center:c,axis:Point::new(w,0.),minor:h,mode})?,transform:t})
+        })
     }
     fn edit(&self,s:u32,v:&Value,key:&str,p:Point)->Result<Value>{
-        let mut e=ellipse(s,v)?;
-        let frame=Transform::axis_frame(e.center,e.axis).ok_or("invalid ellipse")?;
-        let q=frame.rigid_local(p);
-        match key{
-            "first"=>{let major=q.x.abs();e.axis=Point::new(frame.0[0]*major,frame.0[1]*major);},
-            "second"=>e.minor=q.y.abs(),_=>return Err("unknown ellipse handle".into())
-        }
+        let mut e=ellipse(s,v)?;let t=Transform::axis_frame(e.center,e.axis).ok_or("invalid ellipse")?;
+        let (center,w,h)=resize_box(e.mode,length(e.axis),e.minor,key,t.rigid_local(p))?;
+        e.center=t.apply(center);e.axis=Point::new(t.0[0]*w,t.0[1]*w);e.minor=h;
         Ok(serde_json::to_value(e)?)
     }
 }
 // Oval is explicitly a stadium: two parallel segments and two semicircles.
 // The rectangle's longer side determines orientation.
 #[derive(Clone,Copy,Serialize,Deserialize)]
-struct Oval{start:Point,end:Point}
+struct Oval{start:Point,end:Point,#[serde(default,skip_serializing_if="Mode::legacy")] mode:Mode}
 #[derive(Clone,Copy)]
 struct Stadium{center:Point,half:f64,r:f64,vertical:bool}
 impl Stadium{
@@ -176,26 +214,33 @@ impl Construction for OvalType{
     fn build(&self,p:&[Point],s:&Value)->Result<ObjectDraft>{
         let [center,tip,width]=axes_input(p,s);
         axis_draft(center,tip,width,|major,minor|{
-            Ok(serde_json::to_value(Oval{start:Point::new(-major,-minor),end:Point::new(major,minor)})?)
+            Ok(serde_json::to_value(Oval{start:Point::new(-major,-minor),end:Point::new(major,minor),mode:Mode::for_settings(s,true)})?)
         })
     }
 }
 impl PayloadEditing for OvalType{
     fn handles(&self,s:u32,v:&Value)->Result<Vec<CanvasControl>>{
-        let o=stadium(s,v)?;
-        Ok(vec![CanvasControl::handle("length",o.at(o.half+o.r,0.)),CanvasControl::handle("width",o.at(0.,o.r))])
+        stadium(s,v)?;let o:Oval=serde_json::from_value(v.clone())?;
+        let c=mid(o.start,o.end);let w=(o.end.x-o.start.x).abs()/2.;let h=(o.end.y-o.start.y).abs()/2.;
+        Ok(rounded_handles(o.mode,w,h).into_iter().map(|mut p|{p.position=Point::new(p.position.x+c.x,p.position.y+c.y);p}).collect())
     }
-    fn guide_lines(&self,s:u32,v:&Value)->Result<Vec<(Point,Point)>>{
-        let o=stadium(s,v)?;Ok(vec![(o.at(-o.half-o.r,0.),o.at(o.half+o.r,0.)),(o.at(0.,-o.r),o.at(0.,o.r))])
+    fn present_guides(&self,s:canvas_core::PresentationSubject<'_>,view:canvas_core::Viewport,out:&mut Vec<Primitive>)->Result<()>{
+        stadium(s.schema,s.payload)?;let o:Oval=serde_json::from_value(s.payload.clone())?;
+        rounded_guides(o.mode,(o.end.x-o.start.x).abs()/2.,(o.end.y-o.start.y).abs()/2.,Transform::translation(mid(o.start,o.end)).then(s.transform),view,out);Ok(())
+    }
+    fn conversions(&self,s:canvas_core::PresentationSubject<'_>)->Result<Vec<canvas_core::RepresentationConversion>>{
+        stadium(s.schema,s.payload)?;let o:Oval=serde_json::from_value(s.payload.clone())?;
+        modes::proposals(o.mode,&[Mode::Aabb,Mode::Boundaries,Mode::Radius,Mode::Diameter],mid(o.start,o.end),(o.end.x-o.start.x).abs()/2.,(o.end.y-o.start.y).abs()/2.,s.transform,|mode,c,w,h,t|{
+            Ok(ObjectDraft{payload:serde_json::to_value(Oval{start:Point::new(c.x-w,c.y-h),end:Point::new(c.x+w,c.y+h),mode})?,transform:t})
+        })
     }
     fn edit(&self,s:u32,v:&Value,key:&str,p:Point)->Result<Value>{
-        let o=stadium(s,v)?;
-        let axis=if o.vertical{Point::new(0.,1.)}else{Point::new(1.,0.)};
-        let frame=Transform::axis_frame(o.center,axis).ok_or("invalid oval")?;
-        let q=frame.rigid_local(p);
-        let (major,minor)=match key{"length"=>(q.x.abs(),o.r),"width"=>(o.half+o.r,q.y.abs()),_=>return Err("unknown oval handle".into())};
-        let (w,h)=if o.vertical{(minor,major)}else{(major,minor)};
-        Ok(serde_json::to_value(Oval{start:Point::new(o.center.x-w,o.center.y-h),end:Point::new(o.center.x+w,o.center.y+h)})?)
+        stadium(s,v)?;let mut o:Oval=serde_json::from_value(v.clone())?;
+        let c=mid(o.start,o.end);
+        let (shift,w,h)=resize_box(o.mode,(o.end.x-o.start.x).abs()/2.,(o.end.y-o.start.y).abs()/2.,key,Point::new(p.x-c.x,p.y-c.y))?;
+        let c=Point::new(c.x+shift.x,c.y+shift.y);
+        o.start=Point::new(c.x-w,c.y-h);o.end=Point::new(c.x+w,c.y+h);
+        Ok(serde_json::to_value(o)?)
     }
 }
 pub fn register(r:&mut phenix_plugin::Registrar)->std::result::Result<(),phenix_plugin::Failure>{

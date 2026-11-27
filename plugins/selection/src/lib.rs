@@ -48,6 +48,7 @@ impl Tool for Select {
             None=>std::collections::BTreeSet::new(),
         }};
         let mut choices=vec![];
+        if ids.len()==1{choices.extend(canvas_core::conversion_choices(ctx,*ids.iter().next().unwrap())?);}
         for (label,op) in [("Copy","copy"),("Cut","cut"),("Duplicate","duplicate"),("Delete","delete")]{
             if !ids.is_empty(){choices.push(canvas_core::MenuChoice{label:label.into(),input:json!({"context":op,"ids":ids})});}
         }
@@ -57,6 +58,7 @@ impl Tool for Select {
     }
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()> {
         if let Some(settings)=input.get("settings"){*ctx.settings=canvas_core::resolve_parameters(&selection_parameters(),settings)?;return Ok(());}
+        if let Some(convert)=input.get("convert"){return canvas_core::apply_conversion(ctx,convert,None);}
         if let Some(op)=input["context"].as_str(){return context_action(ctx,op,&input);}
         if let Some(region)=input.get("region"){
             let polygon:Vec<Point>=serde_json::from_value(region.clone())?;

@@ -4,6 +4,7 @@ use serde_json::Value;
 mod straight;
 mod rounded;
 mod boundaries;
+mod modes;
 mod calibration;
 pub const TYPE: &str = "phenix.geometry.circle";
 pub const TOOL: &str = "phenix.geometry.circle-tool";

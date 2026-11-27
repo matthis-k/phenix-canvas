@@ -4,11 +4,12 @@ use canvas_core::{Color,Curve,GeometryProvider,Capture,Construction,Construction
 use serde::{Serialize,Deserialize};
 use serde_json::Value;
 use std::marker::PhantomData;
+use crate::modes::{self,Mode};
 
 pub const LINE_TOOL:&str="phenix.geometry.line-tool";
 pub const RECT_TOOL:&str="phenix.geometry.rectangle-tool";
 #[derive(Clone,Copy,Serialize,Deserialize)]
-struct Ends{start:Point,end:Point}
+struct Ends{start:Point,end:Point,#[serde(default,skip_serializing_if="Mode::legacy")] mode:Mode}
 trait Shape:Send+Sync+'static{
     const TYPE:&'static str;
     const TOOL:&'static str;
@@ -99,9 +100,12 @@ impl<S:Shape> Construction for Provider<S>{
     fn construction_parameters(&self)->Vec<canvas_core::Parameter>{if S::oriented(){vec![canvas_core::Parameter::toggle("free_orientation","Free orientation",false).quick("M 3 3 L 21 3 L 21 21 L 3 21 Z M 3 21 L 21 3"),canvas_core::Parameter::toggle("boundaries","Adjust four boundaries",false)]}else{vec![]}}
     fn captures(&self,s:&Value)->&'static [Capture]{if S::oriented()&&s["free_orientation"].as_bool()==Some(true){&[Capture::Endpoints,Capture::Point]}else{&[Capture::Endpoints]}}
     fn capture_hint(&self,step:usize,s:&Value)->Option<&'static str>{if self.captures(s).len()==2{Some(if step==0{"Drag first edge"}else{"Choose perpendicular height"})}else{Some(S::HINT)}}
-    fn build(&self,p:&[Point],s:&Value)->Result<ObjectDraft>{if self.captures(s).len()==1{return Ok(ObjectDraft::local(serde_json::to_value(Ends{start:p[0],end:p[1]})?));}
+    fn build(&self,p:&[Point],s:&Value)->Result<ObjectDraft>{if self.captures(s).len()==1{
+        let mode=if S::oriented(){Mode::for_settings(s,false)}else{Mode::Legacy};
+        let (start,end)=if mode==Mode::Boundaries{(Point::new(p[0].x.min(p[1].x),p[0].y.min(p[1].y)),Point::new(p[0].x.max(p[1].x),p[0].y.max(p[1].y)))}else{(p[0],p[1])};
+        return Ok(ObjectDraft::local(serde_json::to_value(Ends{start,end,mode})?));}
         let axis=Point::new(p[1].x-p[0].x,p[1].y-p[0].y);let frame=Transform::axis_frame(p[0],axis).ok_or("invalid edge")?;
-        let h=frame.rigid_local(p[2]).y;Ok(ObjectDraft{payload:serde_json::to_value(Ends{start:Point::new(0.,0.),end:Point::new(axis.x.hypot(axis.y),h)})?,transform:frame})
+        let h=frame.rigid_local(p[2]).y;Ok(ObjectDraft{payload:serde_json::to_value(Ends{start:Point::new(0.,0.),end:Point::new(axis.x.hypot(axis.y),h),mode:Mode::Edge})?,transform:frame})
     }
     fn tool_id(&self)->&'static str{S::TOOL}
     fn label(&self)->&'static str{S::LABEL}
@@ -112,14 +116,44 @@ impl<S:Shape> Construction for Provider<S>{
 impl<S:Shape> PayloadEditing for Provider<S>{
     fn handles(&self,s:u32,v:&Value)->Result<Vec<CanvasControl>>{
         let e=decode::<S>(s,v)?;
-        Ok(vec![CanvasControl::handle("start",e.start),CanvasControl::handle("end",e.end)])
+        Ok(match e.mode{
+            Mode::Edge=>vec![CanvasControl::handle("base_start",e.start),CanvasControl::handle("base_end",Point::new(e.end.x,e.start.y)),CanvasControl::handle("height",Point::new((e.start.x+e.end.x)/2.,e.end.y))],
+            Mode::Boundaries=>modes::bound_handles(e.start,e.end),
+            _=>vec![CanvasControl::handle("start",e.start),CanvasControl::handle("end",e.end)],
+        })
     }
     fn guide_lines(&self,s:u32,v:&Value)->Result<Vec<(Point,Point)>>{
         let e=decode::<S>(s,v)?;Ok(vec![(e.start,e.end)])
     }
+    fn present_guides(&self,s:canvas_core::PresentationSubject<'_>,view:canvas_core::Viewport,out:&mut Vec<Primitive>)->Result<()>{
+        let e=decode::<S>(s.schema,s.payload)?;let t=s.transform;
+        match e.mode{
+            Mode::Edge=>{
+                let b=Point::new(e.end.x,e.start.y);let c=modes::mid(e.start,b);
+                modes::line(out,t.apply(e.start),t.apply(b),view,true,false);
+                modes::line(out,t.apply(c),t.apply(Point::new(c.x,e.end.y)),view,true,true);
+            }
+            Mode::Boundaries=>modes::bounds_guides(out,e.start,e.end,t,view),
+            _=>modes::line(out,t.apply(e.start),t.apply(e.end),view,false,true),
+        }Ok(())
+    }
+    fn conversions(&self,s:canvas_core::PresentationSubject<'_>)->Result<Vec<canvas_core::RepresentationConversion>>{
+        if !S::oriented(){return Ok(vec![]);}
+        let e=decode::<S>(s.schema,s.payload)?;
+        modes::proposals(e.mode,&[Mode::Aabb,Mode::Boundaries,Mode::Edge],modes::mid(e.start,e.end),(e.end.x-e.start.x).abs()/2.,(e.end.y-e.start.y).abs()/2.,s.transform,|mode,c,w,h,t|{
+            let (start,end)=if mode==Mode::Edge{(e.start,e.end)}else{(Point::new(c.x-w,c.y-h),Point::new(c.x+w,c.y+h))};
+            Ok(ObjectDraft{payload:serde_json::to_value(Ends{start,end,mode})?,transform:t})
+        })
+    }
     fn edit(&self,s:u32,v:&Value,key:&str,p:Point)->Result<Value>{
         let mut e=decode::<S>(s,v)?;
-        match key{"start"=>e.start=p,"end"=>e.end=p,_=>return Err("unknown endpoint".into())}
+        match key{
+            "start"=>e.start=p,"end"=>e.end=p,
+            "base_start" if e.mode==Mode::Edge=>e.start.x=p.x,
+            "base_end" if e.mode==Mode::Edge=>e.end.x=p.x,
+            "height" if e.mode==Mode::Edge=>e.end.y=p.y,
+            _=>{if e.mode!=Mode::Boundaries||!modes::edit_bounds(&mut e.start,&mut e.end,key,p){return Err("unknown endpoint".into());}}
+        }
         Ok(serde_json::to_value(e)?)
     }
 }
