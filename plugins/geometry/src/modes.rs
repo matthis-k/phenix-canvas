@@ -14,7 +14,7 @@ impl Mode{
         }else if crate::boundaries::enabled(s){Self::Boundaries}else{Self::Aabb}
     }
     fn key(self)->&'static str{match self{Self::Legacy=>"legacy",Self::Aabb=>"aabb",Self::Boundaries=>"boundaries",Self::Edge=>"edge",Self::Radius=>"radius",Self::Diameter=>"diameter"}}
-    fn name(self)->&'static str{match self{Self::Legacy=>"Legacy",Self::Aabb=>"Axis-aligned diagonal",Self::Boundaries=>"Four boundaries",Self::Edge=>"Base and height",Self::Radius=>"Radius-first",Self::Diameter=>"Diameter-first"}}
+    fn name(self)->&'static str{match self{Self::Legacy=>"Legacy",Self::Aabb=>"Diagonal bounds",Self::Boundaries=>"Four boundaries",Self::Edge=>"Base and height",Self::Radius=>"Radius-first",Self::Diameter=>"Diameter-first"}}
 }
 pub fn mid(a:Point,b:Point)->Point{Point::new((a.x+b.x)/2.,(a.y+b.y)/2.)}
 pub fn line(out:&mut Vec<Primitive>,a:Point,b:Point,view:Viewport,emphasis:bool,arrow:bool){
@@ -37,25 +37,21 @@ pub fn bound_handles(a:Point,b:Point)->Vec<CanvasControl>{
 pub fn edit_bounds(a:&mut Point,b:&mut Point,key:&str,p:Point)->bool{
     match key{"left"=>a.x=p.x.min(b.x-0.01),"right"=>b.x=p.x.max(a.x+0.01),"top"=>a.y=p.y.min(b.y-0.01),"bottom"=>b.y=p.y.max(a.y+0.01),_=>return false};true
 }
-/// Convert a local orthogonal box representation. For axis-aligned targets,
-/// quarter turns are exact and exchange dimensions; arbitrary rotations
-/// require consent and are reset around the same world center. Non-rigid
-/// transforms are deliberately not offered as lossy conversions.
+/// All representations are local to the object frame. Changing the editing
+/// method never changes orientation. Explicit canvas alignment is distinct.
 pub fn proposals(current:Mode,targets:&[Mode],center:Point,w:f64,h:f64,t:Transform,mut build:impl FnMut(Mode,Point,f64,f64,Transform)->Result<ObjectDraft>)->Result<Vec<RepresentationConversion>>{
-    let [a,b,c,d,_,_]=t.0;
-    let rigid=(a*a+b*b-1.).abs()<1e-8&&(c*c+d*d-1.).abs()<1e-8&&(a*c+b*d).abs()<1e-8&&(a*d-b*c-1.).abs()<1e-8;
     let mut result=vec![];
     for &mode in targets{
-        let aligned=matches!(mode,Mode::Aabb|Mode::Boundaries);
-        if mode==current&&(!aligned||(b.abs()<1e-8&&c.abs()<1e-8)){continue;}
-        let (center,w,h,t,warning)=if aligned{
-            if !rigid{continue;}
-            let (w,h,warning)=if b.abs()<1e-8&&c.abs()<1e-8{(w,h,None)}
-            else if a.abs()<1e-8&&d.abs()<1e-8{(h,w,None)}
-            else{(w,h,Some("rotation will be lost; center and local dimensions retained".into()))};
-            (t.apply(center),w,h,Transform::default(),warning)
-        }else{(center,w,h,t,None)};
-        result.push(RepresentationConversion{key:mode.key().into(),label:format!("Convert to {}",mode.name()),draft:build(mode,center,w,h,t)?,warning});
+        if mode==current{continue;}
+        result.push(RepresentationConversion{key:mode.key().into(),label:format!("Convert to {}",mode.name()),draft:build(mode,center,w,h,t)?,warning:None});
+    }
+    // An explicit alignment operation is offered for rigid rotated boxes.
+    let [a,b,c,d,_,_]=t.0;
+    let rigid=(a*a+b*b-1.).abs()<1e-8&&(c*c+d*d-1.).abs()<1e-8&&(a*c+b*d).abs()<1e-8&&(a*d-b*c-1.).abs()<1e-8;
+    if rigid&&(a-1.).abs().max(b.abs()).max(c.abs()).max((d-1.).abs())>1e-8{
+        let mode=if targets.contains(&current){current}else{Mode::Aabb};
+        // Preserve local dimensions; do not silently swap the construction axes.
+        result.push(RepresentationConversion{key:"align_canvas".into(),label:"Reset rotation to canvas".into(),draft:build(mode,t.apply(center),w,h,Transform::default())?,warning:Some("rotation will be lost; center and local dimensions retained".into())});
     }
     Ok(result)
 }

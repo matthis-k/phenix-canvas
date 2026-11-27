@@ -94,6 +94,7 @@ impl<S:Shape> GeometryProvider for Provider<S>{
 impl<S:Shape> Construction for Provider<S>{
     fn object(&self)->&dyn ObjectType{self}
     fn confirm_required(&self,s:&Value)->bool{S::oriented()&&crate::boundaries::enabled(s)}
+    fn draft_rotation_bounds(&self,p:&[Point],s:&Value)->Option<[f64;4]>{(p.len()==2&&self.confirm_required(s)).then(||crate::boundaries::extents(p))}
     fn draft_controls(&self,p:&[Point],s:&Value,v:canvas_core::Viewport)->Vec<canvas_core::CanvasControl>{if self.confirm_required(s){crate::boundaries::controls(p,v)}else{vec![]}}
     fn edit_draft(&self,p:&[Point],key:&str,d:Point,_s:&Value)->Result<Vec<Point>>{crate::boundaries::edit(p,key,d)}
 
@@ -141,7 +142,7 @@ impl<S:Shape> PayloadEditing for Provider<S>{
         if !S::oriented(){return Ok(vec![]);}
         let e=decode::<S>(s.schema,s.payload)?;
         modes::proposals(e.mode,&[Mode::Aabb,Mode::Boundaries,Mode::Edge],modes::mid(e.start,e.end),(e.end.x-e.start.x).abs()/2.,(e.end.y-e.start.y).abs()/2.,s.transform,|mode,c,w,h,t|{
-            let (start,end)=if mode==Mode::Edge{(e.start,e.end)}else{(Point::new(c.x-w,c.y-h),Point::new(c.x+w,c.y+h))};
+            let (start,end)=if mode==Mode::Edge&&t==s.transform{(e.start,e.end)}else{(Point::new(c.x-w,c.y-h),Point::new(c.x+w,c.y+h))};
             Ok(ObjectDraft{payload:serde_json::to_value(Ends{start,end,mode})?,transform:t})
         })
     }

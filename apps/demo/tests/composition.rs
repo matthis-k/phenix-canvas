@@ -1360,10 +1360,17 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     e.apply_gesture(rot,0,&gesture((220.,100.),(320.,100.))).unwrap();
     let rotated=e.document().clone();
     let center=rotated.objects()[0].transform.apply(Point::new(220.,200.));
-    assert!(e.apply(t,0,json!({"convert":{"id":id,"key":"aabb","accept_loss":false}})).is_err());
-    assert_eq!(e.document(),&rotated);
     let menu=e.context_menu(t,center).unwrap().unwrap();
     let choice=menu.choices.iter().find(|c|c.input["convert"]["key"]=="aabb").unwrap();
+    assert!(!choice.label.contains("WARNING"));
+    assert!(e.apply(t,0,choice.input.clone()).unwrap());
+    assert_eq!(e.document().objects()[0].transform,rotated.objects()[0].transform);
+    assert_eq!(e.document().objects()[0].payload["mode"],"aabb");
+    let converted=e.document().clone();
+    assert!(e.apply(t,0,json!({"convert":{"id":id,"key":"align_canvas","accept_loss":false}})).is_err());
+    assert_eq!(e.document(),&converted);
+    let menu=e.context_menu(t,center).unwrap().unwrap();
+    let choice=menu.choices.iter().find(|c|c.input["convert"]["key"]=="align_canvas").unwrap();
     assert!(choice.label.contains("rotation will be lost"));
     assert!(e.apply(t,0,choice.input.clone()).unwrap());
     let o=&e.document().objects()[0];assert_eq!(o.transform,canvas_core::Transform::default());
@@ -1371,7 +1378,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     let a=p("start");let b=p("end");
     assert!(((a.x+b.x)/2.-center.x).abs()<1e-8);assert!(((a.y+b.y)/2.-center.y).abs()<1e-8);
     assert!((b.x-a.x-200.).abs()<1e-8);assert!((b.y-a.y-100.).abs()<1e-8);
-    assert!(e.undo());assert_eq!(e.document(),&rotated);
+    assert!(e.undo());assert_eq!(e.document(),&converted);
 }
 #[test] fn rounded_mode_conversion_preserves_geometry_and_reference_identity(){
     for (t,target) in [("phenix.geometry.ellipse-tool","radius"),("phenix.geometry.oval-tool","diameter"),("phenix.geometry.construct.ellipse","diameter"),("phenix.geometry.construct.oval","radius")]{
@@ -1405,5 +1412,31 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
         if h>100.{assert!((a.x-r).abs()<1e-8&&(b.x-r).abs()<1e-8);}
         else{assert!((a.y+r).abs()<1e-8&&(b.y+r).abs()<1e-8);}
         assert_eq!(e.document().objects()[0].payload["mode"],"radius");
+    }
+}
+
+#[test] fn boundary_draft_rotates_before_commit_and_keeps_local_resize_axes(){
+    for t in ["phenix.geometry.rectangle-tool","phenix.geometry.ellipse-tool","phenix.geometry.oval-tool","phenix.geometry.construct.rectangle","phenix.geometry.construct.ellipse","phenix.geometry.construct.oval"]{
+        let mut e=Editor::new(Document::default(),standard()).unwrap();
+        e.apply(t,0,json!({"settings":{"boundaries":true}})).unwrap();
+        assert!(!e.apply_gesture(t,0,&gesture((100.,150.),(300.,250.))).unwrap());
+        // Center (200,200), rotation affordance (200,126), quarter turn.
+        let rotate=gesture((200.,126.),(274.,200.));
+        let p=e.preview(t,&rotate).unwrap();
+        assert!(e.document().objects().is_empty());assert!(!p.groups.is_empty());
+        assert!(!e.apply_gesture(t,0,&rotate).unwrap());
+        // Original right boundary x=300 is now world y=300.
+        let resize=gesture((200.,300.),(215.,340.));
+        let p=e.preview(t,&resize).unwrap();
+        assert!(!e.apply_gesture(t,0,&resize).unwrap());
+        let input=e.interaction_status(t).unwrap().unwrap().confirm.unwrap();
+        assert!(e.apply(t,0,input).unwrap());
+        let o=&e.document().objects()[0];
+        assert_eq!(o.payload["mode"],"boundaries");
+        assert!((o.transform.0[0]).abs()<1e-8&&(o.transform.0[1]-1.).abs()<1e-8);
+        assert_eq!(p.groups[0].0,o.transform);
+        let hit=o.transform.apply(if t.contains("rectangle"){Point::new(340.,200.)}else{Point::new(120.,0.)});
+        assert!((hit.y-340.).abs()<1e-8);
+        assert!(e.undo());
     }
 }

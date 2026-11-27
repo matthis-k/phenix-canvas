@@ -242,13 +242,29 @@ pub fn scenarios()->Vec<Scenario>{
         drag(rectangle,"Draw an aligned rectangle.",(125.,160.),(375.,300.),true,1).check(Payload(0,"/mode",json!("aabb"))),
         Step{instruction:"Hold the rectangle and choose Convert to Base and height.",tool:rectangle,action:Action::Context{at:point(250.,160.),label:"Convert to Base and height"},changed:true,count:1,checks:vec![Payload(0,"/mode",json!("edge"))]},
         drag(rectangle,"Drag the height handle outward.",(250.,300.),(250.,320.),true,1).check(Number(0,"/end/y",320.)),
-        Step{instruction:"Hold the rectangle and choose Convert to Axis-aligned diagonal.",tool:rectangle,action:Action::Context{at:point(250.,220.),label:"Convert to Axis-aligned diagonal"},changed:true,count:1,checks:vec![Payload(0,"/mode",json!("aabb"))]},
+        Step{instruction:"Hold the rectangle and choose Convert to Diagonal bounds.",tool:rectangle,action:Action::Context{at:point(250.,220.),label:"Convert to Diagonal bounds"},changed:true,count:1,checks:vec![Payload(0,"/mode",json!("aabb"))]},
     ]});
     result.push(Scenario{id:"oval-aabb-crossing",primary_tool:"phenix.geometry.oval-tool",mode:"Resize diagonal across aspect ratio",title:"Oval · diagonal resize",goal:"Hold the opposite corner fixed while the capsule passes through a circle.",steps:vec![
         drag("phenix.geometry.oval-tool","Draw an oval from the bounds diagonal.",(110.,150.),(350.,250.),true,1).check(Payload(0,"/mode",json!("aabb"))),
         drag("phenix.geometry.oval-tool","Drag the lower-right corner down to make a square.",(350.,250.),(350.,390.),true,1).check(Custom(|e,_,_|{let o=&e.document().objects()[0];let v=&o.payload;near(v["end"]["y"].as_f64().unwrap()-v["start"]["y"].as_f64().unwrap(),240.);Ok(())})),
         drag("phenix.geometry.oval-tool","Drag the same corner farther down.",(350.,390.),(350.,430.),true,1).check(Custom(|e,_,_|{let o=&e.document().objects()[0];let v=&o.payload;near(v["end"]["y"].as_f64().unwrap()-v["start"]["y"].as_f64().unwrap(),280.);Ok(())})),
     ]});
+    for (id,tool,title) in [
+        ("rectangle-draft-rotation",rectangle,"Rectangle · rotate draft"),
+        ("ellipse-draft-rotation",ellipse,"Ellipse · rotate draft"),
+        ("oval-draft-rotation","phenix.geometry.oval-tool","Oval · rotate draft"),
+        ("construct-rectangle-draft-rotation","phenix.geometry.construct.rectangle","Construct rectangle · rotate draft"),
+        ("construct-ellipse-draft-rotation","phenix.geometry.construct.ellipse","Construct ellipse · rotate draft"),
+        ("construct-oval-draft-rotation","phenix.geometry.construct.oval","Construct oval · rotate draft"),
+    ]{
+        result.push(Scenario{id,primary_tool:tool,mode:"Four boundaries / rotate before commit",title,goal:"Rotate the uncommitted frame, resize in its local axes, then confirm.",steps:vec![
+            settings(tool,"Enable Adjust four boundaries.",json!({"boundaries":true}),0),
+            drag(tool,"Draw the rough bounds.",(100.,150.),(300.,250.),false,0).check(ConfirmAvailable),
+            drag(tool,"Drag the rotation handle a quarter turn.",(200.,126.),(274.,200.),false,0).check(ConfirmAvailable),
+            drag(tool,"Drag the rotated right boundary outward.",(200.,300.),(215.,340.),false,0).check(ConfirmAvailable),
+            Step{instruction:"Confirm the rotated draft.",tool,action:Action::Confirm,changed:true,count:1,checks:vec![Payload(0,"/mode",json!("boundaries")),Custom(|e,_,_|{near(e.document().objects()[0].transform.0[0],0.);near(e.document().objects()[0].transform.0[1],1.);Ok(())})]},
+        ]});
+    }
     // Same pressure sweep for every registered standard brush preset. The
     // actual tool id owns the settings and rendering; no per-brush drawing code.
     for (id,tool,title) in [
