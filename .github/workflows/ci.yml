@@ -12,6 +12,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace --locked
+      - name: Benchmark preview CPU work
+        run: |
+          cargo run --release --locked -p canvas-demo --example preview_bench | tee preview-bench.csv
+          echo '### Preview CPU benchmark (runner, excludes Android transport/render)' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat preview-bench.csv >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Test platform-independent input bindings
         run: |
           mkdir -p /tmp/canvas-input-tests
