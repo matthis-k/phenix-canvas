@@ -35,7 +35,7 @@ jobs:
       - name: Generate tested gesture tutorials
         run: |
           cargo run --release --locked -p canvas-demo --example gesture_walkthroughs -- gesture-walkthroughs
-          for file in gesture-walkthroughs/*.svg; do rsvg-convert "$file" -o "${file%.svg}.png"; done
+          find gesture-walkthroughs -name "*.svg" -print0 | while IFS= read -r -d '' file; do rsvg-convert "$file" -o "${file%.svg}.png"; done
       - uses: actions/upload-artifact@v4
         with:
           name: gesture-walkthroughs
