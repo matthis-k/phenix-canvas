@@ -32,6 +32,15 @@ jobs:
           name: brush-specimens
           path: brush-specimens/
           if-no-files-found: error
+      - name: Generate tested gesture tutorials
+        run: |
+          cargo run --release --locked -p canvas-demo --example gesture_walkthroughs -- gesture-walkthroughs
+          for file in gesture-walkthroughs/*.svg; do rsvg-convert "$file" -o "${file%.svg}.png"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gesture-walkthroughs
+          path: gesture-walkthroughs/
+          if-no-files-found: error
       - name: Test platform-independent input bindings
         run: |
           mkdir -p /tmp/canvas-input-tests
