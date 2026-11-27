@@ -1321,3 +1321,20 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     assert!(e.apply_gesture(canvas_ink::ERASE,0,&[a]).unwrap());
     assert!(e.document().objects().is_empty());
 }
+
+#[test] fn pigment_flow_changes_deposition_but_opacity_only_scales_coverage(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();
+    let t=canvas_ink::PENCIL;
+    let samples=gesture((10.,30.),(230.,30.));
+    let settings=|flow,opacity|json!({"settings":{"width":12.,"smoothing":0.,"flow":flow,"opacity":opacity}});
+    e.apply(t,0,settings(1.,1.)).unwrap();let full=e.preview(t,&samples).unwrap();
+    e.apply(t,0,settings(1.,0.25)).unwrap();let faint=e.preview(t,&samples).unwrap();
+    assert_eq!(full.paths.len(),faint.paths.len());
+    for (a,b) in full.paths.iter().zip(&faint.paths){
+        let (Primitive::Points{positions:a,stroke:x},Primitive::Points{positions:b,stroke:y})=(a,b)else{panic!("expected pigment")};
+        assert_eq!(a,b);assert_eq!(x.width,y.width);assert!((x.opacity*0.25-y.opacity).abs()<1e-12);
+    }
+    e.apply(t,0,settings(0.25,1.)).unwrap();let dry=e.preview(t,&samples).unwrap();
+    let count=|p:&[Primitive]|p.iter().map(|p|match p{Primitive::Points{positions,..}=>positions.len(),_=>0}).sum::<usize>();
+    assert!(count(&dry.paths)<count(&full.paths));
+}

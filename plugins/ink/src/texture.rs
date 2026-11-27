@@ -65,7 +65,7 @@ fn cubic(a:Point,b:Point,c:Point,d:Point,t:f64)->Point{
 /// equal-alpha dabs avoid a separate render primitive for every grain.
 pub(crate) fn render(
     texture:Texture,samples:&[Sample],segments:impl Iterator<Item=PathCommand>,
-    color:Color,width:f64,width_at:impl Fn(f64)->f64,alpha_at:impl Fn(f64)->f64,
+    color:Color,width:f64,width_at:impl Fn(f64)->f64,alpha_at:impl Fn(f64)->f64,flow:f64,opacity:f64,
     budget:usize,mut cache:Option<&mut TextureCache>,out:&mut Vec<Primitive>
 )->Result<()>{
     texture.validate()?;
@@ -125,7 +125,7 @@ pub(crate) fn render(
         // seed derived from their index, not from the eventual stroke length.
         if band>0{local.seed^=band.wrapping_mul(0x9e3779b97f4a7c15);}
         let retained=cache.as_deref_mut().map(|c|c.band(band as usize));
-        render_band(local,&chunk,color,grain,max_width,&width_at,&alpha_at,retained,out)?;
+        render_band(local,&chunk,color,grain,max_width,&width_at,&alpha_at,flow,opacity,retained,out)?;
         if end>=total||index+1>=polyline.len(){break;}
         start_sample=*chunk.last().unwrap();start=end;remaining=remaining.saturating_sub(stations*lanes);
         if remaining<MAX_LANES*4{
@@ -133,7 +133,7 @@ pub(crate) fn render(
             // preserve all already rendered bands and cover the remaining tail.
             let mut tail=vec![start_sample];tail.extend_from_slice(&polyline[index+1..]);
             let grain=grain.max((total-start)/(0.75*32.));
-            render_band(local,&tail,color,grain,max_width,&width_at,&alpha_at,None,out)?;
+            render_band(local,&tail,color,grain,max_width,&width_at,&alpha_at,flow,opacity,None,out)?;
             break;
         }
         grain*=4.;band+=1;
@@ -168,7 +168,7 @@ impl Default for BandCache{
     fn default()->Self{Self{polyline:vec![],checkpoints:vec![],journal:vec![],station:0,traveled:0.,next:0.,buckets:std::array::from_fn(|_|std::array::from_fn(|_|vec![])),pigment:Default::default(),dot:false}}
 }
 impl BandCache{
-    fn deposit(&mut self,texture:Texture,grain:f64,sample:Sample,dx:f64,dy:f64,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,journal:bool){
+    fn deposit(&mut self,texture:Texture,grain:f64,sample:Sample,dx:f64,dy:f64,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,flow:f64,journal:bool){
         let p=sample.position;let pressure=sample.pressure;
         let inclination=sample.tilt.map_or(0.,|t|t.inclination.sin());
         let side=1.+texture.tilt_gain*inclination.powi(2);
@@ -182,8 +182,8 @@ impl BandCache{
         let dab=grain.min(w).max(0.001);
         let radius=((w-dab)/2.).max(0.);
         let lanes=((w/grain).ceil() as usize).clamp(1,MAX_LANES*4);
-        let probability=texture.coverage*(0.10+0.90*pressure.sqrt());
-        let pressure_alpha=alpha_at(pressure)*texture.strength/side.sqrt();
+        let probability=texture.coverage*(0.18+0.82*pressure.sqrt())*flow.sqrt();
+        let pressure_alpha=alpha_at(pressure)*texture.strength*flow.sqrt()/side.sqrt();
         for lane in 0..lanes{
             let seed=texture.seed ^ (self.station as u64).wrapping_mul(0xd6e8feb86659fd93) ^ (lane as u64).wrapping_mul(0xa0761d6478bd642f);
             let transverse=2.*((lane as f64+unit(seed))/lanes as f64)-1.;
@@ -196,14 +196,14 @@ impl BandCache{
             let cell_x=(q.x/grain).floor() as i64 as u64;
             let cell_y=(q.y/grain).floor() as i64 as u64;
             let tooth=unit(cell_x.wrapping_mul(0x9e3779b97f4a7c15)^cell_y.wrapping_mul(0xd6e8feb86659fd93));
-            let contact=probability*(0.35+0.65*tooth);
+            let contact=probability*(0.60+0.40*tooth);
             if unit(seed^0xe7037ed1a0b428db)>contact{continue;}
             let edge_factor=1.-texture.edge*transverse.abs();
             let noise=1.-texture.variation*(1.-tooth);
             let alpha=(pressure_alpha*edge_factor*noise).clamp(0.,1.);
             let level=(alpha*LEVELS as f64).round() as usize;
             if level==0&&texture.accumulation==0.{continue;}
-            let size=((dab/grain* (0.35+0.65*unit(seed^0x589965cc75374cc3)))*SIZES as f64).ceil() as usize;
+            let size=((dab/grain* (0.55+0.45*unit(seed^0x589965cc75374cc3)))*SIZES as f64).ceil() as usize;
             let size=size.clamp(1,SIZES);
             if texture.accumulation>0.{
                 let spacing=grain*0.55;
@@ -227,7 +227,7 @@ impl BandCache{
     /// A tap deposits a finite two-dimensional contact, not one transverse
     /// row. Integrate bounded parallel chords of the circular/tilted tip.
     /// Dwell time deliberately has no effect on dry pigment.
-    fn deposit_dot(&mut self,texture:Texture,grain:f64,sample:Sample,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64){
+    fn deposit_dot(&mut self,texture:Texture,grain:f64,sample:Sample,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,flow:f64){
         let radius=width_at(sample.pressure)/2.;
         let rows=(radius*2./(grain*0.75)).ceil().clamp(1.,96.) as usize;
         let angle=sample.tilt.and_then(|t|t.azimuth).unwrap_or(0.);
@@ -237,7 +237,7 @@ impl BandCache{
             let offset=u*radius;
             let factor=(1.-u*u).max(0.).sqrt();
             let s=Sample{position:Point::new(sample.position.x+dx*offset,sample.position.y+dy*offset),..sample};
-            self.deposit(texture,grain,s,dx,dy,&|p|width_at(p)*factor,alpha_at,false);
+            self.deposit(texture,grain,s,dx,dy,&|p|width_at(p)*factor,alpha_at,flow,false);
         }
     }
     fn rollback(&mut self,edges:usize){
@@ -252,11 +252,11 @@ impl BandCache{
             self.checkpoints.truncate(edges);
         }
     }
-    fn update(&mut self,texture:Texture,polyline:&[Sample],grain:f64,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,journal:bool){
+    fn update(&mut self,texture:Texture,polyline:&[Sample],grain:f64,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,flow:f64,journal:bool){
         let total:f64=polyline.windows(2).map(|w|distance(w[0].position,w[1].position)).sum();
         if total==0.{
             if !self.dot||self.polyline.first()!=polyline.first(){
-                *self=Self::default();self.deposit_dot(texture,grain,polyline[0],width_at,alpha_at);self.dot=true;
+                *self=Self::default();self.deposit_dot(texture,grain,polyline[0],width_at,alpha_at,flow);self.dot=true;
             }
             self.polyline.clear();self.polyline.extend_from_slice(polyline);return;
         }
@@ -271,20 +271,20 @@ impl BandCache{
             let dx=(b.position.x-a.position.x)/len;let dy=(b.position.y-a.position.y)/len;
             while self.next<=self.traveled+len&&self.next<=total{
                 let t=((self.next-self.traveled)/len).clamp(0.,1.);
-                self.deposit(texture,grain,a.interpolate(b,t),dx,dy,width_at,alpha_at,journal);
+                self.deposit(texture,grain,a.interpolate(b,t),dx,dy,width_at,alpha_at,flow,journal);
                 self.next+=grain*0.75;
             }
             self.traveled+=len;
         }
         self.polyline.truncate(shared);self.polyline.extend_from_slice(&polyline[shared..]);
     }
-    fn emit(&mut self,color:Color,grain:f64,contact_width:f64,retain:bool,out:&mut Vec<Primitive>){
+    fn emit(&mut self,color:Color,grain:f64,contact_width:f64,opacity:f64,retain:bool,out:&mut Vec<Primitive>){
         let mut buckets=if retain{self.buckets.clone()}else{std::mem::take(&mut self.buckets)};
         for &dab in self.pigment.values(){emit_dab(&mut buckets,dab);}
         for (size,levels) in buckets.into_iter().enumerate(){
             for (i,commands) in levels.into_iter().enumerate(){
                 if !commands.is_empty(){
-                    out.push(Primitive::Points{positions:commands,stroke:Stroke{color,width:grain.min(contact_width)*(size+1) as f64/SIZES as f64,opacity:(i+1) as f64/LEVELS as f64}});
+                    out.push(Primitive::Points{positions:commands,stroke:Stroke{color,width:grain.min(contact_width)*(size+1) as f64/SIZES as f64,opacity:opacity*(i+1) as f64/LEVELS as f64}});
                 }
             }
         }
@@ -292,13 +292,13 @@ impl BandCache{
 }
 fn render_band(
     texture:Texture,polyline:&[Sample],color:Color,grain:f64,contact_width:f64,
-    width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,cache:Option<&mut BandCache>,out:&mut Vec<Primitive>
+    width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64,flow:f64,opacity:f64,cache:Option<&mut BandCache>,out:&mut Vec<Primitive>
 )->Result<()>{
     let mut fresh=BandCache::default();
     let journal=cache.is_some();
     let state=cache.unwrap_or(&mut fresh);
-    state.update(texture,polyline,grain,width_at,alpha_at,journal);
-    state.emit(color,grain,contact_width,journal,out);
+    state.update(texture,polyline,grain,width_at,alpha_at,flow,journal);
+    state.emit(color,grain,contact_width,opacity,journal,out);
     Ok(())
 }
 

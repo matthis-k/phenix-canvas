@@ -45,7 +45,8 @@ fn render_ink(ink:&Ink,cache:Option<&mut texture::TextureCache>,out:&mut Vec<Pri
         let samples = smooth(&ink.samples, ink.smoothing,ink.width);
         let [r,g,b]=ink.color;
         let color=Color(r,g,b);
-        let alpha=|pressure:f64|ink.opacity*ink.flow*(1.-ink.pressure_opacity+ink.pressure_opacity*(0.06+0.94*pressure));
+        let response=|pressure:f64|1.-ink.pressure_opacity+ink.pressure_opacity*(0.06+0.94*pressure);
+        let alpha=|pressure:f64|ink.opacity*ink.flow*response(pressure);
         let width_at=|pressure:f64|if ink.pressure{ink.width*(0.1+0.9*pressure)}else{ink.width};
         let base_factor=ink.texture.map_or(1.,Texture::base_factor);
         // Constant-width translucent ink uses one path, preventing dark overlap
@@ -62,7 +63,7 @@ fn render_ink(ink:&Ink,cache:Option<&mut texture::TextureCache>,out:&mut Vec<Pri
         }
         }
         if let Some(t)=ink.texture{
-            texture::render(t,&samples,(0..samples.len()-1).map(|i|segment(&samples,i,ink.smoothing)),color,ink.width,width_at,alpha,texture::COMMITTED_DABS,cache,out)?;
+            texture::render(t,&samples,(0..samples.len()-1).map(|i|segment(&samples,i,ink.smoothing)),color,ink.width,width_at,response,ink.flow,ink.opacity,texture::COMMITTED_DABS,cache,out)?;
         }
         Ok(())
 }
@@ -139,12 +140,12 @@ pub struct InkBrush{
 }
 const PEN:InkBrush=InkBrush{id:TOOL,label:"Ink pen",icon:"M 3 21 L 5 13 L 15 3 L 21 9 L 11 19 Z M 5 13 L 11 19 M 13 5 L 19 11",width:4.,color:[39,72,108],opacity:1.,smoothing:0.35,pressure:true,pressure_opacity:0.,flow:1.,texture:None};
 const FINE:InkBrush=InkBrush{id:FINELINER,label:"Fineliner",icon:"M 4 20 L 5 15 L 16 4 L 20 8 L 9 19 Z M 13 7 L 17 11 M 5 15 L 9 19",width:1.5,pressure:false,..PEN};
-const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 3 21 L 6 13 L 16 3 L 21 8 L 11 18 Z M 6 13 L 11 18 M 14 5 L 19 10 M 3 21 L 7 19",width:3.5,color:[65,65,65],opacity:0.98,pressure:false,pressure_opacity:1.,flow:1.,
-    texture:Some(Texture{strength:1.,grain:0.32,coverage:0.98,base:0.,edge:0.20,variation:0.35,seed:0,tilt_gain:2.8,accumulation:1.}),..PEN};
+const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 3 21 L 6 13 L 16 3 L 21 8 L 11 18 Z M 6 13 L 11 18 M 14 5 L 19 10 M 3 21 L 7 19",width:3.5,color:[43,43,43],opacity:0.98,pressure:false,pressure_opacity:1.,flow:1.,
+    texture:Some(Texture{strength:1.,grain:0.38,coverage:1.,base:0.,edge:0.20,variation:0.35,seed:0,tilt_gain:2.8,accumulation:1.}),..PEN};
 const GREASE:InkBrush=InkBrush{id:GREASE_PENCIL,label:"Grease pencil",icon:"M 3 20 L 5 12 L 14 3 L 21 10 L 12 19 Z M 5 12 L 12 19 M 11 6 L 18 13 M 8 9 L 15 16",width:7.,color:[42,42,42],opacity:0.95,pressure:true,pressure_opacity:0.35,flow:0.95,
     texture:Some(Texture{strength:0.8,grain:0.8,coverage:0.95,base:0.65,edge:0.15,variation:0.35,seed:0,tilt_gain:0.,accumulation:0.}),..PEN};
 const WATERCOLOR:InkBrush=InkBrush{id:WATERCOLOR_PENCIL,label:"Watercolor pencil",icon:"M 3 17 L 5 12 L 14 3 L 18 7 L 9 16 Z M 5 12 L 9 16 M 17 13 C 16 16 13 18 13 20 C 13 24 21 24 21 20 C 21 18 18 16 17 13 Z",width:9.,color:[45,105,165],opacity:0.82,pressure:true,pressure_opacity:0.8,flow:0.9,
-    texture:Some(Texture{strength:0.9,grain:1.2,coverage:0.85,base:0.38,edge:0.55,variation:0.65,seed:0,tilt_gain:0.,accumulation:0.}),..PEN};
+    texture:Some(Texture{strength:0.9,grain:1.2,coverage:0.92,base:0.42,edge:0.32,variation:0.75,seed:0,tilt_gain:0.,accumulation:0.}),..PEN};
 const MARKER:InkBrush=InkBrush{id:HIGHLIGHT,label:"Highlight",icon:"M 3 16 L 12 7 L 20 15 L 11 24 L 3 24 Z M 12 7 L 16 3 L 24 11 L 20 15 M 2 22 L 9 22",width:16.,color:[244,207,45],opacity:0.32,pressure:false,..PEN};
 static INK_TYPE:InkType=InkType;
 impl Brush for InkBrush{
@@ -158,11 +159,11 @@ impl Brush for InkBrush{
             Parameter::number("width","Size",self.width,0.1,100.,&[0.5,1.,1.5,2.5,4.,7.,12.,16.,24.,40.]).logarithmic().quick("M 3 5 L 21 5 M 3 12 L 21 12 M 3 19 L 21 19"),
             Parameter::color("color","Color",self.color).quick("M 12 3 C 17 3 21 7 21 12 C 21 17 17 21 12 21 C 7 21 3 17 3 12 C 3 7 7 3 12 3 Z"),
             Parameter::number("opacity","Opacity",self.opacity,0.01,1.,&[0.1,0.25,0.5,0.75,1.]).percent().quick("M 12 2 C 9 7 4 12 4 16 C 4 24 20 24 20 16 C 20 12 15 7 12 2 Z"),
-            Parameter::number("flow","Flow",self.flow,0.01,1.,&[0.1,0.25,0.5,0.75,1.]),
             Parameter::number("pressure_opacity","Pressure → opacity",self.pressure_opacity,0.,1.,&[0.,0.5,1.]),
         ];
         values.push(Parameter::number("smoothing","Smoothing",self.smoothing,0.,1.,&[0.,0.35,0.6,1.]));
         if let Some(t)=self.texture{
+            values.push(Parameter::number("flow","Pigment flow",self.flow,0.01,1.,&[0.1,0.25,0.5,0.75,1.]).percent());
             values.extend([
                 Parameter::number("texture_strength","Texture strength",t.strength,0.,1.,&[0.,0.25,0.5,0.75,1.]),
                 Parameter::number("grain","Grain size",t.grain,0.1,20.,&[0.2,0.5,1.,2.,4.]),
@@ -207,7 +208,7 @@ impl InkBrush{
                 tilt_gain:number("tilt_gain")?,accumulation:number("accumulation")?})
         }else{None};
         let ink=Ink{samples,texture,width:number("width")?,color:serde_json::from_value(settings["color"].clone())?,
-            opacity:number("opacity")?,flow:number("flow")?,pressure:self.pressure,
+            opacity:number("opacity")?,flow:if texture.is_some(){number("flow")?}else{1.},pressure:self.pressure,
             pressure_opacity:number("pressure_opacity")?,smoothing:if settings["follow_guides"].as_bool().unwrap_or(false){0.}else{number("smoothing")?}};
         Ok(ink)
     }

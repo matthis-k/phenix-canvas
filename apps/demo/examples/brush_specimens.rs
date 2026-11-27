@@ -32,7 +32,7 @@ fn cases(textured:bool,graphite:bool)->Vec<Case>{
         case("Full pressure / 1.0",json!({}),0,1.,0.),
         case("Size 16",json!({"width":16.}),0,-1.,0.),
         case("Opacity 25%",json!({"opacity":0.25}),0,-1.,0.),
-        case("Flow 25%",json!({"flow":0.25}),0,-1.,0.),
+        if textured{case("Flow 25%",json!({"flow":0.25}),0,-1.,0.)}else{case("Size 0.5",json!({"width":0.5}),0,-1.,0.)},
         case("Pressure to opacity 0%",json!({"pressure_opacity":0.}),0,-1.,0.),
         case("Pressure to opacity 100%",json!({"pressure_opacity":1.}),0,-1.,0.),
         case("Smoothing 0 / noisy input",json!({"smoothing":0.,"width":6.}),2,0.7,0.),
