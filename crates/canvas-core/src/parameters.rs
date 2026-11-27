@@ -100,7 +100,7 @@ impl OutlineStyle{
     }
     pub fn apply(&self,paths:&mut [Primitive]){
         for p in paths{
-            if let Primitive::Path{stroke:Some(stroke),..}=p{
+            if let Primitive::Path{stroke:Some(stroke),..}|Primitive::Points{stroke,..}=p{
                 stroke.color=Color(self.color[0],self.color[1],self.color[2]);stroke.width=self.width;stroke.opacity=self.opacity;
             }
         }

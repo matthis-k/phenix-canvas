@@ -458,7 +458,7 @@ fn gesture(a:(f64,f64),b:(f64,f64))->[canvas_core::PointerSample;2] {
         e.apply_gesture(tool,0,&samples).unwrap();
     }
     let scene=e.render().unwrap();
-    let style=|p:&Primitive|match p{Primitive::Path{stroke:Some(s),..}=>(s.width,s.opacity),_=>panic!("expected stroke")};
+    let style=|p:&Primitive|match p{Primitive::Path{stroke:Some(s),..}|Primitive::Points{stroke:s,..}=>(s.width,s.opacity),_=>panic!("expected stroke")};
     let fine=&scene.groups[0].1;
     let pen=&scene.groups[1].1;
     let pencil=&scene.groups[2].1;
@@ -561,15 +561,9 @@ impl phenix_plugin::PluginInstance for ExternalBrushPlugin{
     // Floating-point interpolation may differ by a few ULPs at segment boundaries.
     assert_eq!(a.paths.len(),b.paths.len());
     for (a,b) in a.paths.iter().zip(&b.paths){
-        if let (Primitive::Path{commands:a,..},Primitive::Path{commands:b,..})=(a,b){
-            assert_eq!(a.len(),b.len());
-            for (a,b) in a.iter().zip(b){
-                match (a,b){
-                    (PathCommand::Move(a),PathCommand::Move(b))|(PathCommand::Line(a),PathCommand::Line(b))=>assert!((a.x-b.x).hypot(a.y-b.y)<1e-9),
-                    _=>panic!("expected grain dab")
-                }
-            }
-        }else{panic!("expected grain path")}
+        let (Primitive::Points{positions:a,..},Primitive::Points{positions:b,..})=(a,b)else{panic!("expected grain points")};
+        assert_eq!(a.len(),b.len());
+        for (a,b) in a.iter().zip(b){assert!((a.x-b.x).hypot(a.y-b.y)<1e-9);}
     }
 }
 
@@ -705,7 +699,7 @@ impl phenix_plugin::PluginInstance for ExternalBrushPlugin{
     let b=e.preview(tool,&shaded).unwrap();
     let height=|paths:&[Primitive]|{
         let mut min=f64::INFINITY;let mut max=f64::NEG_INFINITY;
-        for p in paths{if let Primitive::Path{commands,..}=p{for c in commands{if let PathCommand::Move(p)=c{min=min.min(p.y);max=max.max(p.y);}}}}
+        for p in paths{if let Primitive::Points{positions,..}=p{for p in positions{min=min.min(p.y);max=max.max(p.y);}}}
         max-min
     };
     assert!(height(&b.paths)>height(&a.paths)*1.5);
@@ -996,7 +990,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     let tool="phenix.ink.pencil";
     e.apply(tool,0,json!({"settings":{"width":40.,"smoothing":0.,"grain":0.1}})).unwrap();
     let samples=[canvas_core::PointerSample::new(Point::new(0.,0.),1.),canvas_core::PointerSample::new(Point::new(150000.,0.),1.)];
-    let count=|paths:&[Primitive]|paths.iter().map(|p|match p{Primitive::Path{commands,..}=>commands.len()/2,_=>0}).sum::<usize>();
+    let count=|paths:&[Primitive]|paths.iter().map(|p|match p{Primitive::Points{positions,..}=>positions.len(),_=>0}).sum::<usize>();
     let preview=e.preview(tool,&samples).unwrap();
     assert!(count(&preview.paths)>0&&count(&preview.paths)<=200_000);
     assert!(e.apply_gesture(tool,0,&samples).unwrap());
@@ -1076,8 +1070,8 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     let long=gesture((0.,0.),(9000.,0.));
     let positions=|p:&canvas_core::GesturePreview|{
         let mut points=vec![];
-        for primitive in &p.paths{if let Primitive::Path{commands,..}=primitive{
-            for c in commands{if let PathCommand::Move(p)=c{if p.x<290.{points.push((p.x.to_bits(),p.y.to_bits()));}}}
+        for primitive in &p.paths{if let Primitive::Points{positions,..}=primitive{
+            for p in positions{if p.x<290.{points.push((p.x.to_bits(),p.y.to_bits()));}}
         }}
         points.sort_unstable();points
     };
@@ -1309,4 +1303,21 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     let old=std::thread::spawn(move||snapshot.preview(tool,&samples,None).unwrap()).join().unwrap();
     assert_eq!(expected.paths,old.paths);assert_eq!(expected.view,old.view);
     assert_ne!(old.paths,e.preview(tool,&samples).unwrap().paths);
+}
+
+#[test] fn graphite_tap_deposits_two_dimensional_footprint_and_does_not_depend_on_dwell(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();
+    let tool=canvas_ink::PENCIL;
+    e.apply(tool,0,json!({"settings":{"width":16.,"smoothing":0.}})).unwrap();
+    let a=canvas_core::PointerSample::new(Point::new(50.,50.),0.85);
+    let p=e.preview(tool,&[a]).unwrap();
+    let points:Vec<_>=p.paths.iter().flat_map(|p|match p{Primitive::Points{positions,..}=>positions.as_slice(),_=>&[]}).collect();
+    let bounds=points.iter().fold([f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY],|b,p|[b[0].min(p.x),b[1].min(p.y),b[2].max(p.x),b[3].max(p.y)]);
+    assert!(bounds[2]-bounds[0]>10.&&bounds[3]-bounds[1]>10.);
+    let mut b=a;b.time_ms=Some(2000.);
+    assert_eq!(p.paths,e.preview(tool,&[a,b]).unwrap().paths);
+    e.apply_gesture(tool,0,&[a]).unwrap();
+    assert_eq!(p.paths,e.render().unwrap().groups[0].1);
+    assert!(e.apply_gesture(canvas_ink::ERASE,0,&[a]).unwrap());
+    assert!(e.document().objects().is_empty());
 }

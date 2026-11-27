@@ -7,7 +7,7 @@ fn percentile(values:&mut [Duration],p:usize)->f64{
 }
 fn count(p:&[Primitive])->usize{p.iter().map(|p|match p{
     Primitive::Path{commands,..}=>commands.len(),
-    Primitive::Ribbon{sections,..}=>sections.len(),_=>1
+    Primitive::Ribbon{sections,..}=>sections.len(),Primitive::Points{positions,..}=>positions.len(),_=>1
 }).sum()}
 fn main(){
     println!("tool,samples,cold_p50_ms,cold_p95_ms,retained_p50_ms,retained_p95_ms,geometry_items,commit_ms,first_render_ms");

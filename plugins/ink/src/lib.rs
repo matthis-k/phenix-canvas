@@ -42,7 +42,7 @@ impl ObjectType for InkType {
     }
 }
 fn render_ink(ink:&Ink,cache:Option<&mut texture::TextureCache>,out:&mut Vec<Primitive>)->Result<()>{
-        let samples = smooth(&ink.samples, ink.smoothing);
+        let samples = smooth(&ink.samples, ink.smoothing,ink.width);
         let [r,g,b]=ink.color;
         let color=Color(r,g,b);
         let alpha=|pressure:f64|ink.opacity*ink.flow*(1.-ink.pressure_opacity+ink.pressure_opacity*(0.06+0.94*pressure));
@@ -139,12 +139,12 @@ pub struct InkBrush{
 }
 const PEN:InkBrush=InkBrush{id:TOOL,label:"Ink pen",icon:"M 3 21 L 5 13 L 15 3 L 21 9 L 11 19 Z M 5 13 L 11 19 M 13 5 L 19 11",width:4.,color:[39,72,108],opacity:1.,smoothing:0.35,pressure:true,pressure_opacity:0.,flow:1.,texture:None};
 const FINE:InkBrush=InkBrush{id:FINELINER,label:"Fineliner",icon:"M 4 20 L 5 15 L 16 4 L 20 8 L 9 19 Z M 13 7 L 17 11 M 5 15 L 9 19",width:1.5,pressure:false,..PEN};
-const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 3 21 L 6 13 L 16 3 L 21 8 L 11 18 Z M 6 13 L 11 18 M 14 5 L 19 10 M 3 21 L 7 19",width:3.5,color:[90,90,90],opacity:0.95,pressure:false,pressure_opacity:1.,flow:0.9,
-    texture:Some(Texture{strength:1.,grain:0.32,coverage:0.92,base:0.,edge:0.25,variation:0.55,seed:0,tilt_gain:2.8,accumulation:1.}),..PEN};
+const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 3 21 L 6 13 L 16 3 L 21 8 L 11 18 Z M 6 13 L 11 18 M 14 5 L 19 10 M 3 21 L 7 19",width:3.5,color:[65,65,65],opacity:0.98,pressure:false,pressure_opacity:1.,flow:1.,
+    texture:Some(Texture{strength:1.,grain:0.32,coverage:0.98,base:0.,edge:0.20,variation:0.35,seed:0,tilt_gain:2.8,accumulation:1.}),..PEN};
 const GREASE:InkBrush=InkBrush{id:GREASE_PENCIL,label:"Grease pencil",icon:"M 3 20 L 5 12 L 14 3 L 21 10 L 12 19 Z M 5 12 L 12 19 M 11 6 L 18 13 M 8 9 L 15 16",width:7.,color:[42,42,42],opacity:0.95,pressure:true,pressure_opacity:0.35,flow:0.95,
     texture:Some(Texture{strength:0.8,grain:0.8,coverage:0.95,base:0.65,edge:0.15,variation:0.35,seed:0,tilt_gain:0.,accumulation:0.}),..PEN};
-const WATERCOLOR:InkBrush=InkBrush{id:WATERCOLOR_PENCIL,label:"Watercolor pencil",icon:"M 3 17 L 5 12 L 14 3 L 18 7 L 9 16 Z M 5 12 L 9 16 M 17 13 C 16 16 13 18 13 20 C 13 24 21 24 21 20 C 21 18 18 16 17 13 Z",width:9.,color:[45,105,165],opacity:0.7,pressure:true,pressure_opacity:0.8,flow:0.7,
-    texture:Some(Texture{strength:0.9,grain:1.2,coverage:0.8,base:0.28,edge:0.65,variation:0.75,seed:0,tilt_gain:0.,accumulation:0.}),..PEN};
+const WATERCOLOR:InkBrush=InkBrush{id:WATERCOLOR_PENCIL,label:"Watercolor pencil",icon:"M 3 17 L 5 12 L 14 3 L 18 7 L 9 16 Z M 5 12 L 9 16 M 17 13 C 16 16 13 18 13 20 C 13 24 21 24 21 20 C 21 18 18 16 17 13 Z",width:9.,color:[45,105,165],opacity:0.82,pressure:true,pressure_opacity:0.8,flow:0.9,
+    texture:Some(Texture{strength:0.9,grain:1.2,coverage:0.85,base:0.38,edge:0.55,variation:0.65,seed:0,tilt_gain:0.,accumulation:0.}),..PEN};
 const MARKER:InkBrush=InkBrush{id:HIGHLIGHT,label:"Highlight",icon:"M 3 16 L 12 7 L 20 15 L 11 24 L 3 24 Z M 12 7 L 16 3 L 24 11 L 20 15 M 2 22 L 9 22",width:16.,color:[244,207,45],opacity:0.32,pressure:false,..PEN};
 static INK_TYPE:InkType=InkType;
 impl Brush for InkBrush{
@@ -252,30 +252,58 @@ fn segment(samples:&[Sample],i:usize,strength:f64)->PathCommand {
     PathCommand::Cubic(Point::new(a.x+ta.x*k,a.y+ta.y*k),
         Point::new(b.x-tb.x*k,b.y-tb.y*k),b)
 }
-fn smooth(samples: &[Sample], strength: f64) -> Vec<Sample> {
-    let mut result = samples.to_vec();
-    // Symmetric local filter: endpoints stay fixed, pressure and raw samples survive.
-    for (dst, window) in result.iter_mut().skip(1).zip(samples.windows(3)) {
-        let mid = &window[1];
-        let a=window[0].position;let b=window[2].position;
-        let left=(mid.position.x-a.x).hypot(mid.position.y-a.y);
-        let right=(b.x-mid.position.x).hypot(b.y-mid.position.y);
-        let t=if left+right>0.{left/(left+right)}else{0.5};
-        dst.position=Point::new(mid.position.x*(1.-strength)+(a.x+(b.x-a.x)*t)*strength,
-            mid.position.y*(1.-strength)+(a.y+(b.y-a.y)*t)*strength);
+/// Symmetric spatial low-pass filter. Sample the piecewise-linear input at
+/// fixed arc-length offsets, not event indices. Endpoints and all dynamics
+/// remain exact; the filter has finite support so a live tail cannot change
+/// arbitrarily old geometry. Raw mode is an identity.
+fn smooth(samples:&[Sample],strength:f64,width:f64)->Vec<Sample>{
+    let mut result=samples.to_vec();
+    if strength==0.||samples.len()<3{return result;}
+    let mut distances=Vec::with_capacity(samples.len());distances.push(0.);
+    for w in samples.windows(2){let d=(w[1].position.x-w[0].position.x).hypot(w[1].position.y-w[0].position.y);distances.push(distances.last().unwrap()+d);}
+    let total=*distances.last().unwrap();
+    if !total.is_finite()||total<=0.{return result;}
+    let at=|d:f64|{
+        let d=d.clamp(0.,total);
+        let j=distances.partition_point(|v|*v<d).clamp(1,samples.len()-1);
+        let len=distances[j]-distances[j-1];
+        let t=if len>0.{(d-distances[j-1])/len}else{0.};
+        let a=samples[j-1].position;let b=samples[j].position;
+        Point::new(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+    };
+    let radius=(width*2.+6.).clamp(6.,30.)*strength;
+    for i in 1..samples.len()-1{
+        let center=distances[i];let r=radius.min(center).min(total-center);
+        if r<=0.{continue;}
+        let p=samples[i].position;
+        let mut x=0.;let mut y=0.;
+        for (offset,weight) in [(-1.,1.),(-0.75,2.),(-0.5,3.),(-0.25,4.),(0.,5.),(0.25,4.),(0.5,3.),(0.75,2.),(1.,1.)]{
+            let q=at(center+r*offset);x+=q.x*weight;y+=q.y*weight;
+        }
+        result[i].position=Point::new(p.x*(1.-strength)+x/25.*strength,p.y*(1.-strength)+y/25.*strength);
     }
     result
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn smoothing_preserves_endpoints_and_pressure() {
+    #[test] fn smoothing_preserves_endpoints_and_dynamics(){
         let samples=vec![Sample::new(Point::new(0.,0.),0.1),Sample::new(Point::new(1.,5.),0.9),Sample::new(Point::new(2.,0.),0.2)];
-        let smoothed=smooth(&samples,0.5);
-        assert_eq!(smoothed[0].position,samples[0].position);
-        assert_eq!(smoothed[2].position,samples[2].position);
-        assert_eq!(smoothed[1].position,Point::new(1.,2.5));
-        assert_eq!(smoothed[1].pressure,0.9);
+        let smoothed=smooth(&samples,1.,6.);
+        assert_eq!(smoothed[0],samples[0]);assert_eq!(smoothed[2],samples[2]);
+        assert!(smoothed[1].position.y<5.);
+        assert_eq!(Sample{position:samples[1].position,..smoothed[1]},samples[1]);
+        assert_eq!(smooth(&samples,0.,6.),samples);
+    }
+    #[test] fn strong_smoothing_reduces_zigzag_noise(){
+        let samples:Vec<_>=(0..=40).map(|i|Sample::new(Point::new(i as f64*8.,if i%2==0{3.}else{-3.}),0.7)).collect();
+        let filtered=smooth(&samples,1.,6.);
+        assert!(filtered[4..36].iter().all(|s|s.position.y.abs()<1.5));
+    }
+    #[test] fn collinear_filter_preserves_straight_lines_at_uneven_sampling(){
+        let samples:Vec<_>=[0.,1.,3.,50.,90.,100.].into_iter().map(|x|Sample::new(Point::new(x,12.),0.5)).collect();
+        let filtered=smooth(&samples,1.,6.);
+        for(a,b)in samples.iter().zip(filtered){assert!((a.position.x-b.position.x).hypot(a.position.y-b.position.y)<1e-9);}
     }
 }
 

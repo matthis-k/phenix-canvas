@@ -41,12 +41,11 @@ fn accumulate(old:f64,new:f64,strength:f64)->f64{
     // but a pause does not generate additional deposition events.
     old.max(new)+old.min(new)*(1.-old.max(new))*strength
 }
-fn emit_dab(buckets:&mut [[Vec<PathCommand>;LEVELS];SIZES],dab:PigmentDab){
+fn emit_dab(buckets:&mut [[Vec<Point>;LEVELS];SIZES],dab:PigmentDab){
     let level=(dab.alpha*LEVELS as f64).round() as usize;
     if level==0{return;}
     let commands=&mut buckets[dab.size.clamp(1,SIZES)-1][level.min(LEVELS)-1];
-    commands.push(PathCommand::Move(dab.position));
-    commands.push(PathCommand::Line(Point::new(dab.position.x+0.001,dab.position.y)));
+    commands.push(dab.position);
 }
 fn unit(mut x:u64)->f64{
     // SplitMix64: reproducible random access, independent of input event batching.
@@ -161,7 +160,7 @@ struct BandCache{
     checkpoints:Vec<Checkpoint>,
     journal:Vec<Change>,
     station:usize,traveled:f64,next:f64,
-    buckets:[[Vec<PathCommand>;LEVELS];SIZES],
+    buckets:[[Vec<Point>;LEVELS];SIZES],
     pigment:std::collections::BTreeMap<(i64,i64),PigmentDab>,
     dot:bool,
 }
@@ -225,12 +224,28 @@ impl BandCache{
         }
         self.station+=1;
     }
+    /// A tap deposits a finite two-dimensional contact, not one transverse
+    /// row. Integrate bounded parallel chords of the circular/tilted tip.
+    /// Dwell time deliberately has no effect on dry pigment.
+    fn deposit_dot(&mut self,texture:Texture,grain:f64,sample:Sample,width_at:&impl Fn(f64)->f64,alpha_at:&impl Fn(f64)->f64){
+        let radius=width_at(sample.pressure)/2.;
+        let rows=(radius*2./(grain*0.75)).ceil().clamp(1.,96.) as usize;
+        let angle=sample.tilt.and_then(|t|t.azimuth).unwrap_or(0.);
+        let (dy,dx)=angle.sin_cos();
+        for i in 0..rows{
+            let u=2.*(i as f64+0.5)/rows as f64-1.;
+            let offset=u*radius;
+            let factor=(1.-u*u).max(0.).sqrt();
+            let s=Sample{position:Point::new(sample.position.x+dx*offset,sample.position.y+dy*offset),..sample};
+            self.deposit(texture,grain,s,dx,dy,&|p|width_at(p)*factor,alpha_at,false);
+        }
+    }
     fn rollback(&mut self,edges:usize){
         if let Some(c)=self.checkpoints.get(edges).copied(){
             while self.journal.len()>c.journal{
                 match self.journal.pop().unwrap(){
                     Change::Pigment(site,old)=>{if let Some(old)=old{self.pigment.insert(site,old);}else{self.pigment.remove(&site);}}
-                    Change::Bucket(size,level)=>{let b=&mut self.buckets[size][level];b.truncate(b.len()-2);}
+                    Change::Bucket(size,level)=>{let b=&mut self.buckets[size][level];b.pop();}
                 }
             }
             self.station=c.station;self.traveled=c.traveled;self.next=c.next;
@@ -241,7 +256,7 @@ impl BandCache{
         let total:f64=polyline.windows(2).map(|w|distance(w[0].position,w[1].position)).sum();
         if total==0.{
             if !self.dot||self.polyline.first()!=polyline.first(){
-                *self=Self::default();self.deposit(texture,grain,polyline[0],1.,0.,width_at,alpha_at,false);self.dot=true;
+                *self=Self::default();self.deposit_dot(texture,grain,polyline[0],width_at,alpha_at);self.dot=true;
             }
             self.polyline.clear();self.polyline.extend_from_slice(polyline);return;
         }
@@ -269,7 +284,7 @@ impl BandCache{
         for (size,levels) in buckets.into_iter().enumerate(){
             for (i,commands) in levels.into_iter().enumerate(){
                 if !commands.is_empty(){
-                    out.push(Primitive::Path{commands,fill:None,stroke:Some(Stroke{color,width:grain.min(contact_width)*(size+1) as f64/SIZES as f64,opacity:(i+1) as f64/LEVELS as f64})});
+                    out.push(Primitive::Points{positions:commands,stroke:Stroke{color,width:grain.min(contact_width)*(size+1) as f64/SIZES as f64,opacity:(i+1) as f64/LEVELS as f64}});
                 }
             }
         }

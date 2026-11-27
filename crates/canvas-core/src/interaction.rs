@@ -291,12 +291,20 @@ impl ToolRead<'_> {
         let Some(paths) = self.paths(object)? else { return Ok(None); };
         let mut bounds: Option<[f64;4]> = None;
         for primitive in paths.iter() {
+            if let Primitive::Points{positions,stroke}=primitive{
+                let pad=stroke.width*scale(transform)/2.;
+                for &p in positions{
+                    let p=transform.apply(p);
+                    bounds=Some(match bounds{None=>[p.x-pad,p.y-pad,p.x+pad,p.y+pad],Some([x,y,r,b])=>[x.min(p.x-pad),y.min(p.y-pad),r.max(p.x+pad),b.max(p.y+pad)]});
+                }
+                continue;
+            }
             let image_path;
             let (commands,pad)=match primitive {
                 Primitive::Path{commands,stroke,..}=>(commands,stroke.as_ref().map_or(0.,|s|s.width*scale(transform)/2.)),
                 Primitive::Image{rect,..}=>{image_path=rect_path(*rect);(&image_path,0.)},
                 Primitive::Ribbon{sections,..}=>{image_path=RibbonSection::contour(sections);(&image_path,0.)},
-                Primitive::OverlayLabel{..}=>continue,
+                Primitive::OverlayLabel{..}|Primitive::Points{..}=>continue,
             };
             for path in flatten(commands, transform) {
                 for p in path {
@@ -383,6 +391,7 @@ pub(crate) fn conservative_bounds(paths:&[Primitive],t:Transform)->Option<[f64;4
                     }
                 }
             }
+            Primitive::Points{positions,stroke}=>{let pad=stroke.width*stroke_scale/2.;for &p in positions{add(p,pad);}}
             Primitive::Ribbon{sections,..}=>{for s in sections{add(s.left,0.);add(s.right,0.);}}
             Primitive::OverlayLabel{..}=>{},
             Primitive::Image{rect:[x,y,w,h],..}=>{
@@ -400,17 +409,22 @@ fn point_in_polygon(p:Point,polygon:&[Point])->bool{
 }
 fn region_intersects(primitive:&Primitive,t:Transform,edge:&[Point])->bool{
     if primitive_hit(primitive,t,edge,0.){return true;}
+    if let Primitive::Points{positions,..}=primitive{return positions.iter().any(|p|point_in_polygon(t.apply(*p),edge));}
     let image;
-    let commands=match primitive{Primitive::Path{commands,..}=>commands,Primitive::Image{rect,..}=>{image=rect_path(*rect);&image},Primitive::Ribbon{sections,..}=>{image=RibbonSection::contour(sections);&image},Primitive::OverlayLabel{..}=>return false};
+    let commands=match primitive{Primitive::Path{commands,..}=>commands,Primitive::Image{rect,..}=>{image=rect_path(*rect);&image},Primitive::Ribbon{sections,..}=>{image=RibbonSection::contour(sections);&image},Primitive::OverlayLabel{..}|Primitive::Points{..}=>return false};
     flatten(commands,t).iter().any(|path|path.iter().any(|p|point_in_polygon(*p,edge)))
 }
 fn primitive_hit(primitive: &Primitive, transform: Transform, points:&[Point], tolerance: f64) -> bool {
+    if let Primitive::Points{positions,stroke}=primitive{
+        let threshold=tolerance+stroke.width*scale(transform)/2.;
+        return positions.iter().any(|p|{let q=transform.apply(*p);swept_segment(points,q,q,threshold)});
+    }
     let image_path;
     let (commands,filled,stroke)=match primitive {
         Primitive::Path{commands,fill,stroke}=>(commands,fill.is_some(),stroke.as_ref()),
         Primitive::Image{rect,..}=>{image_path=rect_path(*rect);(&image_path,true,None)},
         Primitive::Ribbon{sections,..}=>{image_path=RibbonSection::contour(sections);(&image_path,true,None)},
-        Primitive::OverlayLabel{..}=>return false
+        Primitive::OverlayLabel{..}|Primitive::Points{..}=>return false
     };
     // Independent straight segments (including dense pigment dabs) do
     // not need thousands of separately allocated two-point polylines.

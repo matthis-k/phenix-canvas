@@ -129,17 +129,9 @@ fn scene_json(scene: Scene) -> Value {
             Primitive::OverlayLabel{position,text,size,color}=>json!({"label":text,"position":[position.x,position.y],"size":size,"color":[color.0,color.1,color.2]}),
             Primitive::Image{asset,rect}=>json!({"image":asset,"rect":rect}),
             Primitive::Ribbon{sections,color}=>json!({"ribbon":packed_floats(sections.iter().flat_map(|s|[s.left.x as f32,s.left.y as f32,s.right.x as f32,s.right.y as f32,(s.opacity.clamp(0.,1.)*255.).round() as f32])),"color":[color.0,color.1,color.2]}),
+            Primitive::Points{positions,stroke}=>json!({"points":packed_floats(positions.iter().flat_map(|p|[p.x as f32,p.y as f32])),"fill":null,"stroke":{"color":[stroke.color.0,stroke.color.1,stroke.color.2],"width":stroke.width,"opacity":stroke.opacity}}),
             Primitive::Path { commands, fill, stroke } => {
                 let stroke=stroke.map(|s| json!({"color":[s.color.0,s.color.1,s.color.2],"width":s.width,"opacity":s.opacity}));
-                // Transport compact point batches for generic round-cap
-                // microsegments, matching the existing Android renderer.
-                // The canonical scene and vector export stay unchanged.
-                if fill.is_none()&&stroke.is_some()&&!commands.is_empty()&&commands.len()%2==0&&commands.chunks_exact(2).all(|c|{
-                    matches!(c,[PathCommand::Move(a),PathCommand::Line(b)] if (a.x-b.x).hypot(a.y-b.y)<=0.00101)
-                }){
-                    let points=packed_floats(commands.chunks_exact(2).flat_map(|c|match c[0]{PathCommand::Move(p)=>[p.x as f32,p.y as f32],_=>unreachable!()}));
-                    return json!({"points":points,"fill":null,"stroke":stroke});
-                }
                 let mut words=Vec::with_capacity(commands.len()*3);
                 for c in commands{match c{
                     PathCommand::Move(p)=>words.extend([0.,p.x as f32,p.y as f32]),
@@ -330,7 +322,7 @@ mod tests {
     fn round_cap_microsegments_use_compact_wire_points(){
         let stroke=canvas_core::Stroke{color:canvas_core::Color(1,2,3),width:0.5,opacity:0.4};
         let commands=vec![PathCommand::Move(Point::new(1.,2.)),PathCommand::Line(Point::new(1.001,2.)),PathCommand::Move(Point::new(3.,4.)),PathCommand::Line(Point::new(3.,4.001))];
-        let scene=Scene{groups:vec![(Transform::default(),vec![Primitive::Path{commands,fill:None,stroke:Some(stroke)}],None)],unavailable:vec![]};
+        let scene=Scene{groups:vec![(Transform::default(),vec![Primitive::Points{positions:commands.iter().filter_map(|c|if let PathCommand::Move(p)=c{Some(*p)}else{None}).collect(),stroke}],None)],unavailable:vec![]};
         let wire=scene_json(scene);let p=&wire["groups"][0]["paths"][0];
         assert_eq!(p["points"],json!("AACAPwAAAEAAAEBAAACAQA=="));assert!(p.get("commands").is_none());
     }

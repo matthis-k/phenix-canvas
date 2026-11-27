@@ -196,6 +196,8 @@ pub enum Primitive {
     /// caps or independent alpha compositing at interior sample boundaries.
     Ribbon { sections: Vec<RibbonSection>, color:Color },
     Path { commands: Vec<PathCommand>, fill: Option<Color>, stroke: Option<Stroke> },
+    /// Independent round marks of equal diameter and coverage; not tied to ink.
+    Points { positions: Vec<Point>, stroke:Stroke },
     Image { asset:u64, rect:[f64;4] },
     /// Transient UI text, never part of object rendering or export.
     OverlayLabel {position:Point,text:String,size:f64,color:Color},
@@ -325,7 +327,7 @@ impl GeometryCache{
     fn insert(&mut self,o:&Object,paths:std::sync::Arc<Vec<Primitive>>){
         self.remove(o.id);
         let bytes=paths.capacity().saturating_mul(std::mem::size_of::<Primitive>()).saturating_add(
-            paths.iter().map(|p|match p{Primitive::Path{commands,..}=>commands.capacity().saturating_mul(std::mem::size_of::<PathCommand>()),Primitive::Ribbon{sections,..}=>sections.capacity().saturating_mul(std::mem::size_of::<RibbonSection>()),_=>0}).fold(0usize,usize::saturating_add));
+            paths.iter().map(|p|match p{Primitive::Path{commands,..}=>commands.capacity().saturating_mul(std::mem::size_of::<PathCommand>()),Primitive::Ribbon{sections,..}=>sections.capacity().saturating_mul(std::mem::size_of::<RibbonSection>()),Primitive::Points{positions,..}=>positions.capacity().saturating_mul(std::mem::size_of::<Point>()),_=>0}).fold(0usize,usize::saturating_add));
         if bytes>GEOMETRY_CACHE_BUDGET{return;}
         while self.bytes.saturating_add(bytes)>GEOMETRY_CACHE_BUDGET||self.entries.len()>=GEOMETRY_CACHE_ENTRIES{
             let Some(id)=self.entries.iter().min_by_key(|(_,v)|v.used).map(|(id,_)|*id)else{break;};
@@ -720,6 +722,11 @@ pub fn svg(scene: &Scene, width: u32, height: u32) -> String {
                             }
                         }
                     }
+                }
+                Primitive::Points{positions,stroke}=>{
+                    let mut data=String::new();
+                    for p in positions{let _=write!(data,"M {} {} l 0.001 0 ",p.x,p.y);}
+                    let _=writeln!(out,"<path d=\"{data}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-opacity=\"{}\" stroke-linecap=\"round\"/>",color(stroke.color),stroke.width,stroke.opacity);
                 }
                 Primitive::Path { commands, fill, stroke } => {
                     let mut data = String::new();
