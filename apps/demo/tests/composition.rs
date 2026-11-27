@@ -1399,7 +1399,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
         let scene=e.render().unwrap();let group=scene.groups.iter().find(|g|g.2==Some(id)).unwrap();
         assert_eq!(p.groups[0].1,group.1);
         let Primitive::Path{commands,..}=&group.1[0]else{panic!("expected capsule path");};
-        let (PathCommand::Move(a),PathCommand::Line(b))=(commands[0],commands[1])else{panic!("expected first straight segment");};
+        let (PathCommand::Move(a),PathCommand::Line(b))=(&commands[0],&commands[1])else{panic!("expected first straight segment");};
         let r=h.min(100.);let half=(100.-h).abs();
         assert!(((b.x-a.x).hypot(b.y-a.y)-2.*half).abs()<1e-8);
         if h>100.{assert!((a.x-r).abs()<1e-8&&(b.x-r).abs()<1e-8);}

@@ -238,11 +238,16 @@ pub fn scenarios()->Vec<Scenario>{
         drag("phenix.geometry.oval-tool","Continue dragging that same axis to make the oval vertical.",(250.,325.),(250.,365.),true,1).check(Number(0,"/end/x",100.)).check(Number(0,"/end/y",140.)),
         drag("phenix.geometry.oval-tool","The same second-axis handle still works when moving back.",(250.,365.),(250.,275.),true,1).check(Number(0,"/end/y",50.)),
     ]});
-    result.push(Scenario{id:"rectangle-conversion",primary_tool:rectangle,mode:"Convert representation",title:"Rectangle · diagonal → base/height → diagonal",goal:"An aligned rectangle converts without moving its outline; returning a rotated rectangle to AABB requires loss acceptance.",steps:vec![
+    result.push(Scenario{id:"rectangle-conversion",primary_tool:rectangle,mode:"Convert representation",title:"Rectangle · diagonal → base/height → diagonal",goal:"Convert an aligned rectangle between diagonal and base/height representations without changing its outline.",steps:vec![
         drag(rectangle,"Draw an aligned rectangle.",(125.,160.),(375.,300.),true,1).check(Payload(0,"/mode",json!("aabb"))),
-        command(rectangle,"Context menu: Convert to Base and height.",json!({"convert":{"id":1,"key":"edge","accept_loss":false}}),true,1).check(Payload(0,"/mode",json!("edge"))),
+        Step{instruction:"Hold the rectangle and choose Convert to Base and height.",tool:rectangle,action:Action::Context{at:point(250.,160.),label:"Convert to Base and height"},changed:true,count:1,checks:vec![Payload(0,"/mode",json!("edge"))]},
         drag(rectangle,"Drag the height handle outward.",(250.,300.),(250.,320.),true,1).check(Number(0,"/end/y",320.)),
-        command(rectangle,"Context menu: Convert to Axis-aligned diagonal.",json!({"convert":{"id":1,"key":"aabb","accept_loss":false}}),true,1).check(Payload(0,"/mode",json!("aabb"))),
+        Step{instruction:"Hold the rectangle and choose Convert to Axis-aligned diagonal.",tool:rectangle,action:Action::Context{at:point(250.,220.),label:"Convert to Axis-aligned diagonal"},changed:true,count:1,checks:vec![Payload(0,"/mode",json!("aabb"))]},
+    ]});
+    result.push(Scenario{id:"oval-aabb-crossing",primary_tool:"phenix.geometry.oval-tool",mode:"Resize diagonal across aspect ratio",title:"Oval · diagonal resize",goal:"Hold the opposite corner fixed while the capsule passes through a circle.",steps:vec![
+        drag("phenix.geometry.oval-tool","Draw an oval from the bounds diagonal.",(110.,150.),(350.,250.),true,1).check(Payload(0,"/mode",json!("aabb"))),
+        drag("phenix.geometry.oval-tool","Drag the lower-right corner down to make a square.",(350.,250.),(350.,390.),true,1).check(Custom(|e,_,_|{let o=&e.document().objects()[0];let v=&o.payload;near(v["end"]["y"].as_f64().unwrap()-v["start"]["y"].as_f64().unwrap(),240.);Ok(())})),
+        drag("phenix.geometry.oval-tool","Drag the same corner farther down.",(350.,390.),(350.,430.),true,1).check(Custom(|e,_,_|{let o=&e.document().objects()[0];let v=&o.payload;near(v["end"]["y"].as_f64().unwrap()-v["start"]["y"].as_f64().unwrap(),280.);Ok(())})),
     ]});
     // Same pressure sweep for every registered standard brush preset. The
     // actual tool id owns the settings and rendering; no per-brush drawing code.

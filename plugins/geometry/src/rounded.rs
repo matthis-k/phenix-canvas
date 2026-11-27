@@ -97,7 +97,7 @@ impl Construction for EllipseType{
 /// currently happens to be the longer one.
 fn rounded_handles(mode:Mode,w:f64,h:f64)->Vec<CanvasControl>{
     match mode{
-        Mode::Aabb=>vec![CanvasControl::handle("corner",Point::new(w,h))],
+        Mode::Aabb=>vec![CanvasControl::handle("corner_start",Point::new(-w,-h)),CanvasControl::handle("corner_end",Point::new(w,h))],
         Mode::Boundaries=>modes::bound_handles(Point::new(-w,-h),Point::new(w,h)),
         Mode::Diameter=>vec![CanvasControl::handle("first_negative",Point::new(-w,0.)),CanvasControl::handle("first",Point::new(w,0.)),CanvasControl::handle("second",Point::new(0.,h))],
         _=>vec![CanvasControl::handle("first",Point::new(w,0.)),CanvasControl::handle("second",Point::new(0.,h))],
@@ -119,10 +119,13 @@ fn resize_box(mode:Mode,w:f64,h:f64,key:&str,q:Point)->Result<(Point,f64,f64)>{
     if mode==Mode::Boundaries&&modes::edit_bounds(&mut a,&mut b,key,q){
         return Ok((modes::mid(a,b),(b.x-a.x)/2.,(b.y-a.y)/2.));
     }
+    if mode==Mode::Aabb&&matches!(key,"corner_start"|"corner_end"){
+        if key=="corner_start"{a=q;}else{b=q;}
+        return Ok((modes::mid(a,b),((b.x-a.x)/2.).abs().max(0.01),((b.y-a.y)/2.).abs().max(0.01)));
+    }
     let (w,h)=match key{
         "first"|"first_negative"=>(q.x.abs().max(0.01),h),
         "second"=>(w,q.y.abs().max(0.01)),
-        "corner"=>(q.x.abs().max(0.01),q.y.abs().max(0.01)),
         _=>return Err("unknown rounded handle".into()),
     };Ok((Point::new(0.,0.),w,h))
 }

@@ -46,8 +46,8 @@ pub fn proposals(current:Mode,targets:&[Mode],center:Point,w:f64,h:f64,t:Transfo
     let rigid=(a*a+b*b-1.).abs()<1e-8&&(c*c+d*d-1.).abs()<1e-8&&(a*c+b*d).abs()<1e-8&&(a*d-b*c-1.).abs()<1e-8;
     let mut result=vec![];
     for &mode in targets{
-        if mode==current{continue;}
         let aligned=matches!(mode,Mode::Aabb|Mode::Boundaries);
+        if mode==current&&(!aligned||(b.abs()<1e-8&&c.abs()<1e-8)){continue;}
         let (center,w,h,t,warning)=if aligned{
             if !rigid{continue;}
             let (w,h,warning)=if b.abs()<1e-8&&c.abs()<1e-8{(w,h,None)}

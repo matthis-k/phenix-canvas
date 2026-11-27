@@ -30,6 +30,8 @@ pub struct Step {
 pub enum Action {
     Settings(Value),
     Command(Value),
+    /// Resolve the real context-menu label and use its opaque command.
+    Context{at:Point,label:&'static str},
     /// Resolve a real contributed row, primary action or action label at runtime.
     Panel { row: Option<Value>, label: Option<&'static str>, text: Option<&'static str> },
     Gesture { samples: Vec<PointerSample>, checkpoints: Vec<Checkpoint> },
@@ -176,6 +178,12 @@ pub fn execute_with(s:&Scenario,contributions:Contributions)->Result<Walkthrough
                     assert_eq!(&panel.values[k],v,"{}: settings {k}",s.id);
                 }changed
             }
+            Action::Context{at,label}=>{
+                let menu=e.context_menu(tool,*at)?.ok_or("missing context menu")?;
+                let choice=menu.choices.iter().find(|c|c.label==*label).ok_or("missing context action")?;
+                action=json!({"kind":"context","at":at,"title":menu.title,"label":choice.label,"input":choice.input});
+                e.apply(tool,layer,choice.input.clone())?
+            },
             Action::Command(value)=>{action=json!({"kind":"command","input":value});e.apply(tool,layer,value.clone())?},
             Action::Panel{row,label,text}=>{
                 let panel=e.row_panel(tool)?.ok_or("tool has no row panel")?;
