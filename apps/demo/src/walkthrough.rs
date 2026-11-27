@@ -8,6 +8,7 @@ use std::fmt::Write;
 const W: u32 = 520;
 const H: u32 = 490;
 
+#[derive(Clone)]
 pub struct Scenario {
     pub id: &'static str,
     pub title: &'static str,
@@ -16,6 +17,7 @@ pub struct Scenario {
     pub mode: &'static str,
     pub steps: Vec<Step>,
 }
+#[derive(Clone)]
 pub struct Step {
     pub instruction: &'static str,
     pub tool: &'static str,
@@ -24,6 +26,7 @@ pub struct Step {
     pub count: usize,
     pub checks: Vec<Check>,
 }
+#[derive(Clone)]
 pub enum Action {
     Settings(Value),
     Command(Value),
@@ -33,11 +36,13 @@ pub enum Action {
     Confirm,
     Cancel,
 }
+#[derive(Clone)]
 pub struct Checkpoint {
     pub count: usize,
     pub description: &'static str,
     pub label: Option<&'static str>,
 }
+#[derive(Clone)]
 pub enum Check {
     Payload(usize, &'static str, Value),
     Number(usize, &'static str, f64),

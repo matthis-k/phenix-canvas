@@ -153,6 +153,83 @@ pub fn scenarios()->Vec<Scenario>{
             panel("phenix.layers.manage","Show the new layer again.",Some(json!({"label":"Layer 2"})),Some("Show"),None,true,2).check(Visible(2)),
         ]},
     ];
+    result.extend([
+        Scenario{id:"oval-rotated-diameter",primary_tool:"phenix.geometry.oval-tool",mode:"Free orientation / diameter",title:"Oval · diameter first",goal:"Set both ends of the first diameter, then the second radius.",steps:vec![
+            settings("phenix.geometry.oval-tool","Enable Free orientation and First axis uses diameter.",json!({"free_orientation":true,"diameter":true}),0),
+            drag("phenix.geometry.oval-tool","Stroke 1: drag across the full diameter.",(130.,130.),(310.,370.),false,0).check(Pending(true)),
+            drag("phenix.geometry.oval-tool","Stroke 2: tap the perpendicular radius.",(156.,298.),(156.,298.),true,1).check(Number(0,"/end/x",150.)).check(Number(0,"/end/y",80.)),
+        ]},
+        Scenario{id:"measurement-frame",primary_tool:frame,mode:"Frame bounds",title:"Measurement frame · create",goal:"Create a local measurement region.",steps:vec![
+            drag(frame,"Draw the bounding diagonal.",(100.,100.),(400.,350.),true,1).check(Type(0,"phenix.geometry.measurement-frame")).check(Payload(0,"/rect",json!([100.,100.,300.,250.]))),
+        ]},
+        Scenario{id:"lasso",primary_tool:"phenix.selection.lasso",mode:"Freeform enclosure",title:"Lasso · select one object",goal:"Enclose one mark without selecting the other.",steps:vec![
+            drag(pen,"Draw a first stroke.",(110.,160.),(190.,160.),true,1),
+            drag(pen,"Draw a second stroke.",(320.,280.),(390.,280.),true,2),
+            gesture("phenix.selection.lasso","Draw a closed loop around the first stroke.",samples(&[(80.,120.),(230.,120.),(230.,210.),(80.,210.),(80.,120.)]),false,2).check(Selection(1)),
+        ]},
+        Scenario{id:"rotate",primary_tool:"phenix.selection.rotate",mode:"Rotate selected object",title:"Rotate · selected geometry",goal:"Rotate a rectangle around its center without changing its payload.",steps:vec![
+            drag(rectangle,"Draw the rectangle.",(150.,180.),(350.,260.),true,1),
+            drag("phenix.selection.select","Tap the rectangle.",(250.,180.),(250.,180.),false,1).check(Selection(1)),
+            drag("phenix.selection.rotate","Drag around the selected center.",(250.,120.),(350.,220.),true,1).check(Custom(|e,b,_|{assert_eq!(e.document().objects()[0].payload,b.objects()[0].payload);assert_ne!(e.document().objects()[0].transform,b.objects()[0].transform);Ok(())})),
+        ]},
+        Scenario{id:"table-row-resize",primary_tool:table,mode:"Resize row",title:"Table · resize row",goal:"Move the first horizontal divider.",steps:vec![
+            drag(table,"Create a two-by-two table.",(100.,100.),(350.,350.),true,1),
+            drag(table,"Drag the first horizontal divider downward.",(220.,225.),(220.,260.),true,1).check(Number(0,"/rows/0/size",160.)),
+        ]},
+        Scenario{id:"table-column-count",primary_tool:table,mode:"Insert and remove columns",title:"Table · column structure",goal:"Add and remove a column through the structural controls.",steps:vec![
+            drag(table,"Create a two-by-two table.",(100.,100.),(300.,300.),true,1),
+            drag(table,"Tap Columns mode.",(137.5,325.),(137.5,325.),false,1),
+            drag(table,"Tap plus at the middle boundary.",(200.,75.),(200.,75.),true,1).check(Custom(|e,_,_|{assert_eq!(e.document().objects()[0].payload["columns"].as_array().unwrap().len(),3);Ok(())})),
+            drag(table,"Tap minus at the first column center.",(150.,75.),(150.,75.),true,1).check(Custom(|e,_,_|{assert_eq!(e.document().objects()[0].payload["columns"].as_array().unwrap().len(),2);Ok(())})),
+        ]},
+        Scenario{id:"table-row-count",primary_tool:table,mode:"Insert and remove rows",title:"Table · row structure",goal:"Add and remove a row through the structural controls.",steps:vec![
+            drag(table,"Create a two-by-two table.",(100.,100.),(300.,300.),true,1),
+            drag(table,"Tap Rows mode.",(112.5,325.),(112.5,325.),false,1),
+            drag(table,"Tap plus at the middle row boundary.",(75.,200.),(75.,200.),true,1).check(Custom(|e,_,_|{assert_eq!(e.document().objects()[0].payload["rows"].as_array().unwrap().len(),3);Ok(())})),
+            drag(table,"Tap minus at the first row center.",(75.,150.),(75.,150.),true,1).check(Custom(|e,_,_|{assert_eq!(e.document().objects()[0].payload["rows"].as_array().unwrap().len(),2);Ok(())})),
+        ]},
+    ]);
+    for (id,tool,title) in [("ellipse-boundaries",ellipse,"Ellipse · four boundaries"),("oval-boundaries","phenix.geometry.oval-tool","Oval · four boundaries")]{
+        result.push(Scenario{id,primary_tool:tool,mode:"Adjust four boundaries",title,goal:"Adjust independent bounds before confirming.",steps:vec![
+            settings(tool,"Enable Adjust four boundaries.",json!({"boundaries":true}),0),
+            drag(tool,"Draw rough bounds.",(120.,130.),(370.,330.),false,0).check(ConfirmAvailable),
+            drag(tool,"Move the left boundary left.",(120.,230.),(80.,230.),false,0).check(ConfirmAvailable),
+            drag(tool,"Move the top boundary upward.",(225.,130.),(225.,95.),false,0).check(ConfirmAvailable),
+            Step{instruction:"Confirm the adjusted shape.",tool,action:Action::Confirm,changed:true,count:1,checks:vec![WorldPoint(0,point(0.,0.),point(225.,212.5)),Pending(false)]},
+        ]});
+    }
+    // Reference tools delegate to the same capture policies. Reuse the actual
+    // gesture recipes and check the extra nonprinting/reference behavior.
+    for (source,id,tool,title,ty) in [
+        ("circle-quick","construct-circle","phenix.geometry.construct.circle","Construct circle","phenix.geometry.guide.circle"),
+        ("line-quick","construct-line","phenix.geometry.construct.line","Construct line","phenix.geometry.guide.line"),
+        ("bezier","construct-bezier","phenix.paths.construct.cubic","Construct Bézier","phenix.paths.guide.cubic"),
+        ("rectangle-quick","construct-rectangle-quick","phenix.geometry.construct.rectangle","Construct rectangle · AABB","phenix.geometry.guide.rectangle"),
+        ("rectangle-rotated","construct-rectangle-rotated","phenix.geometry.construct.rectangle","Construct rectangle · rotated","phenix.geometry.guide.rectangle"),
+        ("rectangle-boundaries","construct-rectangle-boundaries","phenix.geometry.construct.rectangle","Construct rectangle · boundaries","phenix.geometry.guide.rectangle"),
+        ("ellipse-aligned","construct-ellipse-quick","phenix.geometry.construct.ellipse","Construct ellipse · AABB","phenix.geometry.guide.ellipse"),
+        ("ellipse-rotated-radius","construct-ellipse-radius","phenix.geometry.construct.ellipse","Construct ellipse · radius","phenix.geometry.guide.ellipse"),
+        ("ellipse-rotated-diameter","construct-ellipse-diameter","phenix.geometry.construct.ellipse","Construct ellipse · diameter","phenix.geometry.guide.ellipse"),
+        ("ellipse-boundaries","construct-ellipse-boundaries","phenix.geometry.construct.ellipse","Construct ellipse · boundaries","phenix.geometry.guide.ellipse"),
+        ("oval-aligned","construct-oval-quick","phenix.geometry.construct.oval","Construct oval · AABB","phenix.geometry.guide.oval"),
+        ("oval-rotated","construct-oval-radius","phenix.geometry.construct.oval","Construct oval · radius","phenix.geometry.guide.oval"),
+        ("oval-rotated-diameter","construct-oval-diameter","phenix.geometry.construct.oval","Construct oval · diameter","phenix.geometry.guide.oval"),
+        ("oval-boundaries","construct-oval-boundaries","phenix.geometry.construct.oval","Construct oval · boundaries","phenix.geometry.guide.oval"),
+    ]{
+        let mut guide=result.iter().find(|s|s.id==source).unwrap().clone();
+        guide.id=id;guide.primary_tool=tool;guide.title=title;
+        guide.goal="Create an editable construction reference rather than visible document ink.";
+        for step in &mut guide.steps{
+            step.tool=tool;
+            step.checks.retain(|c|!matches!(c,Type(..)));
+        }
+        let last=guide.steps.last_mut().unwrap();
+        last.checks.push(Type(0,ty));last.checks.push(Custom(|e,_,tool|{
+            assert!(e.render()?.groups.iter().all(|g|g.1.is_empty()),"reference must not render as document ink");
+            assert!(!e.overlay(tool)?.is_empty(),"reference must be visible when editing");Ok(())
+        }));
+        result.push(guide);
+    }
     // Same pressure sweep for every registered standard brush preset. The
     // actual tool id owns the settings and rendering; no per-brush drawing code.
     for (id,tool,title) in [

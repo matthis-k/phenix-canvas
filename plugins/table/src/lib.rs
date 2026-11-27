@@ -318,7 +318,21 @@ impl ObjectControls for TableType{
     }
     fn overlay(&self,ctx:&ToolRead<'_>,o:&Object,out:&mut Vec<Primitive>)->Result<()>{
         let t=decode(o.schema,&o.payload)?;
-        range_overlay(ctx,o,&t,selected_rect(ctx,o,&t),out);Ok(())
+        let (r0,c0,r1,c1)=selected_rect(ctx,o,&t);
+        range_overlay(ctx,o,&t,(r0,c0,r1,c1),out);
+        let mode=state(ctx,o).mode;
+        let title=match mode.as_str(){"rows"=>"Rows","columns"=>"Columns","alignment"=>"Alignment",_=>"Resize"};
+        let scale=ctx.view.scale;
+        let gap=25./scale;
+        let w=total(&t.columns);let h=total(&t.rows);
+        let label=|out:&mut Vec<Primitive>,text:String,x:f64,y:f64|{
+            out.push(Primitive::OverlayLabel{position:o.transform.apply(Point::new(x,y)),text,size:11./scale,color:Color(45,75,105)});
+        };
+        label(out,format!("{} × {} · {title}",t.rows.len(),t.columns.len()),w/2.,h+2.2*gap);
+        if mode=="alignment"{
+            label(out,format!("{} × {} cells",r1-r0+1,c1-c0+1),w+2.*gap,(offset(&t.rows,r0)+offset(&t.rows,r1+1))/2.+3.*gap);
+        }
+        Ok(())
     }
 }
 struct TableTool;
@@ -347,7 +361,17 @@ impl Tool for TableTool{
     fn has_menu(&self)->bool{true}
     fn parameter_panel(&self,ctx:&ToolRead<'_>)->Result<Option<ParameterPanel>>{ParameterPanel::new(params(),ctx.settings.get("params").unwrap_or(&Value::Null))}
     fn menu(&self,_:&ToolRead<'_>)->Result<Option<ToolMenu>>{Ok(Some(ToolMenu{title:"Table dimensions".into(),choices:vec![]}))}
-    fn interaction_status(&self,_:&ToolRead<'_>)->Result<Option<InteractionStatus>>{Ok(Some(InteractionStatus{hint:"Drag to create · alignment mode: drag cells or tap row/column headers".into(),pending:false,cancel:None,back:None,confirm:None}))}
+    fn interaction_status(&self,ctx:&ToolRead<'_>)->Result<Option<InteractionStatus>>{
+        let selected=ctx.document.objects().iter().find(|o|o.type_id==TYPE&&ctx.selection.contains(&o.id));
+        let hint=match selected.map(|o|state(ctx,o).mode).as_deref(){
+            Some("rows")=>"Rows · + insert · − remove",
+            Some("columns")=>"Columns · + insert · − remove",
+            Some("alignment")=>"Alignment · select cells or headers · choose position",
+            Some(_)=>"Table · drag dividers to resize · tap mode to edit",
+            None=>"Table · set rows and columns, then drag bounds",
+        };
+        Ok(Some(InteractionStatus{hint:hint.into(),pending:false,cancel:None,back:None,confirm:None}))
+    }
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()>{
         if let Some(p)=input.get("settings"){
             let p=resolve_parameters(&params(),p)?;
