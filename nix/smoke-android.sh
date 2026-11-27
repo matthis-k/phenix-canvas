@@ -67,6 +67,11 @@ with sqlite3.connect(sys.argv[1]) as db:
 PY
 }
 check_objects 1
+# A successful commit alone does not prove the asynchronous preview arrived.
+# Require at least one rendered worker response, but impose no timing gate on CI.
+perf="$(adb logcat -d -s PhenixCanvasPerf:D '*:S')"
+printf '%s\n' "$perf"
+grep -Eq 'tool=phenix\.ink\.pen.*frames=[1-9][0-9]*' <<< "$perf"
 adb shell am force-stop "$pkg"
 launch_canvas
 # Verify persistence before drawing the second independent stroke.
@@ -79,6 +84,7 @@ check_objects 2
 adb shell 'for n in $(seq 0 23); do y=$((160 + (n % 8) * 12)); input swipe 90 "$y" 280 "$((y + 20))" 90 || exit 1; done'
 sleep 3
 check_objects 26
+adb logcat -d -s PhenixCanvasPerf:D '*:S' | tail -30
 adb shell am force-stop "$pkg"
 launch_canvas
 check_objects 26

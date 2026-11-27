@@ -254,8 +254,8 @@ impl BandCache{
         }
         self.polyline.truncate(shared);self.polyline.extend_from_slice(&polyline[shared..]);
     }
-    fn emit(&self,color:Color,grain:f64,contact_width:f64,out:&mut Vec<Primitive>){
-        let mut buckets=self.buckets.clone();
+    fn emit(&mut self,color:Color,grain:f64,contact_width:f64,retain:bool,out:&mut Vec<Primitive>){
+        let mut buckets=if retain{self.buckets.clone()}else{std::mem::take(&mut self.buckets)};
         for &dab in self.pigment.values(){emit_dab(&mut buckets,dab);}
         for (size,levels) in buckets.into_iter().enumerate(){
             for (i,commands) in levels.into_iter().enumerate(){
@@ -274,7 +274,7 @@ fn render_band(
     let journal=cache.is_some();
     let state=cache.unwrap_or(&mut fresh);
     state.update(texture,polyline,grain,width_at,alpha_at,journal);
-    state.emit(color,grain,contact_width,out);
+    state.emit(color,grain,contact_width,journal,out);
     Ok(())
 }
 

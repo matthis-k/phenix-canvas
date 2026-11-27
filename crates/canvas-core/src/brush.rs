@@ -181,6 +181,16 @@ impl<B:Brush> GestureTool for BrushTool<B>{
         let Some(s)=self.prepare(samples,ctx,false,&mut None)? else{return Ok(None);};
         Ok(Some(self.0.build(&s.samples,&s.settings,ctx)?))
     }
+    fn commit_input(&self,samples:&[PointerSample],ctx:&ToolRead<'_>,previous:Option<&PreviewHistory>)->Result<Option<Value>>{
+        // A busy or absent preview cache is never a reason to delay commit.
+        if let Some(cache)=previous.and_then(|h|h.cache.as_ref()).and_then(|c|c.downcast_ref::<std::sync::Mutex<BrushPreviewState>>()){
+            if let Ok(mut state)=cache.try_lock(){
+                let Some(s)=self.prepare(samples,ctx,false,&mut state.trace)? else{return Ok(None);};
+                return Ok(Some(self.0.build(&s.samples,&s.settings,ctx)?));
+            }
+        }
+        self.input(samples,ctx)
+    }
     fn preview_samples(&self,ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&PreviewHistory>)->Result<GesturePreview>{
         let mut p=GesturePreview::new(ctx.view);
         let cache=previous.and_then(|h|h.cache.as_ref()).and_then(|c|c.clone().downcast::<std::sync::Mutex<BrushPreviewState>>().ok())

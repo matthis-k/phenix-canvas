@@ -1965,9 +1965,9 @@ public final class MainActivity extends Activity {
         }
         private boolean previewScheduled=false,previewBusy=false;
         private long previewCount,previewTotalNs,previewWorstNs,previewNativeNs,previewWorstNativeNs;
-        private void reportPreviewTiming(long commitNs){
-            if(previewCount==0)return;
-            android.util.Log.d("PhenixCanvasPerf",String.format(java.util.Locale.ROOT,"tool=%s samples=%d frames=%d preview_mean_ms=%.2f preview_max_ms=%.2f native_mean_ms=%.2f native_max_ms=%.2f commit_ms=%.2f",gestureTool,samples.length(),previewCount,previewTotalNs/1e6/previewCount,previewWorstNs/1e6,previewNativeNs/1e6/previewCount,previewWorstNativeNs/1e6,commitNs/1e6));
+        private int reportedSampleCount;
+        private void reportPreviewTiming(long commitNs,long releaseNs){
+            android.util.Log.d("PhenixCanvasPerf",String.format(java.util.Locale.ROOT,"tool=%s samples=%d frames=%d worker_mean_ms=%.2f worker_max_ms=%.2f native_mean_ms=%.2f native_max_ms=%.2f commit_ms=%.2f release_ms=%.2f",gestureTool,reportedSampleCount,previewCount,previewTotalNs/1e6/Math.max(1,previewCount),previewWorstNs/1e6,previewNativeNs/1e6/Math.max(1,previewCount),previewWorstNativeNs/1e6,commitNs/1e6,releaseNs/1e6));
         }
         private final Runnable previewFrame=new Runnable(){@Override public void run(){previewScheduled=false;if(pointer>=0&&!navigating)updatePreview();}};
         private final float density = getResources().getDisplayMetrics().density;
@@ -2276,10 +2276,12 @@ public final class MainActivity extends Activity {
             if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) && event.getPointerId(i) == pointer) {
                 if(canceled){cancelGesture();return true;}
                 sample(event,i,-1);
+                reportedSampleCount=samples.length();
                 long commitStart=System.nanoTime();
                 boolean ok = samples.length() >= 1 && nativeCommit(gestureTool, samples.toString());
-                reportPreviewTiming(System.nanoTime()-commitStart);
-                cancelGesture(); if (ok) changed(); else message("Tool could not complete the gesture"); return true;
+                long commitNs=System.nanoTime()-commitStart;
+                cancelGesture();if(ok)changed();else message("Tool could not complete the gesture");
+                reportPreviewTiming(commitNs,System.nanoTime()-commitStart);return true;
             }
             return true;
         }

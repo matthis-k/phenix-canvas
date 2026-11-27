@@ -11,12 +11,17 @@ fn count(p:&[Primitive])->usize{p.iter().map(|p|match p{
 }).sum()}
 fn main(){
     println!("tool,samples,cold_p50_ms,cold_p95_ms,retained_p50_ms,retained_p95_ms,geometry_items");
-    for tool in [canvas_ink::TOOL,canvas_ink::PENCIL,canvas_ink::GREASE_PENCIL,canvas_ink::WATERCOLOR_PENCIL]{
+    for (label,tool,guided) in [("pen",canvas_ink::TOOL,false),("graphite",canvas_ink::PENCIL,false),("grease",canvas_ink::GREASE_PENCIL,false),("watercolor",canvas_ink::WATERCOLOR_PENCIL,false),("guided-ellipse",canvas_ink::TOOL,true)]{
         for n in [128,512,2048]{
-            let e=Editor::new(Document::default(),canvas_standard::contributions().unwrap()).unwrap();
+            let mut e=Editor::new(Document::default(),canvas_standard::contributions().unwrap()).unwrap();
+            if guided{
+                let guide=[PointerSample::new(Point::new(115.,155.),0.5),PointerSample::new(Point::new(285.,245.),0.5)];
+                e.apply_gesture("phenix.geometry.construct.ellipse",0,&guide).unwrap();
+                e.apply(tool,0,serde_json::json!({"settings":{"follow_guides":true}})).unwrap();
+            }
             let samples:Vec<_>=(0..n).map(|i|{
                 let t=i as f64*0.065;
-                let mut s=PointerSample::new(Point::new(200.+85.*t.cos()+t*1.5,200.+85.*t.sin()),0.5+0.45*(t*0.73).sin());
+                let mut s=PointerSample::new(if guided{Point::new(200.+85.*t.cos(),200.+45.*t.sin())}else{Point::new(200.+85.*t.cos()+t*1.5,200.+85.*t.sin())},0.5+0.45*(t*0.73).sin());
                 s.time_ms=Some(i as f64*8.);s
             }).collect();
             
@@ -30,7 +35,7 @@ fn main(){
                 assert_eq!(a.paths,b.paths,"{tool} {len}");
                 items=count(&b.paths);history=Some(b.history(len));
             }
-            println!("{tool},{n},{:.3},{:.3},{:.3},{:.3},{items}",percentile(&mut cold,50),percentile(&mut cold,95),percentile(&mut retained,50),percentile(&mut retained,95));
+            println!("{label},{n},{:.3},{:.3},{:.3},{:.3},{items}",percentile(&mut cold,50),percentile(&mut cold,95),percentile(&mut retained,50),percentile(&mut retained,95));
         }
     }
 }
