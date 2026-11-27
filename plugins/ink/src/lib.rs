@@ -25,9 +25,12 @@ fn yes()->bool { true }
 fn decode(schema: u32, value: &Value) -> Result<Ink> {
     if schema != 1 { return Err("unsupported ink schema".into()); }
     let ink: Ink = serde_json::from_value(value.clone())?;
+    validate_ink(&ink)?;Ok(ink)
+}
+fn validate_ink(ink:&Ink)->Result<()>{
     if ink.samples.is_empty() || ink.samples.len()>20000 || !(0.01..=1.).contains(&ink.opacity) || !(0. ..=1.).contains(&ink.pressure_opacity) || !(0.01..=1.).contains(&ink.flow) || !ink.width.is_finite() || ink.width <= 0. || !(0. ..=1.).contains(&ink.smoothing) || ink.samples.iter().any(|s|s.validate().is_err()) { return Err("invalid ink".into()); }
     if let Some(t)=ink.texture{t.validate()?;}
-    Ok(ink)
+    Ok(())
 }
 pub struct InkType;
 impl ObjectType for InkType {
@@ -35,10 +38,10 @@ impl ObjectType for InkType {
     fn erasable(&self)->bool{true}
     fn validate(&self, schema: u32, payload: &Value) -> Result<()> { decode(schema, payload).map(|_| ()) }
     fn render(&self, schema: u32, payload: &Value, out: &mut Vec<Primitive>) -> Result<()> {
-        render_ink(decode(schema,payload)?,texture::COMMITTED_DABS,out)
+        render_ink(&decode(schema,payload)?,texture::COMMITTED_DABS,out)
     }
 }
-fn render_ink(ink:Ink,budget:usize,out:&mut Vec<Primitive>)->Result<()>{
+fn render_ink(ink:&Ink,budget:usize,out:&mut Vec<Primitive>)->Result<()>{
         let samples = smooth(&ink.samples, ink.smoothing);
         let [r,g,b]=ink.color;
         let color=Color(r,g,b);
@@ -175,7 +178,17 @@ impl Brush for InkBrush{
     }
     // Preview and saved geometry use the same deposition model, grain and
     // resolution. Length may extend the tail but never replace its prefix.
-    fn build(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>)->Result<Value>{
+    fn build(&self,samples:&[PointerSample],settings:&Value,_ctx:&ToolRead<'_>)->Result<Value>{
+        Ok(serde_json::to_value(self.ink(samples,settings)?)?)
+    }
+    fn preview_stroke(&self,samples:&[PointerSample],settings:&Value,_ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
+        let ink=self.ink(samples,settings)?;
+        validate_ink(&ink)?;
+        render_ink(&ink,texture::COMMITTED_DABS,out)
+    }
+}
+impl InkBrush{
+    fn ink(&self,samples:&[PointerSample],settings:&Value)->Result<Ink>{
         let samples=samples.to_vec();
         let number=|key:&str|->Result<f64>{settings[key].as_f64().ok_or_else(||format!("missing parameter {key}").into())};
         let texture=if self.texture.is_some(){
@@ -188,7 +201,7 @@ impl Brush for InkBrush{
         let ink=Ink{samples,texture,width:number("width")?,color:serde_json::from_value(settings["color"].clone())?,
             opacity:number("opacity")?,flow:number("flow")?,pressure:self.pressure,
             pressure_opacity:number("pressure_opacity")?,smoothing:if settings["follow_guides"].as_bool().unwrap_or(false){0.}else{number("smoothing")?}};
-        Ok(serde_json::to_value(ink)?)
+        Ok(ink)
     }
 }
 pub struct InkPlugin;

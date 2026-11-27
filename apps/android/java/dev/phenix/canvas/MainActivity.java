@@ -1951,6 +1951,11 @@ public final class MainActivity extends Activity {
             if((e.getFlags()&MotionEvent.FLAG_CANCELED)!=0){navTap=false;navCanceled=true;}
         }
         private boolean previewScheduled=false;
+        private long previewCount,previewTotalNs,previewWorstNs,previewNativeNs,previewWorstNativeNs;
+        private void reportPreviewTiming(long commitNs){
+            if(previewCount==0)return;
+            android.util.Log.d("PhenixCanvasPerf",String.format(java.util.Locale.ROOT,"tool=%s samples=%d frames=%d preview_mean_ms=%.2f preview_max_ms=%.2f native_mean_ms=%.2f native_max_ms=%.2f commit_ms=%.2f",gestureTool,samples.length(),previewCount,previewTotalNs/1e6/previewCount,previewWorstNs/1e6,previewNativeNs/1e6/previewCount,previewWorstNativeNs/1e6,commitNs/1e6));
+        }
         private final Runnable previewFrame=new Runnable(){@Override public void run(){previewScheduled=false;if(pointer>=0&&!navigating)updatePreview();}};
         private final float density = getResources().getDisplayMetrics().density;
         CanvasView() { super(MainActivity.this); setBackgroundColor(0xfffaf9f4); }
@@ -2068,8 +2073,11 @@ public final class MainActivity extends Activity {
         }
         private void schedulePreview(){if(!previewScheduled){previewScheduled=true;postOnAnimation(previewFrame);}}
         private void updatePreview() {
+            if(previewSent==samples.length())return;
+            long started=System.nanoTime(),nativeNs=0;
             try { JSONArray delta=new JSONArray();for(int i=previewSent;i<samples.length();i++)delta.put(samples.get(i));
-                String text=nativePreview(gestureTool,delta.toString(),gestureEpoch,previewSent);clearPreviewEdits();if(text==null){previewSent=0;preview.clear();previewView=null;}else{
+                long nativeStart=System.nanoTime();
+                String text=nativePreview(gestureTool,delta.toString(),gestureEpoch,previewSent);nativeNs=System.nanoTime()-nativeStart;clearPreviewEdits();if(text==null){previewSent=0;preview.clear();previewView=null;}else{
                 previewSent=samples.length();
                 JSONObject changes=new JSONObject(text);
                 preview=decodeScene(changes);previewView=decodeView(changes);
@@ -2088,6 +2096,7 @@ public final class MainActivity extends Activity {
                 }
             } }
             catch (JSONException e) { preview.clear(); clearPreviewEdits(); previewView=null; }
+            finally{long elapsed=System.nanoTime()-started;previewCount++;previewTotalNs+=elapsed;previewWorstNs=Math.max(previewWorstNs,elapsed);previewNativeNs+=nativeNs;previewWorstNativeNs=Math.max(previewWorstNativeNs,nativeNs);}
             invalidate();
         }
         private boolean stylus(MotionEvent e,int index) { int type=e.getToolType(index);return type==MotionEvent.TOOL_TYPE_STYLUS || type==MotionEvent.TOOL_TYPE_ERASER; }
@@ -2122,6 +2131,7 @@ public final class MainActivity extends Activity {
             clearHover();pointer=event.getPointerId(i);
             gestureTool=stylus(event,i)?inputBindings.resolve(activeTool,MainActivity.this::gestureTarget):activeTool;
             samples=new JSONArray();preview.clear();gestureEpoch++;previewSent=0;
+            previewCount=previewTotalNs=previewWorstNs=previewNativeNs=previewWorstNativeNs=0;
             penSequence=stylus(event,i);
             sample(event,i,-1);schedulePreview();armHold(gestureTool,event,i);
         }
@@ -2219,7 +2229,9 @@ public final class MainActivity extends Activity {
             if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) && event.getPointerId(i) == pointer) {
                 if(canceled){cancelGesture();return true;}
                 sample(event,i,-1);
+                long commitStart=System.nanoTime();
                 boolean ok = samples.length() >= 1 && nativeCommit(gestureTool, samples.toString());
+                reportPreviewTiming(System.nanoTime()-commitStart);
                 cancelGesture(); if (ok) changed(); else message("Tool could not complete the gesture"); return true;
             }
             return true;

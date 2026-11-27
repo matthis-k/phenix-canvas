@@ -29,8 +29,12 @@ pub trait Brush:Send+Sync{
     fn object_type(&self)->&dyn ObjectType;
     fn parameters(&self)->Vec<Parameter>{vec![]}
     fn build(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>)->Result<Value>;
-    fn render_preview(&self,ctx:&ToolRead<'_>,input:&Value,out:&mut Vec<Primitive>)->Result<()>{
-        let _=ctx;self.object_type().render(1,input,out)
+    /// Preview from prepared samples. The default uses the ordinary payload
+    /// codec; brushes with a typed renderer can avoid that round trip.
+    fn preview_stroke(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
+        let payload=self.build(samples,settings,ctx)?;
+        self.object_type().validate(1,&payload)?;
+        self.object_type().render(1,&payload,out)
     }
 }
 pub struct BrushTool<B:Brush>(pub B);
@@ -108,34 +112,53 @@ fn trace(guide:&CurveGuide<'_>,samples:&[PointerSample],view:Viewport,reversible
     let end=stack.last().unwrap().0;
     Ok((stack.into_iter().map(|(_,s)|s).collect(),origin,end))
 }
+struct PreparedStroke {
+    samples:Vec<PointerSample>,
+    settings:Value,
+    details:Presentation,
+    format:MeasurementFormat,
+}
 impl<B:Brush> BrushTool<B>{
-    fn prepare(&self,raw:&[PointerSample],ctx:&ToolRead<'_>)->Result<(Option<Value>,Presentation,MeasurementFormat)>{
+    fn prepare(&self,raw:&[PointerSample],ctx:&ToolRead<'_>,preview:bool)->Result<Option<PreparedStroke>>{
         let mut settings=resolve_parameters(&self.parameters(),ctx.settings)?;
-        let mut samples=document_samples(raw,ctx.view)?;let mut details=Presentation::default();
+        let mut samples=document_samples(raw,ctx.view)?;
+        let mut details=Presentation::default();
         let radians=settings["angle_radians"].as_bool().unwrap_or(false);
-        let mut format=ctx.document.measurement().format(ctx.document.measurement().units_per_mm,radians);
+        let m=ctx.document.measurement();
+        let mut format=m.format(m.units_per_mm,radians);
         if settings["follow_guides"].as_bool().unwrap_or(false){
             if let Some(guide)=ctx.nearest_curve(samples[0].position,20./ctx.view.scale)?{
                 let reversible=settings["reversible_guides"].as_bool().unwrap_or(true);
                 let moved=samples.len()>1;
                 let (projected,start,end)=trace(&guide,&samples,ctx.view,reversible)?;
                 samples=projected;
-                format=ctx.measurement_format_at(samples[0].position,radians)?;
-                if reversible&&(end-start).abs()<=1e-8&&moved{return Ok((None,details,format));}
-                if reversible&&(end-start).abs()>1e-8{guide.traversal_details(start,end,ctx.view,&mut details);}
+                if reversible&&(end-start).abs()<=1e-8&&moved{return Ok(None);}
+                if preview&&reversible&&(end-start).abs()>1e-8{
+                    format=ctx.measurement_format_at(samples[0].position,radians)?;
+                    guide.traversal_details(start,end,ctx.view,&mut details);
+                }
             }else{settings["follow_guides"]=serde_json::json!(false);}
         }
-        let payload=self.0.build(&samples,&settings,ctx)?;
-        self.0.object_type().validate(1,&payload)?;Ok((Some(payload),details,format))
+        Ok(Some(PreparedStroke{samples,settings,details,format}))
     }
 }
 impl<B:Brush> GestureTool for BrushTool<B>{
-    fn input(&self,samples:&[PointerSample],ctx:&ToolRead<'_>)->Result<Option<Value>>{Ok(self.prepare(samples,ctx)?.0)}
+    fn input(&self,samples:&[PointerSample],ctx:&ToolRead<'_>)->Result<Option<Value>>{
+        let Some(s)=self.prepare(samples,ctx,false)? else{return Ok(None);};
+        Ok(Some(self.0.build(&s.samples,&s.settings,ctx)?))
+    }
     fn preview_samples(&self,ctx:&ToolRead<'_>,samples:&[PointerSample],_previous:Option<&PreviewHistory>)->Result<GesturePreview>{
-        let (input,details,format)=self.prepare(samples,ctx)?;
-        let mut p=match input{Some(input)=>self.preview(ctx,&input)?,None=>GesturePreview::new(ctx.view)};details.emit(ctx.view,format,&mut p.paths);Ok(p)
+        let mut p=GesturePreview::new(ctx.view);
+        if let Some(s)=self.prepare(samples,ctx,true)?{
+            self.0.preview_stroke(&s.samples,&s.settings,ctx,&mut p.paths)?;
+            s.details.emit(ctx.view,s.format,&mut p.paths);
+        }
+        Ok(p)
     }
     fn preview(&self,ctx:&ToolRead<'_>,input:&Value)->Result<GesturePreview>{
-        let mut p=GesturePreview::new(ctx.view);self.0.render_preview(ctx,input,&mut p.paths)?;Ok(p)
+        let mut p=GesturePreview::new(ctx.view);
+        self.0.object_type().validate(1,input)?;
+        self.0.object_type().render(1,input,&mut p.paths)?;
+        Ok(p)
     }
 }

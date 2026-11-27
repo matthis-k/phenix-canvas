@@ -1248,3 +1248,17 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     e.apply(c,0,json!({"reset_frame":id})).unwrap();
     assert!(has(&e.preview(t,&g).unwrap().paths,"R 80.00 mm"));
 }
+
+#[test] fn typed_brush_preview_matches_committed_geometry_for_all_presets(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();
+    let samples:Vec<_>=(0..180).map(|i|{
+        let x=i as f64*1.4;
+        let mut s=canvas_core::PointerSample::new(Point::new(x,50.+(x/22.).sin()*14.),0.5+0.45*(x/35.).sin());
+        s.time_ms=Some(i as f64*8.);s
+    }).collect();
+    for tool in [canvas_ink::TOOL,canvas_ink::FINELINER,canvas_ink::PENCIL,canvas_ink::GREASE_PENCIL,canvas_ink::WATERCOLOR_PENCIL,canvas_ink::HIGHLIGHT]{
+        let preview=e.preview(tool,&samples).unwrap();
+        assert!(e.apply_gesture(tool,0,&samples).unwrap());
+        assert_eq!(preview.paths,e.render().unwrap().groups.last().unwrap().1,"{tool}");
+    }
+}
