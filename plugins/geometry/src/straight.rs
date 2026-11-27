@@ -93,16 +93,16 @@ impl<S:Shape> GeometryProvider for Provider<S>{
 }
 impl<S:Shape> Construction for Provider<S>{
     fn object(&self)->&dyn ObjectType{self}
-    fn confirm_required(&self,s:&Value)->bool{S::oriented()&&crate::boundaries::enabled(s)}
+    fn confirm_required(&self,s:&Value)->bool{S::oriented()&&Mode::from_settings(s).staged()}
     fn draft_rotation_bounds(&self,p:&[Point],s:&Value)->Option<[f64;4]>{(p.len()==2&&self.confirm_required(s)).then(||crate::boundaries::extents(p))}
     fn draft_controls(&self,p:&[Point],s:&Value,v:canvas_core::Viewport)->Vec<canvas_core::CanvasControl>{if self.confirm_required(s){crate::boundaries::controls(p,v)}else{vec![]}}
     fn edit_draft(&self,p:&[Point],key:&str,d:Point,_s:&Value)->Result<Vec<Point>>{crate::boundaries::edit(p,key,d)}
 
-    fn construction_parameters(&self)->Vec<canvas_core::Parameter>{if S::oriented(){vec![canvas_core::Parameter::toggle("free_orientation","Free orientation",false).quick("M 3 3 L 21 3 L 21 21 L 3 21 Z M 3 21 L 21 3"),canvas_core::Parameter::toggle("boundaries","Adjust four boundaries",false)]}else{vec![]}}
-    fn captures(&self,s:&Value)->&'static [Capture]{if S::oriented()&&s["free_orientation"].as_bool()==Some(true){&[Capture::Endpoints,Capture::Point]}else{&[Capture::Endpoints]}}
+    fn construction_parameters(&self)->Vec<canvas_core::Parameter>{if S::oriented(){vec![Mode::parameter(Mode::RECTANGLE)]}else{vec![]}}
+    fn captures(&self,s:&Value)->&'static [Capture]{if S::oriented(){Mode::from_settings(s).captures()}else{&[Capture::Endpoints]}}
     fn capture_hint(&self,step:usize,s:&Value)->Option<&'static str>{if self.captures(s).len()==2{Some(if step==0{"Drag first edge"}else{"Choose perpendicular height"})}else{Some(S::HINT)}}
     fn build(&self,p:&[Point],s:&Value)->Result<ObjectDraft>{if self.captures(s).len()==1{
-        let mode=if S::oriented(){Mode::for_settings(s,false)}else{Mode::Legacy};
+        let mode=if S::oriented(){Mode::from_settings(s)}else{Mode::Legacy};
         let (start,end)=if mode==Mode::Boundaries{(Point::new(p[0].x.min(p[1].x),p[0].y.min(p[1].y)),Point::new(p[0].x.max(p[1].x),p[0].y.max(p[1].y)))}else{(p[0],p[1])};
         return Ok(ObjectDraft::local(serde_json::to_value(Ends{start,end,mode})?));}
         let axis=Point::new(p[1].x-p[0].x,p[1].y-p[0].y);let frame=Transform::axis_frame(p[0],axis).ok_or("invalid edge")?;
@@ -141,7 +141,7 @@ impl<S:Shape> PayloadEditing for Provider<S>{
     fn conversions(&self,s:canvas_core::PresentationSubject<'_>)->Result<Vec<canvas_core::RepresentationConversion>>{
         if !S::oriented(){return Ok(vec![]);}
         let e=decode::<S>(s.schema,s.payload)?;
-        modes::proposals(e.mode,&[Mode::Aabb,Mode::Boundaries,Mode::Edge],modes::mid(e.start,e.end),(e.end.x-e.start.x).abs()/2.,(e.end.y-e.start.y).abs()/2.,s.transform,|mode,c,w,h,t|{
+        modes::proposals(e.mode,Mode::RECTANGLE,modes::mid(e.start,e.end),(e.end.x-e.start.x).abs()/2.,(e.end.y-e.start.y).abs()/2.,s.transform,|mode,c,w,h,t|{
             let (start,end)=if mode==Mode::Edge&&t==s.transform{(e.start,e.end)}else{(Point::new(c.x-w,c.y-h),Point::new(c.x+w,c.y+h))};
             Ok(ObjectDraft{payload:serde_json::to_value(Ends{start,end,mode})?,transform:t})
         })

@@ -319,7 +319,7 @@ fn gesture(a:(f64,f64),b:(f64,f64))->[canvas_core::PointerSample;2] {
 #[test] fn rotated_ellipse_and_stadium_are_guide_shapes(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();
     let ellipse="phenix.geometry.ellipse-tool";
-    e.apply(ellipse,0,json!({"settings":{"free_orientation":true}})).unwrap();
+    e.apply(ellipse,0,json!({"settings":{"construction_mode":"radius"}})).unwrap();
     assert!(!e.apply_gesture(ellipse,0,&gesture((100.,100.),(130.,140.))).unwrap());
     let end=gesture((84.,112.),(84.,112.));
     assert!(!e.preview(ellipse,&end).unwrap().paths.is_empty());
@@ -330,7 +330,7 @@ fn gesture(a:(f64,f64),b:(f64,f64))->[canvas_core::PointerSample;2] {
     assert_eq!(obj.transform.apply(Point::new(50.,0.)),Point::new(130.,140.));
     assert!((obj.payload["minor"].as_f64().unwrap()-20.).abs()<1e-9);
     let oval="phenix.geometry.oval-tool";
-    e.apply(oval,0,json!({"settings":{"free_orientation":true}})).unwrap();
+    e.apply(oval,0,json!({"settings":{"construction_mode":"radius"}})).unwrap();
     let drag=gesture((350.,320.),(400.,320.));
     assert!(!e.apply_gesture(oval,0,&drag).unwrap());
     let width=gesture((350.,300.),(350.,300.));
@@ -388,7 +388,7 @@ fn gesture(a:(f64,f64),b:(f64,f64))->[canvas_core::PointerSample;2] {
 #[test] fn oval_direction_is_in_object_transform(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();
     let tool="phenix.geometry.oval-tool";
-    e.apply(tool,0,json!({"settings":{"free_orientation":true}})).unwrap();
+    e.apply(tool,0,json!({"settings":{"construction_mode":"radius"}})).unwrap();
     assert!(!e.apply_gesture(tool,0,&gesture((100.,100.),(130.,140.))).unwrap());
     assert!(e.apply_gesture(tool,0,&gesture((84.,112.),(84.,112.))).unwrap());
     let o=&e.document().objects()[0];
@@ -579,7 +579,7 @@ impl phenix_plugin::PluginInstance for ExternalBrushPlugin{
 #[test] fn pending_shape_is_reversible_and_navigation_does_not_consume_captures(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();
     let tool="phenix.geometry.ellipse-tool";
-    e.apply(tool,0,json!({"settings":{"free_orientation":true}})).unwrap();
+    e.apply(tool,0,json!({"settings":{"construction_mode":"radius"}})).unwrap();
     assert!(!e.interaction_status(tool).unwrap().unwrap().pending);
     assert!(!e.apply_gesture(tool,0,&gesture((100.,100.),(150.,100.))).unwrap());
     let status=e.interaction_status(tool).unwrap().unwrap();
@@ -1016,7 +1016,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
 #[test] fn diameter_construction_and_vertical_oval(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();
     for tool in ["phenix.geometry.ellipse-tool","phenix.geometry.oval-tool"]{
-        e.apply(tool,0,json!({"settings":{"free_orientation":true,"diameter":true}})).unwrap();
+        e.apply(tool,0,json!({"settings":{"construction_mode":"diameter"}})).unwrap();
         e.apply_gesture(tool,0,&gesture((100.,200.),(200.,200.))).unwrap();
         assert!(e.apply_gesture(tool,0,&gesture((150.,280.),(150.,280.))).unwrap());
         let o=e.document().objects().last().unwrap();
@@ -1095,7 +1095,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
         let x=100.+200.*i as f64;
         assert!(e.apply_gesture(tool,0,&gesture((x,100.),(x+80.,160.))).unwrap());
     }
-    let t="phenix.geometry.rectangle-tool";e.apply(t,0,json!({"settings":{"free_orientation":true}})).unwrap();
+    let t="phenix.geometry.rectangle-tool";e.apply(t,0,json!({"settings":{"construction_mode":"edge"}})).unwrap();
     assert!(!e.apply_gesture(t,0,&gesture((800.,100.),(830.,140.))).unwrap());
     assert!(e.apply_gesture(t,0,&gesture((784.,112.),(784.,112.))).unwrap());
     assert_eq!(e.document().objects().len(),4);
@@ -1115,7 +1115,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
 
 #[test] fn four_boundaries_remain_a_draft_until_explicit_confirmation(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();let t="phenix.geometry.rectangle-tool";
-    e.apply(t,0,json!({"settings":{"boundaries":true}})).unwrap();
+    e.apply(t,0,json!({"settings":{"construction_mode":"boundaries"}})).unwrap();
     assert!(!e.apply_gesture(t,0,&gesture((100.,100.),(200.,180.))).unwrap());
     assert!(e.document().objects().is_empty());let status=e.interaction_status(t).unwrap().unwrap();assert!(status.confirm.is_some());
     let drag=gesture((100.,140.),(75.,150.));assert!(!e.apply_gesture(t,0,&drag).unwrap());
@@ -1184,7 +1184,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
 #[test] fn boundary_snap_aligns_the_whole_segment_not_only_the_pointer(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();
     e.apply("phenix.geometry.line-tool",0,json!({"start":{"x":75.,"y":85.},"end":{"x":75.,"y":90.}})).unwrap();
-    let t="phenix.geometry.rectangle-tool";e.apply(t,0,json!({"settings":{"boundaries":true}})).unwrap();
+    let t="phenix.geometry.rectangle-tool";e.apply(t,0,json!({"settings":{"construction_mode":"boundaries"}})).unwrap();
     e.apply_gesture(t,0,&gesture((100.,100.),(200.,180.))).unwrap();
     let drag=gesture((100.,145.),(79.,150.));
     let preview=e.preview(t,&drag).unwrap();
@@ -1396,7 +1396,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
 
 #[test] fn oval_crosses_square_with_stable_axis_handles_and_minimum_radius(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();let t="phenix.geometry.oval-tool";
-    e.apply(t,0,json!({"settings":{"free_orientation":true}})).unwrap();
+    e.apply(t,0,json!({"settings":{"construction_mode":"radius"}})).unwrap();
     e.apply_gesture(t,0,&gesture((250.,225.),(350.,225.))).unwrap();
     e.apply_gesture(t,0,&gesture((250.,275.),(250.,275.))).unwrap();
     let id=e.document().objects()[0].id;
@@ -1418,7 +1418,7 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
 #[test] fn boundary_draft_rotates_before_commit_and_keeps_local_resize_axes(){
     for t in ["phenix.geometry.rectangle-tool","phenix.geometry.ellipse-tool","phenix.geometry.oval-tool","phenix.geometry.construct.rectangle","phenix.geometry.construct.ellipse","phenix.geometry.construct.oval"]{
         let mut e=Editor::new(Document::default(),standard()).unwrap();
-        e.apply(t,0,json!({"settings":{"boundaries":true}})).unwrap();
+        e.apply(t,0,json!({"settings":{"construction_mode":"boundaries"}})).unwrap();
         assert!(!e.apply_gesture(t,0,&gesture((100.,150.),(300.,250.))).unwrap());
         // Center (200,200), rotation affordance (200,126), quarter turn.
         let rotate=gesture((200.,126.),(274.,200.));
@@ -1438,5 +1438,37 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
         let hit=o.transform.apply(if t.contains("rectangle"){Point::new(340.,200.)}else{Point::new(120.,0.)});
         assert!((hit.y-340.).abs()<1e-8);
         assert!(e.undo());
+    }
+}
+
+#[test] fn exclusive_construction_modes_and_rotated_local_conversion(){
+    for (tool,free) in [
+        ("phenix.geometry.rectangle-tool","edge"),("phenix.geometry.ellipse-tool","radius"),("phenix.geometry.oval-tool","diameter"),
+        ("phenix.geometry.construct.rectangle","edge"),("phenix.geometry.construct.ellipse","radius"),("phenix.geometry.construct.oval","diameter"),
+    ]{
+        let mut e=Editor::new(Document::default(),standard()).unwrap();
+        let p=e.parameter_panel(tool).unwrap().unwrap();
+        assert_eq!(p.values["construction_mode"],"aabb");
+        assert!(p.values.get("free_orientation").is_none());
+        assert!(e.apply(tool,0,json!({"settings":{"construction_mode":"invalid"}})).is_err());
+        assert!(e.apply_gesture(tool,0,&gesture((100.,150.),(300.,250.))).unwrap());
+        let id=e.document().objects()[0].id;
+        let before=e.document().objects()[0].transform;
+        // The committed quick shape can rotate, even though initial capture is fixed.
+        let rotate=gesture((200.,126.),(250.,130.));
+        assert!(e.apply_gesture(tool,0,&rotate).unwrap());
+        let rotated=e.document().objects()[0].transform;
+        assert_ne!(before,rotated);
+        assert_eq!(e.document().objects()[0].payload["mode"],"aabb");
+        assert!(e.apply(tool,0,json!({"convert":{"id":id,"key":free,"accept_loss":false}})).unwrap());
+        assert_eq!(e.document().objects()[0].payload["mode"],free);
+        assert_eq!(e.document().objects()[0].transform.0[..4],rotated.0[..4]);
+        assert!(e.apply(tool,0,json!({"convert":{"id":id,"key":"boundaries","accept_loss":false}})).unwrap());
+        assert_eq!(e.document().objects()[0].transform.0[..4],rotated.0[..4]);
+        assert!(e.apply(tool,0,json!({"convert":{"id":id,"key":"aabb","accept_loss":false}})).unwrap());
+        assert_eq!(e.document().objects()[0].transform.0[..4],rotated.0[..4]);
+        let snapshot=e.document().clone();
+        assert!(e.apply(tool,0,json!({"convert":{"id":id,"key":"align_canvas","accept_loss":false}})).is_err());
+        assert_eq!(e.document(),&snapshot);
     }
 }

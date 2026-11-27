@@ -35,14 +35,14 @@ pub fn scenarios()->Vec<Scenario>{
                 .check(WorldPoint(0,point(0.,0.),point(250.,225.))),
         ]},
         Scenario{id:"ellipse-rotated-radius",primary_tool:ellipse,mode:"Free orientation / radius",title:"Ellipse · free orientation (radius)",goal:"Set the first radius and orientation, then the perpendicular radius.",steps:vec![
-            settings(ellipse,"Enable Free orientation; keep First axis uses diameter off.",json!({"free_orientation":true,"diameter":false}),0),
+            settings(ellipse,"Choose Radius first · free angle.",json!({"construction_mode":"radius"}),0),
             drag(ellipse,"Stroke 1: center to first radius.",(220.,220.),(310.,340.),false,0).check(Pending(true)),
             drag(ellipse,"Stroke 2: choose perpendicular radius.",(156.,268.),(156.,268.),true,1)
                 .check(Number(0,"/axis/x",150.)).check(Number(0,"/minor",80.))
                 .check(WorldPoint(0,point(150.,0.),point(310.,340.))).check(Pending(false)),
         ]},
         Scenario{id:"ellipse-rotated-diameter",primary_tool:ellipse,mode:"Free orientation / diameter",title:"Ellipse · free orientation (diameter)",goal:"Choose both ends of the first diameter before setting the second radius.",steps:vec![
-            settings(ellipse,"Enable Free orientation and First axis uses diameter.",json!({"free_orientation":true,"diameter":true}),0),
+            settings(ellipse,"Choose Diameter first · free angle.",json!({"construction_mode":"diameter"}),0),
             drag(ellipse,"Stroke 1: drag across the complete first diameter.",(130.,130.),(310.,370.),false,0).check(Pending(true)),
             drag(ellipse,"Stroke 2: tap the perpendicular radius.",(156.,298.),(156.,298.),true,1)
                 .check(Number(0,"/axis/x",150.)).check(Number(0,"/minor",80.))
@@ -54,7 +54,7 @@ pub fn scenarios()->Vec<Scenario>{
                 .check(Payload(0,"/end",json!({"x":395.,"y":345.}))),
         ]},
         Scenario{id:"rectangle-boundaries",primary_tool:rectangle,mode:"Adjust four boundaries",title:"Rectangle · four boundaries",goal:"Start with rough bounds; align one edge without changing the others.",steps:vec![
-            settings(rectangle,"Enable Adjust four boundaries.",json!({"boundaries":true}),0),
+            settings(rectangle,"Choose Four boundaries · rotatable draft.",json!({"construction_mode":"boundaries"}),0),
             drag(rectangle,"Stroke 1: draw rough bounds.",(120.,130.),(370.,330.),false,0).check(ConfirmAvailable),
             drag(rectangle,"Stroke 2: move the left line horizontally.",(120.,230.),(80.,250.),false,0).check(ConfirmAvailable),
             drag(rectangle,"Stroke 3: move the top line vertically.",(225.,130.),(240.,95.),false,0).check(ConfirmAvailable),
@@ -62,7 +62,7 @@ pub fn scenarios()->Vec<Scenario>{
                 Payload(0,"/start",json!({"x":80.,"y":95.})),Payload(0,"/end",json!({"x":370.,"y":330.})),Pending(false)]},
         ]},
         Scenario{id:"rectangle-cancel",primary_tool:rectangle,mode:"Cancel draft",title:"Rectangle · cancel a draft",goal:"An unconfirmed construction must not become a document object.",steps:vec![
-            settings(rectangle,"Enable Adjust four boundaries.",json!({"boundaries":true}),0),
+            settings(rectangle,"Choose Four boundaries · rotatable draft.",json!({"construction_mode":"boundaries"}),0),
             drag(rectangle,"Draw rough bounds.",(120.,130.),(370.,330.),false,0).check(ConfirmAvailable),
             Step{instruction:"Tap Cancel instead of Confirm.",tool:rectangle,action:Action::Cancel,changed:false,count:0,checks:vec![Pending(false)]},
         ]},
@@ -103,12 +103,12 @@ pub fn scenarios()->Vec<Scenario>{
             drag("phenix.geometry.oval-tool","Drag the bounding diagonal.",(90.,145.),(410.,305.),true,1).check(Type(0,"phenix.geometry.oval")).check(WorldPoint(0,point(0.,0.),point(250.,225.))),
         ]},
         Scenario{id:"oval-rotated",primary_tool:"phenix.geometry.oval-tool",mode:"Free orientation / radius",title:"Oval · rotated",goal:"Set the major direction, then the perpendicular radius.",steps:vec![
-            settings("phenix.geometry.oval-tool","Enable Free orientation.",json!({"free_orientation":true}),0),
+            settings("phenix.geometry.oval-tool","Choose Radius first · free angle.",json!({"construction_mode":"radius"}),0),
             drag("phenix.geometry.oval-tool","Drag center to end of long axis.",(220.,220.),(310.,340.),false,0).check(Pending(true)),
             drag("phenix.geometry.oval-tool","Tap to set the short radius.",(156.,268.),(156.,268.),true,1).check(Type(0,"phenix.geometry.oval")).check(Number(0,"/end/y",80.)),
         ]},
         Scenario{id:"rectangle-rotated",primary_tool:rectangle,mode:"Free orientation",title:"Rectangle · rotated",goal:"Set a first edge, then perpendicular height.",steps:vec![
-            settings(rectangle,"Enable Free orientation.",json!({"free_orientation":true}),0),
+            settings(rectangle,"Choose Base and height · free angle.",json!({"construction_mode":"edge"}),0),
             drag(rectangle,"Draw the first edge.",(140.,150.),(230.,270.),false,0).check(Pending(true)),
             drag(rectangle,"Choose the perpendicular height.",(76.,198.),(76.,198.),true,1).check(Number(0,"/end/x",150.)).check(Number(0,"/end/y",80.)),
         ]},
@@ -155,7 +155,7 @@ pub fn scenarios()->Vec<Scenario>{
     ];
     result.extend([
         Scenario{id:"oval-rotated-diameter",primary_tool:"phenix.geometry.oval-tool",mode:"Free orientation / diameter",title:"Oval · diameter first",goal:"Set both ends of the first diameter, then the second radius.",steps:vec![
-            settings("phenix.geometry.oval-tool","Enable Free orientation and First axis uses diameter.",json!({"free_orientation":true,"diameter":true}),0),
+            settings("phenix.geometry.oval-tool","Choose Diameter first · free angle.",json!({"construction_mode":"diameter"}),0),
             drag("phenix.geometry.oval-tool","Stroke 1: drag across the full diameter.",(130.,130.),(310.,370.),false,0).check(Pending(true)),
             drag("phenix.geometry.oval-tool","Stroke 2: tap the perpendicular radius.",(156.,298.),(156.,298.),true,1).check(Number(0,"/end/x",150.)).check(Number(0,"/end/y",80.)),
         ]},
@@ -191,7 +191,7 @@ pub fn scenarios()->Vec<Scenario>{
     ]);
     for (id,tool,title) in [("ellipse-boundaries",ellipse,"Ellipse · four boundaries"),("oval-boundaries","phenix.geometry.oval-tool","Oval · four boundaries")]{
         result.push(Scenario{id,primary_tool:tool,mode:"Adjust four boundaries",title,goal:"Adjust independent bounds before confirming.",steps:vec![
-            settings(tool,"Enable Adjust four boundaries.",json!({"boundaries":true}),0),
+            settings(tool,"Choose Four boundaries · rotatable draft.",json!({"construction_mode":"boundaries"}),0),
             drag(tool,"Draw rough bounds.",(120.,130.),(370.,330.),false,0).check(ConfirmAvailable),
             drag(tool,"Move the left boundary left.",(120.,230.),(80.,230.),false,0).check(ConfirmAvailable),
             drag(tool,"Move the top boundary upward.",(225.,130.),(225.,95.),false,0).check(ConfirmAvailable),
@@ -231,7 +231,7 @@ pub fn scenarios()->Vec<Scenario>{
         result.push(guide);
     }
     result.push(Scenario{id:"oval-axis-crossing",primary_tool:"phenix.geometry.oval-tool",mode:"Resize across aspect ratio",title:"Oval · horizontal → circle → vertical",goal:"Keep the first and second construction axes stable while the rounded ends switch sides.",steps:vec![
-        settings("phenix.geometry.oval-tool","Enable Free orientation (radius first).",json!({"free_orientation":true}),0),
+        settings("phenix.geometry.oval-tool","Choose Radius first · free angle.",json!({"construction_mode":"radius"}),0),
         drag("phenix.geometry.oval-tool","Draw the first radius horizontally.",(250.,225.),(350.,225.),false,0),
         drag("phenix.geometry.oval-tool","Tap to set the second radius.",(250.,275.),(250.,275.),true,1).check(Number(0,"/end/x",100.)).check(Number(0,"/end/y",50.)),
         drag("phenix.geometry.oval-tool","Drag the second radius until both radii match.",(250.,275.),(250.,325.),true,1).check(Number(0,"/end/y",100.)),
@@ -258,7 +258,7 @@ pub fn scenarios()->Vec<Scenario>{
         ("construct-oval-draft-rotation","phenix.geometry.construct.oval","Construct oval · rotate draft"),
     ]{
         result.push(Scenario{id,primary_tool:tool,mode:"Four boundaries / rotate before commit",title,goal:"Rotate the uncommitted frame, resize in its local axes, then confirm.",steps:vec![
-            settings(tool,"Enable Adjust four boundaries.",json!({"boundaries":true}),0),
+            settings(tool,"Choose Four boundaries · rotatable draft.",json!({"construction_mode":"boundaries"}),0),
             drag(tool,"Draw the rough bounds.",(100.,150.),(300.,250.),false,0).check(ConfirmAvailable),
             drag(tool,"Drag the rotation handle a quarter turn.",(200.,126.),(274.,200.),false,0).check(ConfirmAvailable),
             drag(tool,"Drag the rotated right boundary outward.",(200.,300.),(215.,340.),false,0).check(ConfirmAvailable),
