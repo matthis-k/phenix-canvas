@@ -230,6 +230,20 @@ pub fn scenarios()->Vec<Scenario>{
         }));
         result.push(guide);
     }
+    result.push(Scenario{id:"oval-axis-crossing",primary_tool:"phenix.geometry.oval-tool",mode:"Resize across aspect ratio",title:"Oval · horizontal → circle → vertical",goal:"Keep the first and second construction axes stable while the rounded ends switch sides.",steps:vec![
+        settings("phenix.geometry.oval-tool","Enable Free orientation (radius first).",json!({"free_orientation":true}),0),
+        drag("phenix.geometry.oval-tool","Draw the first radius horizontally.",(250.,225.),(350.,225.),false,0),
+        drag("phenix.geometry.oval-tool","Tap to set the second radius.",(250.,275.),(250.,275.),true,1).check(Number(0,"/end/x",100.)).check(Number(0,"/end/y",50.)),
+        drag("phenix.geometry.oval-tool","Drag the second radius until both radii match.",(250.,275.),(250.,325.),true,1).check(Number(0,"/end/y",100.)),
+        drag("phenix.geometry.oval-tool","Continue dragging that same axis to make the oval vertical.",(250.,325.),(250.,365.),true,1).check(Number(0,"/end/x",100.)).check(Number(0,"/end/y",140.)),
+        drag("phenix.geometry.oval-tool","The same second-axis handle still works when moving back.",(250.,365.),(250.,275.),true,1).check(Number(0,"/end/y",50.)),
+    ]});
+    result.push(Scenario{id:"rectangle-conversion",primary_tool:rectangle,mode:"Convert representation",title:"Rectangle · diagonal → base/height → diagonal",goal:"An aligned rectangle converts without moving its outline; returning a rotated rectangle to AABB requires loss acceptance.",steps:vec![
+        drag(rectangle,"Draw an aligned rectangle.",(125.,160.),(375.,300.),true,1).check(Payload(0,"/mode",json!("aabb"))),
+        command(rectangle,"Context menu: Convert to Base and height.",json!({"convert":{"id":1,"key":"edge","accept_loss":false}}),true,1).check(Payload(0,"/mode",json!("edge"))),
+        drag(rectangle,"Drag the height handle outward.",(250.,300.),(250.,320.),true,1).check(Number(0,"/end/y",320.)),
+        command(rectangle,"Context menu: Convert to Axis-aligned diagonal.",json!({"convert":{"id":1,"key":"aabb","accept_loss":false}}),true,1).check(Payload(0,"/mode",json!("aabb"))),
+    ]});
     // Same pressure sweep for every registered standard brush preset. The
     // actual tool id owns the settings and rendering; no per-brush drawing code.
     for (id,tool,title) in [

@@ -1338,3 +1338,72 @@ impl phenix_plugin::PluginInstance for CachedTestPlugin{
     let count=|p:&[Primitive]|p.iter().map(|p|match p{Primitive::Points{positions,..}=>positions.len(),_=>0}).sum::<usize>();
     assert!(count(&dry.paths)<count(&full.paths));
 }
+
+#[test] fn construction_representations_survive_editing_and_conversion_is_provider_owned(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();
+    let t="phenix.geometry.rectangle-tool";
+    e.apply_gesture(t,0,&gesture((120.,150.),(320.,250.))).unwrap();
+    let original=e.document().objects()[0].clone();
+    let id=original.id;
+    let before=e.render().unwrap().groups[0].clone();
+    let menu=e.context_menu(t,Point::new(220.,150.)).unwrap().unwrap();
+    let choice=menu.choices.iter().find(|c|c.input["convert"]["key"]=="edge").unwrap();
+    assert!(!choice.label.contains("WARNING"));
+    assert!(e.apply(t,0,choice.input.clone()).unwrap());
+    assert_eq!(e.render().unwrap().groups[0],before);
+    assert_eq!(e.document().objects()[0].id,id);
+    assert_eq!(e.document().objects()[0].payload["mode"],"edge");
+    let guides=e.overlay(t).unwrap();
+    assert!(guides.iter().any(|p|matches!(p,Primitive::Path{commands,stroke:Some(s),..} if s.color==Color(26,111,157)&&commands==&vec![PathCommand::Move(Point::new(120.,150.)),PathCommand::Line(Point::new(320.,150.))])));
+    assert!(guides.iter().any(|p|matches!(p,Primitive::Path{commands,stroke:Some(s),..} if s.color==Color(26,111,157)&&commands.starts_with(&[PathCommand::Move(Point::new(220.,150.)),PathCommand::Line(Point::new(220.,250.))]))));
+    let rot="phenix.selection.rotate";
+    e.apply_gesture(rot,0,&gesture((220.,100.),(320.,100.))).unwrap();
+    let rotated=e.document().clone();
+    let center=rotated.objects()[0].transform.apply(Point::new(220.,200.));
+    assert!(e.apply(t,0,json!({"convert":{"id":id,"key":"aabb","accept_loss":false}})).is_err());
+    assert_eq!(e.document(),&rotated);
+    let menu=e.context_menu(t,center).unwrap().unwrap();
+    let choice=menu.choices.iter().find(|c|c.input["convert"]["key"]=="aabb").unwrap();
+    assert!(choice.label.contains("rotation will be lost"));
+    assert!(e.apply(t,0,choice.input.clone()).unwrap());
+    let o=&e.document().objects()[0];assert_eq!(o.transform,canvas_core::Transform::default());
+    let p=|k:&str|Point::new(o.payload[k]["x"].as_f64().unwrap(),o.payload[k]["y"].as_f64().unwrap());
+    let a=p("start");let b=p("end");
+    assert!(((a.x+b.x)/2.-center.x).abs()<1e-8);assert!(((a.y+b.y)/2.-center.y).abs()<1e-8);
+    assert!((b.x-a.x-200.).abs()<1e-8);assert!((b.y-a.y-100.).abs()<1e-8);
+    assert!(e.undo());assert_eq!(e.document(),&rotated);
+}
+#[test] fn rounded_mode_conversion_preserves_geometry_and_reference_identity(){
+    for (t,target) in [("phenix.geometry.ellipse-tool","radius"),("phenix.geometry.oval-tool","diameter"),("phenix.geometry.construct.ellipse","diameter"),("phenix.geometry.construct.oval","radius")]{
+        let mut e=Editor::new(Document::default(),standard()).unwrap();
+        e.apply_gesture(t,0,&gesture((100.,150.),(400.,250.))).unwrap();
+        let before=e.document().objects()[0].clone();
+        let id=before.id;let scene=e.render().unwrap().groups;
+        assert!(e.apply(t,0,json!({"convert":{"id":id,"key":target,"accept_loss":false}})).unwrap());
+        let o=&e.document().objects()[0];
+        assert_eq!(o.id,id);assert_eq!(o.type_id,before.type_id);assert_eq!(o.payload["mode"],target);
+        assert_eq!(e.render().unwrap().groups,scene);
+        assert!(e.undo());assert_eq!(e.document().objects()[0],before);
+    }
+}
+
+#[test] fn oval_crosses_square_with_stable_axis_handles_and_minimum_radius(){
+    let mut e=Editor::new(Document::default(),standard()).unwrap();let t="phenix.geometry.oval-tool";
+    e.apply(t,0,json!({"settings":{"free_orientation":true}})).unwrap();
+    e.apply_gesture(t,0,&gesture((250.,225.),(350.,225.))).unwrap();
+    e.apply_gesture(t,0,&gesture((250.,275.),(250.,275.))).unwrap();
+    let id=e.document().objects()[0].id;
+    for (from,to,h) in [(275.,325.,100_f64),(325.,365.,140.),(365.,275.,50.)]{
+        let g=gesture((250.,from),(250.,to));let p=e.preview(t,&g).unwrap();
+        assert!(p.hidden_objects.contains(&id));assert!(e.apply_gesture(t,0,&g).unwrap());
+        let scene=e.render().unwrap();let group=scene.groups.iter().find(|g|g.2==Some(id)).unwrap();
+        assert_eq!(p.groups[0].1,group.1);
+        let Primitive::Path{commands,..}=&group.1[0]else{panic!("expected capsule path");};
+        let (PathCommand::Move(a),PathCommand::Line(b))=(commands[0],commands[1])else{panic!("expected first straight segment");};
+        let r=h.min(100.);let half=(100.-h).abs();
+        assert!(((b.x-a.x).hypot(b.y-a.y)-2.*half).abs()<1e-8);
+        if h>100.{assert!((a.x-r).abs()<1e-8&&(b.x-r).abs()<1e-8);}
+        else{assert!((a.y+r).abs()<1e-8&&(b.y+r).abs()<1e-8);}
+        assert_eq!(e.document().objects()[0].payload["mode"],"radius");
+    }
+}
