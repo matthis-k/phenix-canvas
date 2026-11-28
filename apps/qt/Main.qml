@@ -573,41 +573,65 @@ ApplicationWindow {
         id:toolLibrary
         objectName: "toolLibraryPopup"
         property string query:""
-        width:Math.min(root.width-24,420);height:Math.min(root.safeHeight,480)
+        readonly property var results:root.shownTools(query)
+        width:Math.min(root.width-24,420);height:Math.min(root.safeHeight,520)
         x:root.popupX(root.anchorRect(dock),width,height,root.sideDock)
         y:root.popupY(root.anchorRect(dock),width,height,root.sideDock)
         modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ColumnLayout {
             RowLayout{Layout.fillWidth:true;Label{text:"Tools";font.bold:true;Layout.fillWidth:true} ToolButton{text:"×";Accessible.name:"Close tools";onClicked:toolLibrary.close()}}
-            TextField {
-                id:toolSearch
-                objectName:"toolSearchField"
-                placeholderText:"Find a tool"
+            RowLayout {
                 Layout.fillWidth:true
-                text:toolLibrary.query
-                onTextEdited:toolLibrary.query=text
+                TextField {
+                    id:toolSearch
+                    objectName:"toolSearchField"
+                    placeholderText:"Find a tool"
+                    Layout.fillWidth:true
+                    text:toolLibrary.query
+                    onTextEdited:toolLibrary.query=text
+                }
+                IconButton {
+                    objectName:"clearToolSearch"
+                    visible:toolLibrary.query.length>0
+                    glyph:"M 6 6 L 18 18 M 18 6 L 6 18"
+                    label:"Clear search"
+                    onClicked:{toolLibrary.query="";toolSearch.text=""}
+                }
             }
             ScrollView {
+                id:categoryScroll
+                objectName:"toolCategoryScroll"
+                visible:!toolLibrary.query.trim()
                 Layout.fillWidth:true
-                Layout.preferredHeight:46
+                Layout.preferredHeight:Math.min(144,categoryFlow.implicitHeight)
                 clip:true
-                ScrollBar.vertical.policy:ScrollBar.AlwaysOff
-                Row {
+                contentWidth:availableWidth
+                ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy:contentHeight>availableHeight+1?ScrollBar.AlwaysOn:ScrollBar.AlwaysOff
+                Flow {
+                    id:categoryFlow
+                    width:categoryScroll.availableWidth-8
                     spacing:4
                     Repeater {
                         model:root.groups()
                         delegate:Button {
                             id:categoryButton
                             required property var modelData
+                            objectName:"tool-category-"+modelData
                             text:modelData
-                            highlighted:root.toolGroup===modelData && !toolLibrary.query.trim()
+                            highlighted:root.toolGroup===modelData
                             implicitHeight:44
+                            implicitWidth:Math.min(categoryFlow.width,Math.max(52,categoryLabel.implicitWidth+22))
+                            Accessible.checkable:true
+                            Accessible.checked:highlighted
                             contentItem:Label {
+                                id:categoryLabel
                                 text:categoryButton.text
                                 color:"#293747"
                                 horizontalAlignment:Text.AlignHCenter
                                 verticalAlignment:Text.AlignVCenter
+                                wrapMode:Text.WordWrap
                             }
                             background:Rectangle {
                                 radius:10
@@ -620,12 +644,24 @@ ApplicationWindow {
             }
             Label {
                 visible:toolLibrary.query.trim().length>0
-                text:root.shownTools(toolLibrary.query).length+" matching tools"
+                text:toolLibrary.results.length+" matching tools"
                 color:"#526173"
                 font.pixelSize:12
             }
+            Label {
+                objectName:"emptyToolSearch"
+                visible:toolLibrary.results.length===0
+                Layout.fillWidth:true
+                Layout.fillHeight:true
+                horizontalAlignment:Text.AlignHCenter
+                verticalAlignment:Text.AlignVCenter
+                wrapMode:Text.WordWrap
+                color:"#526173"
+                text:"No matching tools. Try another name."
+            }
             ScrollView {
                 id:libraryScroll
+                visible:toolLibrary.results.length>0
                 Layout.fillWidth:true;Layout.fillHeight:true;clip:true
                 ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                 GridLayout {
@@ -633,7 +669,7 @@ ApplicationWindow {
                     columns:Math.max(2,Math.floor(width/118))
                     columnSpacing:6;rowSpacing:6
                     Repeater {
-                        model:root.shownTools(toolLibrary.query)
+                        model:toolLibrary.results
                         delegate:Rectangle {
                             id:toolTile
                             required property var modelData
@@ -658,8 +694,18 @@ ApplicationWindow {
                             ToolButton {
                                 anchors.top:parent.top;anchors.right:parent.right
                                 width:44;height:44;padding:8
-                                text:root.pins.includes(toolTile.modelData.id)?"−":"+"
-                                Accessible.name:(root.pins.includes(toolTile.modelData.id)?"Unpin ":"Pin ")+toolTile.modelData.label
+                                id:tilePin
+                                property bool pinned:root.pins.includes(toolTile.modelData.id)
+                                Accessible.name:(pinned?"Unpin ":"Pin ")+toolTile.modelData.label
+                                Accessible.checkable:true
+                                Accessible.checked:pinned
+                                contentItem:Item {
+                                    ToolGlyph {
+                                        anchors.centerIn:parent
+                                        svg:tilePin.pinned?"M 8 4 L 16 4 L 15 10 L 19 14 L 5 14 L 9 10 Z M 12 14 L 12 21":"M 12 5 L 12 19 M 5 12 L 19 12"
+                                    }
+                                }
+                                background:Rectangle{radius:10;color:tilePin.pinned?"#dbe8f4":tilePin.down?"#e3e8ee":"transparent"}
                                 onClicked:root.togglePin(toolTile.modelData.id)
                             }
                         }
@@ -1148,10 +1194,22 @@ ApplicationWindow {
             // Fit the available height rather than clipping at a fixed
             // 420px, with an always-visible cue whenever scrolling is needed.
             implicitHeight: Math.min(Math.max(80,root.safeHeight-96),settingsBody.implicitHeight)
-            rightPadding:10
+            rightPadding:12
             contentWidth:availableWidth
             ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
-            ScrollBar.vertical.policy:contentHeight>availableHeight+1?ScrollBar.AlwaysOn:ScrollBar.AlwaysOff
+            ScrollBar.vertical:ScrollBar {
+                id:inspectorScrollbar
+                objectName:"inspectorScrollbar"
+                policy:settingsScroll.contentHeight>settingsScroll.availableHeight+1?ScrollBar.AlwaysOn:ScrollBar.AlwaysOff
+                width:8
+                padding:2
+                contentItem:Rectangle {
+                    implicitWidth:4;implicitHeight:24
+                    radius:2
+                    color:inspectorScrollbar.pressed?"#648db8":"#aebdca"
+                }
+                background:Rectangle{color:"#f0f3f6";radius:4}
+            }
             clip:true
             ColumnLayout {
                 id: settingsBody

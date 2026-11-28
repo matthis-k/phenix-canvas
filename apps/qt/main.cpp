@@ -119,7 +119,12 @@ int main(int argc,char **argv) {
                 if(!capture("qt-material-shell"))return 8;
                 if(!invoke("allToolsButton","clicked")||!capture("qt-tool-library"))return 8;
                 auto *search=findUi("toolSearchField");
-                if(!search||!search->setProperty("text","rectangle")||!invoke("toolSearchField","textEdited")||!capture("qt-tool-search")||!invoke("toolLibraryPopup","close"))return 8;
+                if(!search||!search->setProperty("text","rectangle")||!invoke("toolSearchField","textEdited")||
+                   visible("toolCategoryScroll")||visible("emptyToolSearch")||!capture("qt-tool-search"))return 8;
+                if(!search->setProperty("text","no-such-tool-123")||!invoke("toolSearchField","textEdited")||
+                   !visible("emptyToolSearch")||!capture("qt-tool-search-empty"))return 8;
+                if(!invoke("clearToolSearch","clicked")||!visible("toolCategoryScroll")||visible("emptyToolSearch")||
+                   !invoke("toolLibraryPopup","close"))return 8;
                 canvas->setTool("phenix.ink.pen");
                 if(!invoke("dockTool-phenix.ink.pen","pressAndHold")||!capture("qt-brush-options")||!visible("toolOptionsPopup"))return 8;
                 if(!invoke("option-color","clicked")||!capture("qt-layered-palette")||!visible("toolOptionsPopup")||!visible("quickSettingsPopup"))return 8;
