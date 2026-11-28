@@ -138,6 +138,33 @@ ApplicationWindow {
         settings.dockMode=false
         settings.toolId=t.id; settings.menuData=canvas.menu(t.id); settings.open()
     }
+    FontMetrics { id: settingsMetrics; font: root.font }
+    // Measure descriptor text rather than the rendered layout, which
+    // would create a width/implicit-width feedback loop.
+    function preferredSettingsWidth(menu) {
+        let panel=menu.panel
+        let preferred=220
+        function fit(label, allowance) {
+            preferred=Math.max(preferred,Math.ceil(settingsMetrics.advanceWidth(String(label||"")))+allowance)
+        }
+        fit(menu.title,94)
+        if(panel) {
+            for(let parameter of panel.parameters || []) {
+                fit(parameter.label,48)
+                let kind=parameter.kind || {}
+                if(kind.type==="number") preferred=Math.max(preferred,272)
+                if(kind.type==="color") preferred=Math.max(preferred,248)
+                if(kind.type==="choice")
+                    for(let choice of kind.choices || [])fit(choice[0],76)
+            }
+        } else for(let choice of menu.choices || [])fit(choice.label,52)
+        if(menu.rows_panel) {
+            preferred=Math.max(preferred,300)
+            for(let row of menu.rows_panel.rows || [])fit(row.label,52)
+            for(let action of menu.rows_panel.actions || [])fit(action.label,52)
+        }
+        return Math.min(340,preferred)
+    }
     // QVariantList sequences are not necessarily JavaScript arrays.
     function rgb(v) {return v && v.length===3 ? Qt.rgba(Number(v[0])/255,Number(v[1])/255,Number(v[2])/255,1) : "#000000"}
     function hex(v) {return v && v.length===3 ? "#"+Array.from(v).map(n=>Number(n).toString(16).padStart(2,"0")).join("") : ""}
@@ -475,6 +502,7 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
                 IconButton {
                     objectName:"fullSettingsToggle"
                     visible:canvas.tools.some(t=>t.id===canvas.tool && t.menu)
@@ -640,7 +668,7 @@ ApplicationWindow {
         modal:false;focus:true
         closePolicy: quickPopup.visible || settings.visible || advancedColor.visible ? Popup.NoAutoClose : Popup.CloseOnEscape|Popup.CloseOnPressOutside
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
-        onClosed: { if (quickPopup.fromOptions) quickPopup.close(); if (settings.fromOptions) settings.close(); canvas.forceActiveFocus() ;Qt.callLater(root.syncToolSettings)}
+        onClosed: { if (quickPopup.fromOptions) quickPopup.close(); if (settings.fromOptions) settings.close(); canvas.forceActiveFocus();Qt.callLater(root.syncToolSettings)}
         contentItem:ScrollView {
             clip:true
             ColumnLayout {
@@ -1045,7 +1073,12 @@ ApplicationWindow {
         closePolicy:dockMode?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         x:root.popupX(fromOptions?anchorBox:root.anchorRect(dock),width,height,fromOptions||root.sideDock)
         y:root.popupY(fromOptions?anchorBox:root.anchorRect(dock),width,height,fromOptions||root.sideDock)
-        width: Math.min(root.width-24, 440)
+        // A local inspector, never a stretching pane. The viewport cap
+        // keeps it near a quarter of a wide tablet/desktop canvas, while
+        // small screens still have enough space for usable controls.
+        readonly property real preferredPanelWidth:root.preferredSettingsWidth(menuData)
+        readonly property real maximumPanelWidth:Math.max(1,Math.min(root.width-24,340,root.width>=720?Math.max(240,Math.floor(root.width*0.28)):340))
+        width:Math.min(preferredPanelWidth,maximumPanelWidth)
         title: menuData.title || "Tool settings"
         standardButtons: dockMode ? Dialog.NoButton : Dialog.Close
         header: RowLayout {
@@ -1069,10 +1102,15 @@ ApplicationWindow {
         }
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ScrollView {
+            id:settingsScroll
             implicitHeight: Math.min(420, Math.max(80,root.height-2*root.safeMargin-128),settingsBody.implicitHeight)
+            contentWidth:availableWidth
+            ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+            clip:true
             ColumnLayout {
                 id: settingsBody
-                width: settings.width-36
+                width:settingsScroll.availableWidth
+                spacing:6
                 Repeater {
                     model: settings.menuData.panel ? [] : (settings.menuData.choices || [])
                     delegate: Button {
@@ -1093,7 +1131,7 @@ ApplicationWindow {
                         property var value: settings.menuData.panel.values[modelData.key]
                         property var kind: modelData.kind
                         Layout.fillWidth: true
-                        Label { text: parameter.modelData.label; Layout.fillWidth: true }
+                        Label { text: parameter.modelData.label; Layout.fillWidth: true; wrapMode:Text.WordWrap }
                         ComboBox {
                             Layout.fillWidth: true
                             visible: parameter.kind.type === "choice"
@@ -1120,7 +1158,8 @@ ApplicationWindow {
                             }
                             TextField {
                                 id: numericField
-                                Layout.preferredWidth: 92
+                                Layout.preferredWidth: 76
+                                Layout.minimumWidth: 60
                                 text: Number(parameter.value).toString()
                                 inputMethodHints: Qt.ImhFormattedNumbersOnly
                                 onAccepted: {
