@@ -115,6 +115,11 @@ def bounds(name):
             b=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
             if len(b)==4 and b[2]>b[0] and b[3]>b[1]: return b
     raise SystemExit("Missing accessible "+name)
+# The emulator uses 240 dpi (1.5 physical pixels/logical pixel).
+# Undo/redo must remain fully reachable above the Android taskbar.
+for name in ("Undo","Redo"):
+    x,y,r,b=bounds(name)
+    assert b<=1200-96 and b-y>=54, ("Dock action clipped by system bars",name,(x,y,r,b))
 a,b,c,d=bounds("Finger drawing")
 l,t,r,bt=bounds("Drawing surface")
 print((a+c)//2,(b+d)//2,l+(r-l)//4,t+(bt-t)//4,l+(r-l)*3//4,t+(bt-t)//2)

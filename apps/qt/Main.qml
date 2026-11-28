@@ -64,6 +64,12 @@ ApplicationWindow {
     property var variants: ({})
     property bool preferencesReady: false
     readonly property int safeMargin: Qt.platform.os === "android" ? 40 : 8
+    // Qt 6.8 Android can expose content behind the tablet taskbar.
+    // Reserve a conservative bottom inset for interactive chrome; the
+    // drawing surface remains full size. Replace with native safe-area
+    // metrics when the minimum supported Qt exposes them.
+    readonly property int safeBottomMargin: Qt.platform.os === "android" ? 80 : 8
+    readonly property real safeHeight:Math.max(0,height-safeMargin-safeBottomMargin)
     function loadPreferences() {
         if (preferencesReady || canvas.tools.length === 0) return
         pins=JSON.parse(String(canvas.uiPreference("pins",JSON.stringify(canvas.defaultPins()))))
@@ -105,7 +111,7 @@ ApplicationWindow {
     function popupY(p,w,h,side) {
         let beside=side && (p.x+p.width+w+12<=root.width || p.x-w-6>=8)
         let y=beside ? p.y : p.y-h-6>=safeMargin ? p.y-h-6 : p.y+p.height+6
-        return Math.max(safeMargin,Math.min(root.height-h-safeMargin,y))
+        return Math.max(safeMargin,Math.min(root.height-h-safeBottomMargin,y))
     }
     function openToolOptions(t,anchor) {
         variantMenu.tool=t
@@ -296,7 +302,7 @@ ApplicationWindow {
         objectName: "floatingDock"
         z: 5
         x: 8 + Math.max(0,parent.width-width-16)*root.dockX
-        y: root.safeMargin + Math.max(0,parent.height-height-2*root.safeMargin)*root.dockY
+        y: root.safeMargin + Math.max(0,parent.height-height-root.safeMargin-root.safeBottomMargin)*root.dockY
         width: Math.min(parent.width-16, dockContent.implicitWidth+12)
         height: dockContent.implicitHeight+12
         radius: 13; color: "#ffffff"; border.color: "#d5dbe2"
@@ -329,7 +335,7 @@ ApplicationWindow {
                             if(!pressed)return
                             let p=mapToItem(root.contentItem,mouse.x,mouse.y)
                             root.dockX=Math.max(0,Math.min(1,(originX+p.x-startX-8)/Math.max(1,root.contentItem.width-dock.width-16)))
-                            root.dockY=Math.max(0,Math.min(1,(originY+p.y-startY-root.safeMargin)/Math.max(1,root.contentItem.height-dock.height-2*root.safeMargin)))
+                            root.dockY=Math.max(0,Math.min(1,(originY+p.y-startY-root.safeMargin)/Math.max(1,root.contentItem.height-dock.height-root.safeMargin-root.safeBottomMargin)))
                         }
                         onReleased: {canvas.setUiPreference("dockX",root.dockX);canvas.setUiPreference("dockY",root.dockY)}
                     }
@@ -350,7 +356,7 @@ ApplicationWindow {
                 ScrollView {
                     visible: root.dockOpen
                     Layout.preferredWidth: root.sideDock?72:Math.min(Math.max(46,root.width-290),toolRow.implicitWidth)
-                    Layout.preferredHeight: root.sideDock?Math.min(toolRow.implicitHeight,Math.max(46,root.height-2*root.safeMargin-296)):46
+                    Layout.preferredHeight: root.sideDock?Math.min(toolRow.implicitHeight,Math.max(46,root.safeHeight-296)):46
                     clip: true
                     ScrollBar.vertical.policy:root.sideDock?ScrollBar.AsNeeded:ScrollBar.AlwaysOff
                     ScrollBar.horizontal.policy:root.sideDock?ScrollBar.AlwaysOff:ScrollBar.AsNeeded
@@ -375,7 +381,10 @@ ApplicationWindow {
                                 }
                                 ToolButton {
                                     visible: root.related(toolSlot.modelData).length>1
-                                    text: "⌄"; implicitWidth: 24; implicitHeight: 46
+                                    implicitWidth:24;implicitHeight:46
+                                    contentItem:Item {
+                                        ToolGlyph {anchors.centerIn:parent;svg:"M 7 10 L 12 15 L 17 10"}
+                                    }
                                     Accessible.name: "Choose "+toolSlot.modelData.label+" variant"
                                     onClicked: root.openToolOptions(toolSlot.modelData,dockToolButton)
                                 }
@@ -407,7 +416,7 @@ ApplicationWindow {
                 Layout.row:root.sideDock?1:0
                 Layout.column:0
                 Layout.preferredWidth:root.sideDock?104:Math.min(Math.max(0,root.width-76),quickRow.implicitWidth)
-                Layout.preferredHeight: root.sideDock?Math.min(quickRow.implicitHeight,Math.max(0,root.height-2*root.safeMargin-80)):44
+                Layout.preferredHeight: root.sideDock?Math.min(quickRow.implicitHeight,Math.max(0,root.safeHeight-80)):44
                 clip: true
                 ScrollBar.vertical.policy:root.sideDock?ScrollBar.AsNeeded:ScrollBar.AlwaysOff
                 ScrollBar.horizontal.policy:root.sideDock?ScrollBar.AlwaysOff:ScrollBar.AsNeeded
@@ -558,7 +567,7 @@ ApplicationWindow {
         id:toolLibrary
         objectName: "toolLibraryPopup"
         property string query:""
-        width:Math.min(root.width-24,420);height:Math.min(root.height-2*root.safeMargin,480)
+        width:Math.min(root.width-24,420);height:Math.min(root.safeHeight,480)
         x:root.popupX(root.anchorRect(dock),width,height,root.sideDock)
         y:root.popupY(root.anchorRect(dock),width,height,root.sideDock)
         modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
@@ -662,7 +671,7 @@ ApplicationWindow {
         property rect anchorBox:Qt.rect(0,0,0,0)
         property real originX:0
         width:Math.min(root.width-24,330)
-        height:Math.min(root.height-2*root.safeMargin,variantBody.implicitHeight+24)
+        height:Math.min(root.safeHeight,variantBody.implicitHeight+24)
         x:root.sideDock?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
         y:root.popupY(anchorBox,width,height,root.sideDock)
         z:20
@@ -810,10 +819,11 @@ ApplicationWindow {
                                 }
                                 Label {anchors.horizontalCenter:parent.horizontalCenter;text:presetButton.text;color:"#293747";font.pixelSize:12}
                             }
-                            Label {
+                            ToolGlyph {
                                 visible:quickPopup.kind.type==="color" && presetButton.highlighted
-                                anchors.centerIn:parent;text:"✓";font.pixelSize:19
-                                color:Number(presetButton.optionValue[0])+Number(presetButton.optionValue[1])+Number(presetButton.optionValue[2])>480?"#182433":"white"
+                                anchors.centerIn:parent
+                                svg:"M 6 12 L 10 16 L 18 8"
+                                ink:visible&&(Number(presetButton.optionValue[0])+Number(presetButton.optionValue[1])+Number(presetButton.optionValue[2])>480)?"#182433":"white"
                             }
                         }
                         background: Rectangle {radius:quickPopup.kind.type==="color"?22:8;color:quickPopup.kind.type==="color"?root.rgb(presetButton.optionValue):(presetButton.highlighted?"#dbe8f4":"#eeeeee");border.width:presetButton.highlighted?3:1;border.color:presetButton.highlighted?"#27486c":"#c9ced4"}
@@ -1127,7 +1137,7 @@ ApplicationWindow {
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ScrollView {
             id:settingsScroll
-            implicitHeight: Math.min(420, Math.max(80,root.height-2*root.safeMargin-128),settingsBody.implicitHeight)
+            implicitHeight: Math.min(420, Math.max(80,root.safeHeight-128),settingsBody.implicitHeight)
             contentWidth:availableWidth
             ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
             clip:true
@@ -1253,11 +1263,13 @@ ApplicationWindow {
                                         border.color:fullSwatch.selected?"#27486c":"#c9ced4"
                                         border.width:fullSwatch.selected?3:1
                                     }
-                                    contentItem:Label {
-                                        text:fullSwatch.selected?"✓":""
-                                        horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
-                                        color:Number(fullSwatch.modelData[1][0])+Number(fullSwatch.modelData[1][1])+Number(fullSwatch.modelData[1][2])>480?"#182433":"white"
-                                        font.pixelSize:18
+                                    contentItem:Item {
+                                        ToolGlyph {
+                                            anchors.centerIn:parent
+                                            visible:fullSwatch.selected
+                                            svg:"M 6 12 L 10 16 L 18 8"
+                                            ink:Number(fullSwatch.modelData[1][0])+Number(fullSwatch.modelData[1][1])+Number(fullSwatch.modelData[1][2])>480?"#182433":"white"
+                                        }
                                     }
                                     onClicked:settings.applyParameter(parameter.modelData.key,modelData[1])
                                 }
