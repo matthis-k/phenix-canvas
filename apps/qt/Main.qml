@@ -17,12 +17,14 @@ ApplicationWindow {
     property real dockX: 0
     property real dockY: 1
     property var pins: []
+    property var recentColors: []
     property var variants: ({})
     property bool preferencesReady: false
     readonly property int safeMargin: Qt.platform.os === "android" ? 40 : 8
     function loadPreferences() {
         if (preferencesReady || canvas.tools.length === 0) return
         pins=JSON.parse(String(canvas.uiPreference("pins",JSON.stringify(canvas.defaultPins()))))
+        recentColors=JSON.parse(String(canvas.uiPreference("recentColors","[]")))
         variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
         dockOpen=String(canvas.uiPreference("dockOpen",true))==="true"
         dockX=Number(canvas.uiPreference("dockX",0)); dockY=Number(canvas.uiPreference("dockY",1))
@@ -77,6 +79,10 @@ ApplicationWindow {
     }
     function applyParameter(id,key,value) {
         if (!canvas.setParameter(id,key,value)) return false
+        if(key==="color"){
+            recentColors=[Array.from(value)].concat(recentColors.filter(c=>hex(c)!==hex(value))).slice(0,8)
+            canvas.setUiPreference("recentColors",JSON.stringify(recentColors))
+        }
         if (variantMenu.opened && variantMenu.tool.id===id) variantMenu.menuData=canvas.menu(id)
         if (settings.opened && settings.toolId===id) settings.menuData=canvas.menu(id)
         if (quickPopup.opened && quickPopup.toolId===id) quickPopup.menuData=canvas.menu(id)
@@ -102,6 +108,7 @@ ApplicationWindow {
         property string svg: ""
         property color ink: "#293747"
         implicitWidth: 24; implicitHeight: 24
+        width:24; height:24
         ShapePath { strokeColor: glyphShape.ink; strokeWidth: 1.6; fillColor: "transparent"; capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin; PathSvg { path: glyphShape.svg } }
     }
     component IconButton: ToolButton {
@@ -374,29 +381,40 @@ ApplicationWindow {
             RowLayout{Layout.fillWidth:true;Label{text:"Tools";font.bold:true;Layout.fillWidth:true} ToolButton{text:"×";Accessible.name:"Close tools";onClicked:toolLibrary.close()}}
             TextField{placeholderText:"Search tools";Layout.fillWidth:true;onTextChanged:toolLibrary.query=text}
             ComboBox{model:root.groups();onActivated:root.toolGroup=currentText;Layout.fillWidth:true;Accessible.name:"Tool category"}
-            ScrollView{
+            ScrollView {
+                id:libraryScroll
                 Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-                ColumnLayout{
-                    width:toolLibrary.availableWidth
-                    Repeater{
+                ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                GridLayout {
+                    width:libraryScroll.availableWidth
+                    columns:Math.max(2,Math.floor(width/118))
+                    columnSpacing:6;rowSpacing:6
+                    Repeater {
                         model:root.shownTools().filter(t=>t.label.toLowerCase().includes(toolLibrary.query.toLowerCase()))
-                        delegate:RowLayout{
+                        delegate:Rectangle {
+                            id:toolTile
                             required property var modelData
-                            Layout.fillWidth:true
-                            IconButton{glyph:modelData.icon || "";label:modelData.label;onClicked:{toolLibrary.close();root.openTool(modelData)}}
-                            Button {
-                                id: libraryLabel
-                                flat: true
-                                text: modelData.label
-                                Layout.fillWidth: true
-                                onClicked: { toolLibrary.close(); root.openTool(modelData) }
-                                contentItem: Label {
-                                    text: libraryLabel.text
-                                    verticalAlignment: Text.AlignVCenter
-                                    elide: Text.ElideRight
+                            Layout.fillWidth:true;Layout.preferredWidth:100;Layout.preferredHeight:100
+                            radius:9
+                            color:canvas.tool===modelData.id?"#e4effa":"#f7f8fa"
+                            border.color:canvas.tool===modelData.id?"#8baacb":"#e1e5ea"
+                            ToolButton {
+                                anchors.fill:parent; padding:6
+                                Accessible.name:toolTile.modelData.label
+                                contentItem:Column {
+                                    spacing:5
+                                    ToolGlyph {anchors.horizontalCenter:parent.horizontalCenter;svg:toolTile.modelData.icon||""}
+                                    Label {width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:toolTile.modelData.label;font.pixelSize:12}
                                 }
+                                onClicked:{toolLibrary.close();root.openTool(toolTile.modelData)}
                             }
-                            ToolButton{text:root.pins.includes(modelData.id)?"−":"+";Accessible.name:(root.pins.includes(modelData.id)?"Unpin ":"Pin ")+modelData.label;onClicked:root.togglePin(modelData.id)}
+                            ToolButton {
+                                anchors.top:parent.top;anchors.right:parent.right
+                                width:44;height:44;padding:8
+                                text:root.pins.includes(toolTile.modelData.id)?"−":"+"
+                                Accessible.name:(root.pins.includes(toolTile.modelData.id)?"Unpin ":"Pin ")+toolTile.modelData.label
+                                onClicked:root.togglePin(toolTile.modelData.id)
+                            }
                         }
                     }
                 }
@@ -534,11 +552,48 @@ ApplicationWindow {
                         property var optionValue: quickPopup.kind.type==="number" ? modelData : modelData[1]
                         text: quickPopup.kind.type==="color" ? "" : quickPopup.kind.type==="number" ? (quickPopup.parameter.percentage ? Math.round(modelData*100)+"%" : String(modelData)) : modelData[0]
                         Accessible.name:quickPopup.kind.type==="color"?modelData[0]:text
-                        implicitWidth:quickPopup.kind.type==="color"?44:implicitContentWidth+24
-                        implicitHeight:44
+                        implicitWidth:quickPopup.kind.type==="color"?44:quickPopup.kind.type==="number"?58:Math.max(48,implicitContentWidth+16)
+                        implicitHeight:48
+                        padding:4
+                        contentItem:Item {
+                            Column {
+                                visible:quickPopup.kind.type!=="color"
+                                anchors.centerIn:parent;spacing:4
+                                Rectangle {
+                                    anchors.horizontalCenter:parent.horizontalCenter
+                                    visible:quickPopup.kind.type==="number" && (quickPopup.parameter.key==="width" || quickPopup.parameter.key==="opacity")
+                                    width:32;height:quickPopup.parameter.key==="width"?Math.max(1,Math.min(12,Number(presetButton.optionValue))):6
+                                    radius:height/2
+                                    color:root.rgb(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.color : null)
+                                    opacity:quickPopup.parameter.key==="opacity"?Number(presetButton.optionValue):1
+                                }
+                                Label {anchors.horizontalCenter:parent.horizontalCenter;text:presetButton.text;color:"#293747";font.pixelSize:12}
+                            }
+                            Label {
+                                visible:quickPopup.kind.type==="color" && presetButton.highlighted
+                                anchors.centerIn:parent;text:"✓";font.pixelSize:19
+                                color:Number(presetButton.optionValue[0])+Number(presetButton.optionValue[1])+Number(presetButton.optionValue[2])>480?"#182433":"white"
+                            }
+                        }
                         background: Rectangle {radius:quickPopup.kind.type==="color"?22:8;color:quickPopup.kind.type==="color"?root.rgb(presetButton.optionValue):(presetButton.highlighted?"#dbe8f4":"#eeeeee");border.width:presetButton.highlighted?3:1;border.color:presetButton.highlighted?"#27486c":"#c9ced4"}
                         highlighted: JSON.stringify(optionValue)===JSON.stringify(quickPopup.current)
                         onClicked: quickPopup.choose(optionValue)
+                    }
+                }
+            }
+            Label {visible:quickPopup.kind.type==="color" && root.recentColors.length>0;text:"Recent colors";font.pixelSize:12;color:"#526173"}
+            Flow {
+                visible:quickPopup.kind.type==="color" && root.recentColors.length>0
+                Layout.fillWidth:true;spacing:4
+                Repeater {
+                    model:root.recentColors
+                    delegate:Button {
+                        id:recentSwatch
+                        required property var modelData
+                        implicitWidth:44;implicitHeight:44;padding:0
+                        Accessible.name:root.hex(modelData)
+                        background:Rectangle{radius:22;color:root.rgb(recentSwatch.modelData);border.color:"#aeb8c4"}
+                        onClicked:quickPopup.choose(modelData)
                     }
                 }
             }

@@ -30,6 +30,12 @@ int main(int argc,char **argv) {
     QCoreApplication::setApplicationName("Canvas");
     QQuickStyle::setStyle("Material");
     const auto args=app.arguments();
+    // Diagnostic opt-in only: keep the default accelerated backend on real
+    // devices. Compare emulator screenshots using the software scenegraph.
+    if(args.contains("--software-scenegraph")){
+        QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
+        qWarning("Canvas diagnostic: software scenegraph requested");
+    }
     const bool smoke=args.contains("--smoke-test");
     const bool bench=args.contains("--benchmark");
     const bool shellTest=args.contains("--shell-test");

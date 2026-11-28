@@ -79,6 +79,14 @@ adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
 sleep 4
 check_strokes 1
 adb exec-out screencap -p > qt-android-reopened.png
+# Diagnostic comparison only, not a replacement for the accelerated smoke.
+activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)"
+adb shell am force-stop "$pkg"
+if adb shell am start -n "$activity" --es applicationArguments "--software-scenegraph"; then
+    sleep 4
+    adb exec-out screencap -p > qt-android-software-diagnostic.png
+    adb logcat -d | grep -F "Canvas diagnostic: software scenegraph requested" || echo "Software backend request not confirmed"
+fi
 rm -f "$tmp"
 if adb logcat -d -b crash | grep -Fq "Process: $pkg"; then
     exit 1
