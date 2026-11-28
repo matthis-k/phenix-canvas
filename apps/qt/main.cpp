@@ -149,6 +149,10 @@ int main(int argc,char **argv) {
                 auto *direct=findUi("direct-opacity");
                 if(!direct||!direct->setProperty("value",(.75-.01)/(.99))||!invoke("direct-opacity","moved")||std::abs(value("opacity").toDouble()-.75)>0.00001)return 8;
                 if(!invoke("direct-color-2","clicked")||!checkValue("color",QVariantList{185,45,45}))return 8;
+                auto *selectedSwatch=findUi("direct-color-2");
+                auto *otherSwatch=findUi("direct-color-1");
+                if(!selectedSwatch||!otherSwatch||!selectedSwatch->property("selected").toBool()||
+                   otherSwatch->property("selected").toBool())return 8;
                 if(!canvas->shellDeferredParameter()||!capture("qt-tablet-direct-adjustments"))return 8;
                 if(!visible("compactSettingsPanel")||findUi("compactSettingsToggle"))return 8;
                 if(!invoke("fullSettingsToggle","clicked")||!visible("toolSettingsPopup")||
@@ -168,6 +172,16 @@ int main(int argc,char **argv) {
                     return ok;
                 };
                 if(!checkSettingsWidth("tablet 1280"))return 8;
+                auto *fullSwatch=qobject_cast<QQuickItem*>(findUi("full-swatch-color-0"));
+                auto *fullPalette=qobject_cast<QQuickItem*>(findUi("full-palette-color"));
+                if(!fullSwatch||!fullPalette||
+                   std::abs(fullSwatch->mapToScene(QPointF()).y()-fullPalette->mapToScene(QPointF()).y())>1){
+                    std::fprintf(stderr,"Full settings palette must fit on one row\n");return 8;
+                }
+                auto *settingsScroll=findUi("fullSettingsScroll");
+                if(!settingsScroll||settingsScroll->property("height").toDouble()<=420){
+                    std::fprintf(stderr,"Tablet inspector did not use available vertical space\n");return 8;
+                }
                 auto *opacityLabel=findUi("full-value-opacity");
                 if(!opacityLabel||opacityLabel->property("text").toString()!="75%")return 8;
                 if(!invoke("full-swatch-color-3","clicked")||!checkValue("color",QVariantList{36,107,93})||!visible("toolSettingsPopup"))return 8;

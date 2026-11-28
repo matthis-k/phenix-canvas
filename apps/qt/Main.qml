@@ -220,8 +220,8 @@ ApplicationWindow {
     function refreshQuick() {
         quickMenu=canvas.tool ? canvas.menu(canvas.tool) : ({})
     }
-    function quickLabel(p) {
-        let v=quickMenu.panel.values[p.key]
+    function quickLabel(p, draft) {
+        let v=draft === undefined ? quickMenu.panel.values[p.key] : draft
         if (p.kind.type==="choice") {
             let selected=p.kind.choices.find(c=>JSON.stringify(c[1])===JSON.stringify(v))
             return selected ? selected[0] : String(v)
@@ -441,12 +441,13 @@ ApplicationWindow {
                             text: modelData.kind.type==="color" ? "" : root.quickLabel(modelData)
                             Accessible.name: modelData.label+": "+root.quickLabel(modelData)
                             icon.color: "transparent"
-                            implicitWidth: modelData.kind.type==="color" ? 48 : Math.max(48,implicitContentWidth+24)
+                            implicitWidth: modelData.kind.type==="color" ? 64 : Math.max(48,implicitContentWidth+24)
                             contentItem: Row {
                                 anchors.centerIn: parent; spacing: 4
                                 ToolGlyph {svg: quickDockButton.modelData.icon || ""; visible: quickDockButton.modelData.kind.type!=="color"}
                                 Rectangle {visible: quickDockButton.modelData.kind.type==="color";width:26;height:26;radius:13;border.color:"#bcc5cf";color:root.rgb(root.quickMenu.panel.values[quickDockButton.modelData.key])}
-                                Label {anchors.verticalCenter:parent.verticalCenter;visible:quickDockButton.modelData.kind.type!=="color";text:root.quickLabel(quickDockButton.modelData);font.pixelSize:12;color:"#293747"}
+                                Label {anchors.verticalCenter:parent.verticalCenter;visible:quickDockButton.modelData.kind.type!=="color";text:root.quickLabel(quickDockButton.modelData,quickEntry.direct&&directSlider.pressed?directSlider.actual(directSlider.value):undefined);font.pixelSize:12;color:"#293747"}
+                                ToolGlyph {visible:quickDockButton.modelData.kind.type==="color";svg:"M 7 10 L 12 15 L 17 10"}
                             }
                             onClicked: root.openParameter(canvas.tool,modelData,quickDockButton,false)
                             }
@@ -476,12 +477,6 @@ ApplicationWindow {
                                 onMoved:if(!pressed)commitValue()
                                 onPressedChanged:if(!pressed && Math.abs(actual(value)-current)>0.00001)commitValue()
                             }
-                            Label {
-                                visible:quickEntry.direct && directSlider.pressed
-                                anchors.horizontalCenter:parent.horizontalCenter
-                                text:quickEntry.descriptor.percentage?Math.round(directSlider.actual(directSlider.value)*100)+"%":Number(directSlider.actual(directSlider.value).toPrecision(3)).toString()
-                                color:"#293747";font.pixelSize:12
-                            }
                             Flow {
                                 visible:root.sideDock && quickEntry.descriptor.kind.type==="color"
                                 width:quickEntry.width
@@ -496,8 +491,19 @@ ApplicationWindow {
                                         width:46;height:46;padding:4
                                         focusPolicy:Qt.NoFocus
                                         Accessible.name:modelData[0]
-                                        background:Rectangle{anchors.centerIn:parent;width:28;height:28;radius:14;color:root.rgb(railSwatch.modelData[1]);border.color:"#aeb8c4";border.width:1}
-                                        onClicked:root.applyParameter(canvas.tool,"color",modelData[1])
+                                        property bool selected:root.hex(modelData[1])===root.hex(root.quickMenu.panel.values[quickEntry.descriptor.key])
+                                        Accessible.checkable:true
+                                        Accessible.checked:selected
+                                        background:Rectangle{anchors.centerIn:parent;width:28;height:28;radius:14;color:root.rgb(railSwatch.modelData[1]);border.color:railSwatch.selected?"#27486c":"#aeb8c4";border.width:railSwatch.selected?2:1}
+                                        contentItem:Item {
+                                            ToolGlyph {
+                                                anchors.centerIn:parent
+                                                visible:railSwatch.selected
+                                                svg:"M 6 12 L 10 16 L 18 8"
+                                                ink:Number(railSwatch.modelData[1][0])+Number(railSwatch.modelData[1][1])+Number(railSwatch.modelData[1][2])>480?"#182433":"white"
+                                            }
+                                        }
+                                        onClicked:root.applyParameter(canvas.tool,quickEntry.descriptor.key,modelData[1])
                                     }
                                 }
                             }
@@ -1107,6 +1113,7 @@ ApplicationWindow {
         readonly property real preferredPanelWidth:root.preferredSettingsWidth(menuData)
         readonly property real maximumPanelWidth:Math.max(1,Math.min(root.width-24,340,root.width>=720?Math.max(240,Math.floor(root.width*0.28)):340))
         width:Math.min(preferredPanelWidth,maximumPanelWidth)
+        padding:12
         title: menuData.title || "Tool settings"
         standardButtons: dockMode ? Dialog.NoButton : Dialog.Close
         header: RowLayout {
@@ -1137,9 +1144,14 @@ ApplicationWindow {
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ScrollView {
             id:settingsScroll
-            implicitHeight: Math.min(420, Math.max(80,root.safeHeight-128),settingsBody.implicitHeight)
+            objectName:"fullSettingsScroll"
+            // Fit the available height rather than clipping at a fixed
+            // 420px, with an always-visible cue whenever scrolling is needed.
+            implicitHeight: Math.min(Math.max(80,root.safeHeight-96),settingsBody.implicitHeight)
+            rightPadding:10
             contentWidth:availableWidth
             ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy:contentHeight>availableHeight+1?ScrollBar.AlwaysOn:ScrollBar.AlwaysOff
             clip:true
             ColumnLayout {
                 id: settingsBody
@@ -1244,11 +1256,15 @@ ApplicationWindow {
                             }
                         }
                         Flow {
+                            id:fullColorRow
                             visible:parameter.kind.type==="color"
                             Layout.fillWidth:true
                             spacing:3
+                            // Reserve a full-size palette disclosure target.
+                            // Avoid stranding it alone on a second row.
+                            readonly property int presetCount:Math.max(1,Math.min(4,Math.floor((width+spacing-46)/(44+spacing))))
                             Repeater {
-                                model:parameter.kind.type==="color"?(parameter.kind.choices||[]).slice(0,4):[]
+                                model:parameter.kind.type==="color"?(parameter.kind.choices||[]).slice(0,fullColorRow.presetCount):[]
                                 delegate:ToolButton {
                                     id:fullSwatch
                                     required property var modelData
@@ -1280,6 +1296,7 @@ ApplicationWindow {
                                 glyph:"M 12 4 L 12 20 M 4 12 L 20 12"
                                 label:"More colors"
                                 focusPolicy:Qt.NoFocus
+                                implicitWidth:44;implicitHeight:44
                                 onClicked:root.openParameter(settings.toolId,parameter.modelData,fullPalette,false,true)
                             }
                         }
