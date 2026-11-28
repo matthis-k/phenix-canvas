@@ -119,7 +119,7 @@ def bounds(name):
 # Undo/redo must remain fully reachable above the Android taskbar.
 for name in ("Undo","Redo"):
     x,y,r,b=bounds(name)
-    assert b<=1200-96 and b-y>=54, ("Dock action clipped by system bars",name,(x,y,r,b))
+    assert b<=1200-96 and b-y>=72 and r-x>=72, ("Dock action clipped by system bars",name,(x,y,r,b))
 a,b,c,d=bounds("Finger drawing")
 l,t,r,bt=bounds("Drawing surface")
 print((a+c)//2,(b+d)//2,l+(r-l)//4,t+(bt-t)//4,l+(r-l)*3//4,t+(bt-t)//2)

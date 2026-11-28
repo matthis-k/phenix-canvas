@@ -117,6 +117,15 @@ int main(int argc,char **argv) {
                 };
                 window->resize(1280,800);
                 if(!capture("qt-material-shell"))return 8;
+                auto checkTouchTarget=[&](const char *name){
+                    auto *item=findUi(name);
+                    const bool ok=item&&item->property("width").toDouble()>=48&&item->property("height").toDouble()>=48;
+                    if(!ok)std::fprintf(stderr,"Material touch target below 48dp: %s\n",name);
+                    return ok;
+                };
+                if(!checkTouchTarget("allToolsButton")||!checkTouchTarget("dockTool-phenix.ink.pen")||
+                   !checkTouchTarget("fingerDrawButton")||!checkTouchTarget("fullSettingsToggle")||
+                   !checkTouchTarget("direct-color-2"))return 8;
                 if(!invoke("allToolsButton","clicked")||!capture("qt-tool-library"))return 8;
                 auto *search=findUi("toolSearchField");
                 if(!search||!search->setProperty("text","rectangle")||!invoke("toolSearchField","textEdited")||
