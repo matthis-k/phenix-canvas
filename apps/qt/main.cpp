@@ -186,6 +186,18 @@ int main(int argc,char **argv) {
                    !numericValue->setProperty("text","62.5")||
                    !invoke("quickNumericValue","accepted")||!checkValue("opacity",.625)||
                    !visible("toolSettingsPopup")||!capture("qt-full-precise-percent"))return 8;
+                // Dismissing an uncommitted adjustment must restore the
+                // actual setting even when the same popup opens again.
+                if(!invoke("full-value-opacity","clicked"))return 8;
+                numericValue=findUi("quickNumericValue");
+                if(!numericValue||numericValue->property("text").toString()!="62.5"||
+                   !numericValue->setProperty("text","20")||
+                   !invoke("quickSettingsPopup","close")||!checkValue("opacity",.625)||
+                   !invoke("full-value-opacity","clicked"))return 8;
+                numericValue=findUi("quickNumericValue");
+                if(!numericValue||numericValue->property("text").toString()!="62.5"||
+                   !invoke("quickSettingsPopup","close")||
+                   !capture("qt-full-settings-grouped"))return 8;
                 window->resize(1920,1080);
                 settle();
                 if(!checkSettingsWidth("desktop 1920")||!capture("qt-desktop-full-settings-bounded"))return 8;

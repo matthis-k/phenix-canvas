@@ -753,6 +753,11 @@ ApplicationWindow {
         width: Math.min(root.width-24,360)
         title: parameter.label || "Quick setting"
         standardButtons: Dialog.Close
+        // A dismissed draft must never become the next popup's initial value.
+        onOpened: if(kind.type==="number"){
+            quickValue.text=formatNumber(current)
+            quickSlider.value=quickSlider.fromValue(Number(current)||0)
+        }
         // Numeric brush adjustments show a visual sample while the draft
         // moves. Commit only when a preset or Apply is chosen.
         onClosed: {advancedColor.close();if(fromSettings && settings.opened && !settings.dockMode)settings.contentItem.forceActiveFocus();else if(variantMenu.opened)variantMenu.contentItem.forceActiveFocus();else canvas.forceActiveFocus();fromSettings=false}
@@ -1069,6 +1074,11 @@ ApplicationWindow {
         onClosed: {fromOptions=false;dockMode=false;if(variantMenu.opened)variantMenu.contentItem.forceActiveFocus();else canvas.forceActiveFocus();Qt.callLater(root.syncToolSettings)}
         property string toolId
         property var menuData: ({})
+        readonly property var descriptorParameters:menuData.panel?(menuData.panel.parameters||[]):[]
+        readonly property var primaryParameters:descriptorParameters.filter(p=>!!p.quick)
+        readonly property var additionalParameters:descriptorParameters.filter(p=>!p.quick)
+        readonly property var orderedParameters:primaryParameters.concat(additionalParameters)
+        readonly property var toolDescriptor:canvas.tools.find(t=>t.id===toolId)||({})
         function applyParameter(key, value) {
             if (root.applyParameter(toolId,key,value))
                 menuData = canvas.menu(toolId)
@@ -1090,11 +1100,17 @@ ApplicationWindow {
         title: menuData.title || "Tool settings"
         standardButtons: dockMode ? Dialog.NoButton : Dialog.Close
         header: RowLayout {
-            spacing:4
+            spacing:6
+            ToolGlyph {
+                Layout.leftMargin:12
+                Layout.alignment:Qt.AlignVCenter
+                svg:settings.toolDescriptor.icon||""
+                visible:svg.length>0
+            }
             Label {
                 text:settings.title
                 font.bold:true
-                Layout.leftMargin:12
+                Layout.leftMargin:settings.toolDescriptor.icon?0:12
                 Layout.fillWidth:true
                 elide:Text.ElideRight
             }
@@ -1132,14 +1148,33 @@ ApplicationWindow {
                     }
                 }
                 Repeater {
-                    model: settings.menuData.panel ? settings.menuData.panel.parameters : []
-                    delegate: ColumnLayout {
-                        id: parameter
+                    model:settings.orderedParameters
+                    delegate:ColumnLayout {
+                        id:parameter
                         required property var modelData
-                        property var value: settings.menuData.panel.values[modelData.key]
-                        property var kind: modelData.kind
-                        Layout.fillWidth: true
+                        required property int index
+                        property var value:settings.menuData.panel.values[modelData.key]
+                        property var kind:modelData.kind
+                        Layout.fillWidth:true
                         spacing:2
+                        Rectangle {
+                            visible:settings.primaryParameters.length>0 && parameter.index===settings.primaryParameters.length
+                            Layout.fillWidth:true
+                            Layout.topMargin:6
+                            Layout.preferredHeight:1
+                            color:"#e0e5eb"
+                        }
+                        Label {
+                            objectName:"advancedSettingsHeading"
+                            visible:settings.primaryParameters.length>0 && parameter.index===settings.primaryParameters.length
+                            Layout.fillWidth:true
+                            Layout.topMargin:3
+                            Layout.bottomMargin:4
+                            text:"Advanced"
+                            font.pixelSize:12
+                            font.weight:Font.Medium
+                            color:"#526173"
+                        }
                         Label {
                             text:parameter.modelData.label
                             Layout.fillWidth:true
