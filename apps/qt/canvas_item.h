@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QTextStream>
 #include <vector>
 #include <memory>
@@ -178,6 +179,9 @@ public:
         m_save.setInterval(350);
         connect(&m_save, &QTimer::timeout, this, [this]{ save(); });
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this]{ if (m_open) save(); });
+        connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state){
+            if(m_open && state!=Qt::ApplicationActive) save();
+        });
     }
     QQuickItem *inputExclusion() const {return m_inputExclusion.data();}
     void setInputExclusion(QQuickItem *item){m_inputExclusion=item;}
@@ -207,9 +211,22 @@ public:
     Q_INVOKABLE bool open(const QUrl &url) {
         if (!url.isLocalFile()) return fail("A local notebook path is required");
         cancel();
-        if (!canvas_open(url.toLocalFile().toUtf8().constData())) return fail("Could not open notebook");
+        if(m_open && !save()) return false;
+        const auto path=QFileInfo(url.toLocalFile()).absoluteFilePath();
+        if (!canvas_open(path.toUtf8().constData())) return fail("Could not open notebook");
         m_save.stop();
         m_open = true;
+        // View state is a local presentation preference, not a document
+        // edit or an undo entry. Separate notebooks retain separate views.
+        m_viewPreference="notebookView/"+QString::fromLatin1(QCryptographicHash::hash(QDir::cleanPath(path).toUtf8(),QCryptographicHash::Sha256).toHex());
+        const auto savedView=QJsonDocument::fromJson(QSettings().value(m_viewPreference).toByteArray());
+        if(savedView.isObject()){
+            const auto view=savedView.object();
+            const auto offset=view.value("offset").toObject();
+            const double scale=view.value("scale").toDouble();
+            if(offset.value("x").isDouble()&&offset.value("y").isDouble()&&std::isfinite(scale)&&scale>0)
+                canvas_view(savedView.toJson(QJsonDocument::Compact).constData());
+        }
         canvas_input_precision(m_precision);
         const auto catalog = object(canvas_tools());
         m_tools = catalog.value("tools").toArray().toVariantList();
@@ -250,6 +267,14 @@ public:
     }
     Q_INVOKABLE bool save() {
         if (!m_open || !canvas_save()) return fail("Save failed");
+        if(!m_viewPreference.isEmpty()&&!m_view.isEmpty()){
+            QSettings preferences;
+            const auto encoded=json(m_view);
+            if(preferences.value(m_viewPreference).toByteArray()!=encoded){
+                preferences.setValue(m_viewPreference,encoded);
+                preferences.sync();
+            }
+        }
         m_save.stop();
         return true;
     }
@@ -379,6 +404,20 @@ public:
         if (!save()) return smokeFailure("save",error());
         if (!open(QUrl::fromLocalFile(path))) return smokeFailure("reopen",error());
         if (m_order.size()!=1) return smokeFailure("reopened objects",QString::number(m_order.size()));
+        const auto originalView=m_view;
+        if(!navigate(m_view,{40,60},{120,160},1.75)||m_view==originalView)return smokeFailure("navigate","view unchanged");
+        const auto expectedView=m_view;
+        QTemporaryDir other;
+        if(!other.isValid()||!open(QUrl::fromLocalFile(other.filePath("other.canvas")))||
+           m_view!=originalView||!m_order.isEmpty())return smokeFailure("independent notebook view","view leaked between notebooks");
+        if(!open(QUrl::fromLocalFile(path))||m_view!=expectedView||m_order.size()!=1)
+            return smokeFailure("restore notebook view","pan or zoom was lost");
+        // Restore the original viewport so subsequent renderer fixtures
+        // continue to test their existing world-space coordinates.
+        if(!canvas_view(json(originalView).constData()))return smokeFailure("reset fixture view",error());
+        reload();
+        if(!save())return smokeFailure("save fixture view",error());
+        std::fprintf(stderr,"Notebook viewport persistence: PASS\n");
         return true;
     }
     // Shell scenario: UI-selected parameters must reach the actual ink
@@ -1656,7 +1695,10 @@ protected:
     void touchUngrabEvent() override { if (m_touchDrawing) cancel(); m_navigating = false; m_touchContacts=false; m_touchBlocked=false; }
     bool navigate(const QJsonObject &base,QPointF from,QPointF to,double factor){
         if(!canvas_navigate(json(base).constData(),from.x(),from.y(),to.x(),to.y(),factor))return false;
-        reload();return true;
+        reload();
+        // Coalesce pan/zoom updates rather than writing on every input event.
+        if(!m_viewPreference.isEmpty())m_save.start();
+        return true;
     }
     void wheelEvent(QWheelEvent *e) override {
         if (m_drawing || m_navigating || !m_open) { e->ignore(); return; }
@@ -2627,6 +2669,7 @@ private:
     QJsonArray m_order, m_liveIds, m_overlay;
     std::vector<CanvasPointerSample> m_samples;
     QJsonObject m_view, m_preview, m_hover;
+    QString m_viewPreference;
     QTimer m_frame, m_save, m_hold;
     QPointF m_holdOrigin;
     bool m_holdMoved=false;

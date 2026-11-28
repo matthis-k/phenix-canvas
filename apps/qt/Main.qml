@@ -21,7 +21,9 @@ ApplicationWindow {
     readonly property color uiContainer: "#f2f4f7"
     readonly property color uiSelected: "#dbe8f4"
     readonly property color uiOutline: "#d5dbe2"
-    readonly property color uiFocus: "#648db8"
+    readonly property color uiFocus: "#456b92"
+    readonly property color uiIndicator: "#61788f"
+    readonly property color uiIndicatorTrack: "#f0f3f6"
     readonly property int touchTarget:48
     readonly property int panelRadius:16
     property string toolGroup: "All"
@@ -1263,9 +1265,9 @@ ApplicationWindow {
                 contentItem:Rectangle {
                     implicitWidth:4;implicitHeight:24
                     radius:2
-                    color:inspectorScrollbar.pressed?root.uiFocus:"#aebdca"
+                    color:inspectorScrollbar.pressed?root.uiFocus:root.uiIndicator
                 }
-                background:Rectangle{color:"#f0f3f6";radius:4}
+                background:Rectangle{color:root.uiIndicatorTrack;radius:4}
             }
             clip:true
             ColumnLayout {

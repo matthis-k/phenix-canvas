@@ -116,6 +116,21 @@ int main(int argc,char **argv) {
                     return item&&item->property("visible").toBool();
                 };
                 window->resize(1280,800);
+                // Check semantic theme roles, not screenshot-dependent
+                // antialiasing pixels. WCAG relative luminance.
+                auto luminance=[](const QColor &c){
+                    auto linear=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
+                    return .2126*linear(c.redF())+.7152*linear(c.greenF())+.0722*linear(c.blueF());
+                };
+                auto contrast=[&](const char *a,const char *b,double minimum){
+                    auto x=luminance(window->property(a).value<QColor>()),y=luminance(window->property(b).value<QColor>());
+                    const auto ratio=(std::max(x,y)+.05)/(std::min(x,y)+.05);
+                    std::fprintf(stderr,"Material contrast %s/%s %.2f: %s\n",a,b,ratio,ratio>=minimum?"PASS":"FAIL");
+                    return ratio>=minimum;
+                };
+                if(!contrast("uiOnSurface","uiSurface",4.5)||!contrast("uiOnSurfaceVariant","uiContainer",4.5)||
+                   !contrast("uiPrimary","uiSelected",4.5)||!contrast("uiFocus","uiSelected",3.)||
+                   !contrast("uiIndicator","uiIndicatorTrack",3.))return 8;
                 if(!capture("qt-material-shell"))return 8;
                 auto checkTouchTarget=[&](const char *name){
                     auto *item=findUi(name);
