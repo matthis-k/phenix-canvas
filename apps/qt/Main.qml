@@ -61,7 +61,8 @@ ApplicationWindow {
     }
     function openToolOptions(t,anchor) {
         variantMenu.tool=t
-        variantMenu.anchorBox=anchorRect(anchor)
+        variantMenu.anchorBox=anchorRect(dock)
+        variantMenu.originX=anchorRect(anchor).x
         variantMenu.menuData=canvas.menu(t.id)
         variantMenu.open()
     }
@@ -69,7 +70,8 @@ ApplicationWindow {
         quickPopup.toolId=id
         quickPopup.parameter=p
         quickPopup.menuData=canvas.menu(id)
-        quickPopup.anchorBox=fromOptions?popupRect(variantMenu):anchorRect(anchor)
+        quickPopup.anchorBox=fromOptions?popupRect(variantMenu):anchorRect(dock)
+        quickPopup.originX=anchorRect(anchor).x
         quickPopup.fromOptions=fromOptions
         quickPopup.open()
     }
@@ -392,7 +394,18 @@ ApplicationWindow {
                             required property var modelData
                             Layout.fillWidth:true
                             IconButton{glyph:modelData.icon || "";label:modelData.label;onClicked:{toolLibrary.close();root.openTool(modelData)}}
-                            Button{flat:true;text:modelData.label;Layout.fillWidth:true;onClicked:{toolLibrary.close();root.openTool(modelData)};contentItem:Label{text:parent.text;verticalAlignment:Text.AlignVCenter;elide:Text.ElideRight}}
+                            Button {
+                                id: libraryLabel
+                                flat: true
+                                text: modelData.label
+                                Layout.fillWidth: true
+                                onClicked: { toolLibrary.close(); root.openTool(modelData) }
+                                contentItem: Label {
+                                    text: libraryLabel.text
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                }
+                            }
                             ToolButton{text:root.pins.includes(modelData.id)?"−":"+";Accessible.name:(root.pins.includes(modelData.id)?"Unpin ":"Pin ")+modelData.label;onClicked:root.togglePin(modelData.id)}
                         }
                     }
@@ -407,9 +420,10 @@ ApplicationWindow {
         property var tool:({})
         property var menuData:({})
         property rect anchorBox:Qt.rect(0,0,0,0)
+        property real originX:0
         width:Math.min(root.width-24,330)
         height:Math.min(root.height-2*root.safeMargin,variantBody.implicitHeight+24)
-        x:root.popupX(anchorBox,width,height,false)
+        x:Math.max(8,Math.min(root.width-width-8,originX))
         y:root.popupY(anchorBox,width,height,false)
         z:20
         modal:false;focus:true
@@ -484,19 +498,39 @@ ApplicationWindow {
         property var menuData:({})
         property rect anchorBox:Qt.rect(0,0,0,0)
         property bool fromOptions:false
+        property real originX:0
         property var current: menuData.panel && parameter.key ? menuData.panel.values[parameter.key] : null
         property var kind: parameter.kind || ({})
         function choose(v) { if(root.applyParameter(toolId,parameter.key,v))close() }
         modal:false;focus:true;z:30
         closePolicy:advancedColor.visible?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
-        x:root.popupX(anchorBox,width,height,fromOptions)
+        x:fromOptions?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
         y:root.popupY(anchorBox,width,height,fromOptions)
         width: Math.min(root.width-24,360)
         title: parameter.label || "Quick setting"
         standardButtons: Dialog.Close
+        // Numeric brush adjustments show a visual sample while the draft
+        // moves. Commit only when a preset or Apply is chosen.
         onClosed: {advancedColor.close();if(variantMenu.opened)variantMenu.contentItem.forceActiveFocus();else canvas.forceActiveFocus()}
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem: ColumnLayout {
+            Rectangle {
+                visible: quickPopup.kind.type==="number"
+                Layout.fillWidth:true
+                implicitHeight:64
+                radius:8
+                color:"#faf9f4"
+                border.color:"#e1e4e8"
+                clip:true
+                Rectangle {
+                    anchors.centerIn:parent
+                    width:parent.width*0.78
+                    height:Math.min(42,Math.max(1,quickPopup.parameter.key==="width"?Number(quickValue.text)||1:Number(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.width : 4)||4))
+                    radius:height/2
+                    color:root.rgb(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.color : null)
+                    opacity:quickPopup.parameter.key==="opacity"?Math.max(0,Math.min(1,Number(quickValue.text)||0)):Number(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.opacity ?? 1 : 1)
+                }
+            }
             Flow {
                 Layout.fillWidth: true
                 spacing: 4
@@ -538,6 +572,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 from: 0
                 to: 1
+                Accessible.name:quickPopup.parameter.label || "Value"
                 function toValue(t) {
                     let lo=quickPopup.kind.min || 0, hi=quickPopup.kind.max || 1
                     let v=quickPopup.parameter.logarithmic && lo>0 ? lo*Math.pow(hi/lo,t) : lo+(hi-lo)*t
@@ -556,6 +591,7 @@ ApplicationWindow {
                     id: quickValue
                     Layout.fillWidth: true
                     text: String(quickPopup.current ?? "")
+                    Accessible.name:quickPopup.parameter.label || "Value"
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
                     onAccepted: if (quickApply.enabled) quickPopup.choose(quickPopup.parameter.integer ? Math.round(Number(text)) : Number(text))
                 }
