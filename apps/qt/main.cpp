@@ -150,17 +150,32 @@ int main(int argc,char **argv) {
                 if(!direct||!direct->setProperty("value",(.75-.01)/(.99))||!invoke("direct-opacity","moved")||std::abs(value("opacity").toDouble()-.75)>0.00001)return 8;
                 if(!invoke("direct-color-2","clicked")||!checkValue("color",QVariantList{185,45,45}))return 8;
                 if(!canvas->shellDeferredParameter()||!capture("qt-tablet-direct-adjustments"))return 8;
-                auto *dock=findUi("floatingDock");
-                if(!dock||!visible("compactSettingsPanel"))return 8;
-                const double compactWidth=dock->property("width").toDouble();
-                if(!invoke("compactSettingsToggle","clicked")||visible("compactSettingsPanel")||
-                   dock->property("width").toDouble()>=compactWidth||!capture("qt-tablet-tools-only"))return 8;
-                if(!invoke("compactSettingsToggle","clicked")||!visible("compactSettingsPanel"))return 8;
+                if(!visible("compactSettingsPanel")||findUi("compactSettingsToggle"))return 8;
                 if(!invoke("fullSettingsToggle","clicked")||!visible("toolSettingsPopup")||
                    visible("compactSettingsPanel")||!canvas->isEnabled()||!canvas->secondaryInputExclusion()||
                    !capture("qt-tablet-full-settings"))return 8;
+                // Different tools remember independent settings density.
+                canvas->setTool("phenix.ink.highlighter");
+                settle();
+                if(canvas->tool()!="phenix.ink.highlighter"||visible("toolSettingsPopup")||
+                   !visible("compactSettingsPanel")||!capture("qt-tablet-highlighter-compact"))return 8;
+                canvas->setTool("phenix.ink.pen");
+                settle();
+                if(!visible("toolSettingsPopup")||visible("compactSettingsPanel")||
+                   !capture("qt-tablet-pen-restored-full"))return 8;
                 if(!invoke("collapseFullSettings","clicked")||visible("toolSettingsPopup")||
                    !visible("compactSettingsPanel")||canvas->secondaryInputExclusion())return 8;
+                canvas->setTool("phenix.ink.highlighter");
+                settle();
+                if(!invoke("fullSettingsToggle","clicked")||!visible("toolSettingsPopup"))return 8;
+                canvas->setTool("phenix.ink.pen");
+                settle();
+                if(visible("toolSettingsPopup")||!visible("compactSettingsPanel"))return 8;
+                canvas->setTool("phenix.ink.highlighter");
+                settle();
+                if(!visible("toolSettingsPopup")||!invoke("collapseFullSettings","clicked"))return 8;
+                canvas->setTool("phenix.ink.pen");
+                settle();
                 window->resize(360,800);
                 if(!capture("qt-phone-shell"))return 8;
             }

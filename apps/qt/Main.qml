@@ -14,31 +14,42 @@ ApplicationWindow {
     title: "Phenix Canvas"
     property string toolGroup: "All"
     property bool dockOpen: true
-    property bool compactSettings: true
+    // Presentation preferences belong to stable tool IDs, not instances
+    // of repeater delegates or to a global settings visibility switch.
+    property var expandedToolSettings: ({})
     readonly property bool fullSettings: settings.visible && settings.dockMode
-    function toggleCompactSettings() {
-        if(fullSettings) {
-            compactSettings=true
-            settings.close()
-        } else compactSettings=!compactSettings
-        canvas.setUiPreference("compactSettings",compactSettings)
+    function setToolExpanded(id, expanded) {
+        let next=Object.assign({},expandedToolSettings)
+        if(expanded) next[id]=true
+        else delete next[id]
+        expandedToolSettings=next
+        canvas.setUiPreference("expandedToolSettings",JSON.stringify(next))
     }
-    function toggleFullSettings() {
-        if(fullSettings) { settings.close(); return }
+    function syncToolSettings() {
+        if (!preferencesReady) return
         let active=canvas.tools.find(t=>t.id===canvas.tool)
-        if(!active || !active.menu) return
+        let wanted=dockOpen && active && active.menu && expandedToolSettings[active.id]===true
+        // A temporary contextual settings dialog has priority; restore
+        // the remembered dock state when it closes.
+        if(settings.visible && !settings.dockMode) return
+        if(!wanted || variantMenu.visible){
+            if(settings.dockMode && settings.visible)settings.close()
+            return
+        }
         settings.fromOptions=false
         settings.dockMode=true
         settings.toolId=active.id
         settings.menuData=canvas.menu(active.id)
-        settings.open()
+        if(!settings.visible)settings.open()
+    }
+    function toggleFullSettings() {
+        if(!canvas.tool)return
+        setToolExpanded(canvas.tool,!expandedToolSettings[canvas.tool])
+        syncToolSettings()
     }
     function refreshFullSettings() {
-        if(!fullSettings)return
-        let active=canvas.tools.find(t=>t.id===canvas.tool)
-        if(!active || !active.menu){settings.close();return}
-        settings.toolId=active.id
-        settings.menuData=canvas.menu(active.id)
+        if(fullSettings && settings.toolId===canvas.tool)
+            settings.menuData=canvas.menu(canvas.tool)
     }
     property string dockOrientation: "auto"
     readonly property bool sideDock: dockOrientation==="side" || (dockOrientation==="auto" && width>=720 && height>=480 && width>height)
@@ -59,10 +70,11 @@ ApplicationWindow {
         recentColors=JSON.parse(String(canvas.uiPreference("recentColors","[]")))
         variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
         dockOpen=String(canvas.uiPreference("dockOpen",true))==="true"
-        compactSettings=String(canvas.uiPreference("compactSettings",true))==="true"
+        expandedToolSettings=JSON.parse(String(canvas.uiPreference("expandedToolSettings","{}")))
         dockOrientation=String(canvas.uiPreference("dockOrientation","auto"))
         dockX=Number(canvas.uiPreference("dockX",0)); dockY=Number(canvas.uiPreference("dockY",1))
         preferencesReady=true
+        Qt.callLater(root.syncToolSettings)
     }
     function togglePin(id) {
         let next=pins.slice()
@@ -186,7 +198,7 @@ ApplicationWindow {
     Connections {
         target: canvas
         function onToolsChanged() { root.loadPreferences() }
-        function onToolChanged() { root.refreshQuick();root.refreshFullSettings() }
+        function onToolChanged() { root.refreshQuick();root.syncToolSettings() }
         function onToolSettingsChanged() { root.refreshQuick();root.refreshFullSettings() }
         function onInteractionChanged() { root.refreshQuick() }
     }
@@ -272,7 +284,7 @@ ApplicationWindow {
                 IconButton {
                     label: root.dockOpen ? "Collapse tools" : "Expand tools"
                     glyph: root.dockOpen ? "M 5 12 L 19 12" : "M 5 12 L 19 12 M 12 5 L 12 19"
-                    onClicked: {root.dockOpen=!root.dockOpen;if(!root.dockOpen && root.fullSettings)settings.close();canvas.setUiPreference("dockOpen",root.dockOpen)}
+                    onClicked: {root.dockOpen=!root.dockOpen;canvas.setUiPreference("dockOpen",root.dockOpen);root.syncToolSettings()}
                 }
                 Item {
                     visible: root.dockOpen
@@ -307,21 +319,10 @@ ApplicationWindow {
                     glyph: "M 3 3 L 10 3 L 10 10 L 3 10 Z M 14 3 L 21 3 L 21 10 L 14 10 Z M 3 14 L 10 14 L 10 21 L 3 21 Z M 14 14 L 21 14 L 21 21 L 14 21 Z"
                     onClicked: root.openLibrary()
                 }
-                IconButton {
-                    objectName:"compactSettingsToggle"
-                    visible:root.dockOpen
-                    label:root.compactSettings && !root.fullSettings?"Hide quick settings":"Show quick settings"
-                    glyph:"M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18 M 9 3 L 9 9 M 15 9 L 15 15 M 8 15 L 8 21"
-                    checked:root.compactSettings && !root.fullSettings
-                    focusPolicy:Qt.NoFocus
-                    Accessible.checkable:true
-                    Accessible.checked:checked
-                    onClicked:root.toggleCompactSettings()
-                }
                 ScrollView {
                     visible: root.dockOpen
-                    Layout.preferredWidth: root.sideDock?72:Math.min(Math.max(46,root.width-336),toolRow.implicitWidth)
-                    Layout.preferredHeight: root.sideDock?Math.min(toolRow.implicitHeight,Math.max(46,root.height-2*root.safeMargin-352)):46
+                    Layout.preferredWidth: root.sideDock?72:Math.min(Math.max(46,root.width-290),toolRow.implicitWidth)
+                    Layout.preferredHeight: root.sideDock?Math.min(toolRow.implicitHeight,Math.max(46,root.height-2*root.safeMargin-296)):46
                     clip: true
                     ScrollBar.vertical.policy:root.sideDock?ScrollBar.AsNeeded:ScrollBar.AlwaysOff
                     ScrollBar.horizontal.policy:root.sideDock?ScrollBar.AlwaysOff:ScrollBar.AsNeeded
@@ -369,12 +370,14 @@ ApplicationWindow {
             GridLayout {
                 id:compactPanel
                 objectName:"compactSettingsPanel"
-                visible: root.dockOpen && root.compactSettings && !root.fullSettings && (root.quickParameters.length>0 || root.pendingActions.length>0 || canvas.tools.some(t=>t.id===canvas.tool && t.menu))
+                visible: root.dockOpen && !root.fullSettings && (root.quickParameters.length>0 || root.pendingActions.length>0 || canvas.tools.some(t=>t.id===canvas.tool && t.menu))
                 Layout.alignment:Qt.AlignTop
                 columns:root.sideDock?1:2
                 columnSpacing:2;rowSpacing:2
                 Layout.preferredWidth:root.sideDock?104:Math.min(root.width-28,quickRow.implicitWidth+48)
                 ScrollView {
+                Layout.row:root.sideDock?1:0
+                Layout.column:0
                 Layout.preferredWidth:root.sideDock?104:Math.min(Math.max(0,root.width-76),quickRow.implicitWidth)
                 Layout.preferredHeight: root.sideDock?Math.min(quickRow.implicitHeight,Math.max(0,root.height-2*root.safeMargin-80)):44
                 clip: true
@@ -476,8 +479,12 @@ ApplicationWindow {
                     objectName:"fullSettingsToggle"
                     visible:canvas.tools.some(t=>t.id===canvas.tool && t.menu)
                     label:"Expand tool settings"
-                    glyph:root.sideDock?"M 9 5 L 16 12 L 9 19 M 3 5 L 10 12 L 3 19":"M 5 15 L 12 8 L 19 15 M 5 21 L 12 14 L 19 21"
-                    Layout.alignment:root.sideDock?Qt.AlignRight:Qt.AlignVCenter
+                    // A restrained edge indicator, with a full touch target.
+                    glyph:root.sideDock?(root.dockX>0.5?"M 15 6 L 9 12 L 15 18":"M 9 6 L 15 12 L 9 18"):"M 6 15 L 12 9 L 18 15"
+                    Layout.row:0
+                    Layout.column:root.sideDock?0:1
+                    Layout.alignment:root.sideDock?(root.dockX>0.5?Qt.AlignLeft:Qt.AlignRight):Qt.AlignVCenter
+                    implicitWidth:44;implicitHeight:44
                     focusPolicy:Qt.NoFocus
                     onClicked:root.toggleFullSettings()
                 }
@@ -633,7 +640,7 @@ ApplicationWindow {
         modal:false;focus:true
         closePolicy: quickPopup.visible || settings.visible || advancedColor.visible ? Popup.NoAutoClose : Popup.CloseOnEscape|Popup.CloseOnPressOutside
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
-        onClosed: { if (quickPopup.fromOptions) quickPopup.close(); if (settings.fromOptions) settings.close(); canvas.forceActiveFocus() }
+        onClosed: { if (quickPopup.fromOptions) quickPopup.close(); if (settings.fromOptions) settings.close(); canvas.forceActiveFocus() ;Qt.callLater(root.syncToolSettings)}
         contentItem:ScrollView {
             clip:true
             ColumnLayout {
@@ -1023,7 +1030,7 @@ ApplicationWindow {
         property bool fromOptions:false
         property bool dockMode:false
         property rect anchorBox:Qt.rect(0,0,0,0)
-        onClosed: {fromOptions=false;dockMode=false;if(variantMenu.opened)variantMenu.contentItem.forceActiveFocus();else canvas.forceActiveFocus()}
+        onClosed: {fromOptions=false;dockMode=false;if(variantMenu.opened)variantMenu.contentItem.forceActiveFocus();else canvas.forceActiveFocus();Qt.callLater(root.syncToolSettings)}
         property string toolId
         property var menuData: ({})
         function applyParameter(key, value) {
@@ -1054,9 +1061,10 @@ ApplicationWindow {
                 objectName:"collapseFullSettings"
                 visible:settings.dockMode
                 label:"Collapse to quick settings"
-                glyph:root.sideDock?"M 15 5 L 8 12 L 15 19 M 21 5 L 14 12 L 21 19":"M 5 3 L 12 10 L 19 3 M 5 9 L 12 16 L 19 9"
+                glyph:root.sideDock?(root.dockX>0.5?"M 9 6 L 15 12 L 9 18":"M 15 6 L 9 12 L 15 18"):"M 6 9 L 12 15 L 18 9"
+                implicitWidth:44;implicitHeight:44
                 focusPolicy:Qt.NoFocus
-                onClicked:settings.close()
+                onClicked:root.toggleFullSettings()
             }
         }
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
