@@ -10,8 +10,12 @@ adb shell wm size 1200x1920
 adb shell wm density 240
 # Use WindowManager's rotation commands rather than just writing settings.
 # Ignore app orientation requests for this landscape-only test fixture.
-adb shell wm fixed-to-user-rotation enabled
-adb shell wm user-rotation lock 1
+lock_landscape() {
+    adb shell settings put system accelerometer_rotation 0
+    adb shell wm fixed-to-user-rotation enabled
+    adb shell wm user-rotation lock 1
+}
+lock_landscape
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install "${1:?APK path required}"
 adb shell am wait-for-broadcast-idle
@@ -45,6 +49,8 @@ wait_for_canvas() {
     return 1
 }
 wait_for_canvas
+# The emulator may reset the rotation policy while Android boots.
+lock_landscape
 # Give the scenegraph a completed presentation after accessibility is ready.
 sleep 2
 # Wait for the real rotated framebuffer, not merely an active window.
@@ -53,6 +59,7 @@ for attempt in {1..15}; do
     if python3 -c 'import struct,sys; f=open(sys.argv[1],"rb"); h=f.read(24); sys.exit(0 if len(h)==24 and struct.unpack(">II",h[16:24])==(1920,1200) else 1)' qt-android-start.png; then
         break
     fi
+    lock_landscape
     sleep 1
 done
 adb shell wm user-rotation
@@ -68,6 +75,23 @@ print("Tablet verification framebuffer:",w,h)
 PY
 adb shell wm size
 adb shell wm density
+# Check the visual integrity of the empty paper away from dock and system bars.
+# Keep collecting the interaction artifacts even if the pixel check fails.
+visual_status=0
+/usr/bin/python3 - <<'PY' || visual_status=$?
+from PIL import Image
+im=Image.open("qt-android-start.png").convert("RGB")
+w,h=im.size
+paper=(250,249,244)
+wrong=[]
+for x in (.35,.50,.65,.80,.90):
+    for y in (.25,.40,.55,.70):
+        p=im.getpixel((int(w*x),int(h*y)))
+        if max(abs(a-b) for a,b in zip(p,paper))>3:
+            wrong.append((x,y,p))
+assert not wrong, ("Canvas paper is not uniformly rendered",wrong)
+print("Android blank-paper pixel check: PASS")
+PY
 # Verify the actual Rust application opened and persisted a notebook rather
 # than merely showing an Android/Qt splash screen.
 test -n "$file"
@@ -171,3 +195,4 @@ rm -f "$tmp"
 if adb logcat -d -b crash | grep -Fq "Process: $pkg"; then
     exit 1
 fi
+exit "$visual_status"

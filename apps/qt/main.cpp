@@ -178,6 +178,14 @@ int main(int argc,char **argv) {
                    !visible("toolSettingsPopup")||!capture("qt-full-color-palette")||
                    !invoke("preset-color-2","clicked")||!checkValue("color",QVariantList{185,45,45})||!visible("toolSettingsPopup"))return 8;
                 if(!capture("qt-full-settings-applied"))return 8;
+                auto *flowLabel=findUi("full-value-flow");
+                if(!flowLabel||flowLabel->property("text").toString()!="100%")return 8;
+                if(!invoke("full-value-opacity","clicked"))return 8;
+                auto *numericValue=findUi("quickNumericValue");
+                if(!numericValue||numericValue->property("text").toString()!="50"||
+                   !numericValue->setProperty("text","62.5")||
+                   !invoke("quickNumericValue","accepted")||!checkValue("opacity",.625)||
+                   !visible("toolSettingsPopup")||!capture("qt-full-precise-percent"))return 8;
                 window->resize(1920,1080);
                 settle();
                 if(!checkSettingsWidth("desktop 1920")||!capture("qt-desktop-full-settings-bounded"))return 8;

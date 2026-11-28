@@ -743,6 +743,9 @@ ApplicationWindow {
         property var current: menuData.panel && parameter.key ? menuData.panel.values[parameter.key] : null
         property var kind: parameter.kind || ({})
         function choose(v) { if(root.applyParameter(toolId,parameter.key,v))close() }
+        function formatNumber(v) {
+            return Number.isFinite(Number(v)) ? String(Number((Number(v)*(parameter.percentage?100:1)).toPrecision(5))) : ""
+        }
         modal:false;focus:true;z:35
         closePolicy:advancedColor.visible?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         x:(fromSettings||fromOptions||root.sideDock)?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
@@ -766,10 +769,10 @@ ApplicationWindow {
                 Rectangle {
                     anchors.centerIn:parent
                     width:parent.width*0.78
-                    height:Math.min(42,Math.max(1,quickPopup.parameter.key==="width"?Number(quickValue.text)||1:Number(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.width : 4)||4))
+                    height:Math.min(42,Math.max(1,quickPopup.parameter.key==="width"?quickValue.parsedValue||1:Number(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.width : 4)||4))
                     radius:height/2
                     color:root.rgb(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.color : null)
-                    opacity:quickPopup.parameter.key==="opacity"?Math.max(0,Math.min(1,Number(quickValue.text)||0)):Number(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.opacity ?? 1 : 1)
+                    opacity:quickPopup.parameter.key==="opacity"?Math.max(0,Math.min(1,quickValue.parsedValue||0)):Number(quickPopup.menuData.panel ? quickPopup.menuData.panel.values.opacity ?? 1 : 1)
                 }
             }
             Flow {
@@ -852,32 +855,35 @@ ApplicationWindow {
                 to: 1
                 Accessible.name:quickPopup.parameter.label || "Value"
                 function toValue(t) {
-                    let lo=quickPopup.kind.min || 0, hi=quickPopup.kind.max || 1
+                    let lo=quickPopup.kind.min ?? 0, hi=quickPopup.kind.max ?? 1
                     let v=quickPopup.parameter.logarithmic && lo>0 ? lo*Math.pow(hi/lo,t) : lo+(hi-lo)*t
                     return quickPopup.parameter.integer ? Math.round(v) : v
                 }
                 function fromValue(v) {
-                    let lo=quickPopup.kind.min || 0, hi=quickPopup.kind.max || 1
+                    let lo=quickPopup.kind.min ?? 0, hi=quickPopup.kind.max ?? 1
                     return hi===lo ? 0 : quickPopup.parameter.logarithmic && lo>0 ? Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo) : (v-lo)/(hi-lo)
                 }
                 value: fromValue(Number(quickPopup.current)||0)
-                onMoved: quickValue.text=String(Number(toValue(value).toPrecision(5)))
+                onMoved: quickValue.text=quickPopup.formatNumber(toValue(value))
             }
             RowLayout {
                 visible: quickPopup.kind.type==="number"
                 TextField {
                     id: quickValue
+                    objectName:"quickNumericValue"
                     Layout.fillWidth: true
-                    text: String(quickPopup.current ?? "")
-                    Accessible.name:quickPopup.parameter.label || "Value"
+                    property real parsedValue:text.trim().length ? Number(text)/(quickPopup.parameter.percentage?100:1) : NaN
+                    text: quickPopup.formatNumber(quickPopup.current)
+                    Accessible.name:(quickPopup.parameter.label || "Value")+(quickPopup.parameter.percentage?" (percent)":"")
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
-                    onAccepted: if (quickApply.enabled) quickPopup.choose(quickPopup.parameter.integer ? Math.round(Number(text)) : Number(text))
+                    onAccepted: if (quickApply.enabled) quickPopup.choose(quickPopup.parameter.integer ? Math.round(parsedValue) : parsedValue)
                 }
+                Label {visible:!!quickPopup.parameter.percentage;text:"%";color:"#526173"}
                 Button {
                     id: quickApply
                     text: "Apply"
-                    enabled: Number.isFinite(Number(quickValue.text)) && Number(quickValue.text)>=quickPopup.kind.min && Number(quickValue.text)<=quickPopup.kind.max
-                    onClicked: quickPopup.choose(quickPopup.parameter.integer ? Math.round(Number(quickValue.text)) : Number(quickValue.text))
+                    enabled: Number.isFinite(quickValue.parsedValue) && quickValue.parsedValue>=quickPopup.kind.min && quickValue.parsedValue<=quickPopup.kind.max
+                    onClicked: quickPopup.choose(quickPopup.parameter.integer ? Math.round(quickValue.parsedValue) : quickValue.parsedValue)
                 }
             }
         }
