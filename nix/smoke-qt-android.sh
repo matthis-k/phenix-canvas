@@ -3,6 +3,13 @@ set -Eeuo pipefail
 set -x
 pkg=dev.phenix.canvas.qtpreview
 trap 'adb logcat -d -b crash; adb logcat -d -t 1000 | tail -200; adb exec-out screencap -p > qt-android-failure.png' ERR
+# Tablet-only target: 2560x1600 physical pixels, 320dpi, i.e.
+# 1280x800 density-independent pixels in landscape. Use portrait-native
+# dimensions and rotate, rather than a stretched phone screenshot.
+adb shell wm size 1600x2560
+adb shell wm density 320
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install "${1:?APK path required}"
 adb shell am wait-for-broadcast-idle
@@ -18,6 +25,17 @@ adb shell pidof "$pkg"
 adb shell dumpsys window displays | grep "mCurrentFocus=.*$pkg"
 sleep 3
 adb exec-out screencap -p > qt-android-start.png
+python3 - <<'PY'
+import struct
+with open("qt-android-start.png","rb") as f:
+    header=f.read(24)
+assert header[:8]==b"\x89PNG\r\n\x1a\n"
+w,h=struct.unpack(">II",header[16:24])
+assert (w,h)==(2560,1600), ("Expected landscape tablet framebuffer",w,h)
+print("Tablet verification framebuffer:",w,h)
+PY
+adb shell wm size
+adb shell wm density
 # Verify the actual Rust application opened and persisted a notebook rather
 # than merely showing an Android/Qt splash screen.
 file="$(adb shell run-as "$pkg" find files -name default.canvas | tr -d '\r' | head -1)"
@@ -79,6 +97,31 @@ adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
 sleep 4
 check_strokes 1
 adb exec-out screencap -p > qt-android-reopened.png
+# Capture the actual Android settings panel through native accessibility
+# and touch events, not the desktop shell or a synthesized image.
+tap_accessible() {
+    adb shell uiautomator dump /sdcard/canvas-ui.xml >/dev/null
+    adb pull /sdcard/canvas-ui.xml /tmp/canvas-ui.xml >/dev/null
+    local xy
+    xy="$(python3 - "$1" <<'PY'
+import sys,re,xml.etree.ElementTree as ET
+for node in ET.parse("/tmp/canvas-ui.xml").iter("node"):
+    if sys.argv[1] in (node.get("content-desc"),node.get("text")):
+        b=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
+        if len(b)==4 and b[2]>b[0] and b[3]>b[1]:
+            print((b[0]+b[2])//2,(b[1]+b[3])//2)
+            break
+else:
+    raise SystemExit("Missing accessible control: "+sys.argv[1])
+PY
+)"
+    adb shell input tap $xy
+    sleep 1
+}
+tap_accessible "Expand tool settings"
+adb exec-out screencap -p > qt-android-tablet-full-settings.png
+tap_accessible "Collapse to quick settings"
+adb exec-out screencap -p > qt-android-tablet-compact-settings.png
 # Diagnostic comparison only, not a replacement for the accelerated smoke.
 activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)"
 adb shell am force-stop "$pkg"

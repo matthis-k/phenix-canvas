@@ -199,10 +199,10 @@ int main(int argc,char **argv) {
                    !capture("qt-tablet-highlighter-full")||!invoke("collapseFullSettings","clicked"))return 8;
                 canvas->setTool("phenix.ink.pen");
                 settle();
-                window->resize(360,800);
-                if(!capture("qt-phone-shell"))return 8;
-                if(!invoke("fullSettingsToggle","clicked")||!checkSettingsWidth("phone 360")||
-                   !capture("qt-phone-full-settings-bounded")||!invoke("collapseFullSettings","clicked"))return 8;
+                window->resize(800,1280);
+                if(!capture("qt-tablet-portrait-shell"))return 8;
+                if(!invoke("fullSettingsToggle","clicked")||!checkSettingsWidth("portrait tablet 800")||
+                   !capture("qt-tablet-portrait-full-settings")||!invoke("collapseFullSettings","clicked"))return 8;
             }
         }
         return 0;
