@@ -130,6 +130,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Cache Android Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-qt-6.8.3-java17-${{ runner.os }}-${{ hashFiles('apps/qt/CMakeLists.txt', 'apps/qt/android/**') }}
+          restore-keys: |
+            gradle-qt-6.8.3-java17-${{ runner.os }}-
       - name: Install supported Qt Android NDK and SDK
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -164,7 +173,12 @@ jobs:
             -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" \
             -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-26 \
             -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build/qt-android --target apk --parallel 2
+          # A transient Maven 429 must not discard the entire compiled APK job.
+          for attempt in 1 2 3; do
+            if cmake --build build/qt-android --target apk --parallel 2; then break; fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$((attempt * 20))"
+          done
           mapfile -t apks < <(find build/qt-android -path '*/outputs/apk/*/*.apk' -type f)
           test "${#apks[@]}" = 1
           mkdir -p dist

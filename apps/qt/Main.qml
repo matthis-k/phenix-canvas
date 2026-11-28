@@ -163,8 +163,18 @@ ApplicationWindow {
         }
         return names
     }
-    function shownTools() {
-        return canvas.tools.filter(t => root.toolGroup === "All" || (t.group ? t.group.label : "Other") === root.toolGroup)
+    function shownTools(query) {
+        let term=(query||"").trim().toLowerCase()
+        return canvas.tools.filter(t=>{
+            let category=t.group?t.group.label:"Other"
+            return term ? (t.label+" "+category).toLowerCase().includes(term) : root.toolGroup==="All" || category===root.toolGroup
+        })
+    }
+    function openLibrary() {
+        let active=canvas.tools.find(t=>t.id===canvas.tool)
+        toolGroup=active && active.group ? active.group.label : "All"
+        toolLibrary.query=""
+        toolLibrary.open()
     }
     function openTool(t,anchor) {
         if (t.file_input && t.file_input.length) {
@@ -255,7 +265,7 @@ ApplicationWindow {
                     objectName: "allToolsButton"
                     label: "All tools"
                     glyph: "M 3 3 L 10 3 L 10 10 L 3 10 Z M 14 3 L 21 3 L 21 10 L 14 10 Z M 3 14 L 10 14 L 10 21 L 3 21 Z M 14 14 L 21 14 L 21 21 L 14 21 Z"
-                    onClicked: toolLibrary.open()
+                    onClicked: root.openLibrary()
                 }
                 ScrollView {
                     visible: root.dockOpen
@@ -291,7 +301,10 @@ ApplicationWindow {
                     }
                 }
                 ToolButton {
-                    visible:root.dockOpen;objectName:"fingerDrawButton";text:"✋";checkable:true;checked:canvas.fingerDraw
+                    visible:root.dockOpen;objectName:"fingerDrawButton";text:"";checkable:true;checked:canvas.fingerDraw
+                    contentItem:Item {
+                        ToolGlyph {anchors.centerIn:parent;svg:"M 7 12 L 7 5 C 7 3 10 3 10 5 L 10 10 L 10 3 C 10 1 13 1 13 3 L 13 10 L 13 4 C 13 2 16 2 16 4 L 16 11 L 16 7 C 16 5 19 5 19 7 L 19 15 C 19 21 15 22 12 22 C 8 22 6 19 4 16 L 2 13 C 1 11 3 9 5 10 Z"}
+                    }
                     implicitWidth:40;implicitHeight:46
                     Accessible.name:"Finger drawing";Accessible.role:Accessible.CheckBox;Accessible.checkable:true;Accessible.checked:checked
                     onClicked:{canvas.fingerDraw=checked;canvas.forceActiveFocus()}
@@ -379,8 +392,50 @@ ApplicationWindow {
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ColumnLayout {
             RowLayout{Layout.fillWidth:true;Label{text:"Tools";font.bold:true;Layout.fillWidth:true} ToolButton{text:"×";Accessible.name:"Close tools";onClicked:toolLibrary.close()}}
-            TextField{placeholderText:"Search tools";Layout.fillWidth:true;onTextChanged:toolLibrary.query=text}
-            ComboBox{model:root.groups();onActivated:root.toolGroup=currentText;Layout.fillWidth:true;Accessible.name:"Tool category"}
+            TextField {
+                id:toolSearch
+                objectName:"toolSearchField"
+                placeholderText:"Find a tool"
+                Layout.fillWidth:true
+                text:toolLibrary.query
+                onTextEdited:toolLibrary.query=text
+            }
+            ScrollView {
+                Layout.fillWidth:true
+                Layout.preferredHeight:46
+                clip:true
+                ScrollBar.vertical.policy:ScrollBar.AlwaysOff
+                Row {
+                    spacing:4
+                    Repeater {
+                        model:root.groups()
+                        delegate:Button {
+                            id:categoryButton
+                            required property var modelData
+                            text:modelData
+                            highlighted:root.toolGroup===modelData && !toolLibrary.query.trim()
+                            implicitHeight:44
+                            contentItem:Label {
+                                text:categoryButton.text
+                                color:"#293747"
+                                horizontalAlignment:Text.AlignHCenter
+                                verticalAlignment:Text.AlignVCenter
+                            }
+                            background:Rectangle {
+                                radius:10
+                                color:categoryButton.highlighted?"#dbe8f4":"#f2f4f7"
+                            }
+                            onClicked:{root.toolGroup=modelData;toolLibrary.query="";toolSearch.text=""}
+                        }
+                    }
+                }
+            }
+            Label {
+                visible:toolLibrary.query.trim().length>0
+                text:root.shownTools(toolLibrary.query).length+" matching tools"
+                color:"#526173"
+                font.pixelSize:12
+            }
             ScrollView {
                 id:libraryScroll
                 Layout.fillWidth:true;Layout.fillHeight:true;clip:true
@@ -390,21 +445,25 @@ ApplicationWindow {
                     columns:Math.max(2,Math.floor(width/118))
                     columnSpacing:6;rowSpacing:6
                     Repeater {
-                        model:root.shownTools().filter(t=>t.label.toLowerCase().includes(toolLibrary.query.toLowerCase()))
+                        model:root.shownTools(toolLibrary.query)
                         delegate:Rectangle {
                             id:toolTile
                             required property var modelData
-                            Layout.fillWidth:true;Layout.preferredWidth:100;Layout.preferredHeight:100
+                            Layout.fillWidth:true;Layout.preferredWidth:100;Layout.preferredHeight:94
                             radius:9
                             color:canvas.tool===modelData.id?"#e4effa":"#f7f8fa"
                             border.color:canvas.tool===modelData.id?"#8baacb":"#e1e5ea"
                             ToolButton {
                                 anchors.fill:parent; padding:6
                                 Accessible.name:toolTile.modelData.label
-                                contentItem:Column {
-                                    spacing:5
-                                    ToolGlyph {anchors.horizontalCenter:parent.horizontalCenter;svg:toolTile.modelData.icon||""}
-                                    Label {width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:toolTile.modelData.label;font.pixelSize:12}
+                                contentItem:Item {
+                                    Column {
+                                        width:parent.width
+                                        anchors.verticalCenter:parent.verticalCenter
+                                        spacing:7
+                                        ToolGlyph {anchors.horizontalCenter:parent.horizontalCenter;svg:toolTile.modelData.icon||""}
+                                        Label {width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:toolTile.modelData.label;font.pixelSize:13;color:"#293747"}
+                                    }
                                 }
                                 onClicked:{toolLibrary.close();root.openTool(toolTile.modelData)}
                             }
@@ -446,8 +505,8 @@ ApplicationWindow {
                     Layout.fillWidth:true
                     ToolGlyph{svg:variantMenu.tool.icon||""}
                     Label{text:variantMenu.tool.label||"";font.bold:true;Layout.fillWidth:true;elide:Text.ElideRight}
-                    ToolButton{text:root.pins.includes(variantMenu.tool.id)?"−":"+";Accessible.name:"Pin or unpin tool";onClicked:root.togglePin(variantMenu.tool.id)}
-                    ToolButton{text:"×";Accessible.name:"Close tool options";onClicked:variantMenu.close()}
+                    IconButton{glyph:root.pins.includes(variantMenu.tool.id)?"M 8 3 L 16 3 L 15 9 L 19 13 L 5 13 L 9 9 Z M 12 13 L 12 22":"M 12 4 L 12 20 M 4 12 L 20 12";label:root.pins.includes(variantMenu.tool.id)?"Unpin tool":"Pin tool";onClicked:root.togglePin(variantMenu.tool.id)}
+                    IconButton{glyph:"M 6 6 L 18 18 M 18 6 L 6 18";label:"Close tool options";onClicked:variantMenu.close()}
                 }
                 Flow {
                     Layout.fillWidth:true;spacing:4

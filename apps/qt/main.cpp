@@ -117,7 +117,9 @@ int main(int argc,char **argv) {
                 };
                 window->resize(1280,800);
                 if(!capture("qt-material-shell"))return 8;
-                if(!invoke("allToolsButton","clicked")||!capture("qt-tool-library")||!invoke("toolLibraryPopup","close"))return 8;
+                if(!invoke("allToolsButton","clicked")||!capture("qt-tool-library"))return 8;
+                auto *search=findUi("toolSearchField");
+                if(!search||!search->setProperty("text","rectangle")||!invoke("toolSearchField","textEdited")||!capture("qt-tool-search")||!invoke("toolLibraryPopup","close"))return 8;
                 canvas->setTool("phenix.ink.pen");
                 if(!invoke("dockTool-phenix.ink.pen","pressAndHold")||!capture("qt-brush-options")||!visible("toolOptionsPopup"))return 8;
                 if(!invoke("option-color","clicked")||!capture("qt-layered-palette")||!visible("toolOptionsPopup")||!visible("quickSettingsPopup"))return 8;
