@@ -345,6 +345,22 @@ public:
         if (m_order.size()!=1) return smokeFailure("reopened objects",QString::number(m_order.size()));
         return true;
     }
+    // Shell scenario: UI-selected parameters must reach the actual ink
+    // plugin and raster output, not merely update a label.
+    bool shellParameterStroke(){
+        if(m_tool!="phenix.ink.pen")return false;
+        const auto count=m_order.size();
+        begin(sample({80,120},1.,10));append(sample({240,120},1.,20));finish();
+        if(m_order.size()!=count+1)return false;
+        QImage image(320,200,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::white);
+        {QPainter painter(&image);paint(&painter);}
+        const auto pixel=image.pixelColor(160,120);
+        const auto expected=QColor(220,150,150);
+        const bool ok=std::abs(pixel.red()-expected.red())<=2&&std::abs(pixel.green()-expected.green())<=2&&std::abs(pixel.blue()-expected.blue())<=2
+            &&image.pixelColor(160,124)!=QColor(Qt::white)&&image.pixelColor(160,128)==QColor(Qt::white);
+        std::fprintf(stderr,"UI parameter stroke: %s (%d,%d,%d)\n",ok?"PASS":"FAIL",pixel.red(),pixel.green(),pixel.blue());
+        return ok;
+    }
     bool pluginGallery(const QString &path,const QString &artifactDir){
         const auto cases=object(canvas_scenario_catalog()).value("cases").toArray();
         if(cases.isEmpty()||!QDir().mkpath(artifactDir))return false;

@@ -69,7 +69,7 @@ ApplicationWindow {
         quickPopup.toolId=id
         quickPopup.parameter=p
         quickPopup.menuData=canvas.menu(id)
-        quickPopup.anchorBox=anchorRect(anchor)
+        quickPopup.anchorBox=fromOptions?popupRect(variantMenu):anchorRect(anchor)
         quickPopup.fromOptions=fromOptions
         quickPopup.open()
     }
@@ -87,7 +87,18 @@ ApplicationWindow {
     function openSettings(t) {
         settings.toolId=t.id; settings.menuData=canvas.menu(t.id); settings.open()
     }
-    function rgb(v) {return Array.isArray(v) ? Qt.rgb(v[0]/255,v[1]/255,v[2]/255) : "transparent"}
+    // QVariantList sequences are not necessarily JavaScript arrays.
+    function rgb(v) {return v && v.length===3 ? Qt.rgb(Number(v[0])/255,Number(v[1])/255,Number(v[2])/255) : Qt.rgb(0,0,0)}
+    function hex(v) {return v && v.length===3 ? "#"+Array.from(v).map(n=>Number(n).toString(16).padStart(2,"0")).join("") : ""}
+    function popupRect(p) {return Qt.rect(p.x,p.y,p.width,p.height)}
+    function loadColor(v) {
+        let r=Number(v[0])/255,g=Number(v[1])/255,b=Number(v[2])/255
+        let hi=Math.max(r,g,b),lo=Math.min(r,g,b),delta=hi-lo
+        let h=delta===0?0:hi===r?((g-b)/delta+6)%6:hi===g?(b-r)/delta+2:(r-g)/delta+4
+        advancedColor.hue=h/6
+        advancedColor.saturation=hi===0?0:delta/hi
+        advancedColor.brightness=hi
+    }
     component ToolGlyph: Shape {
         id: glyphShape
         property string svg: ""
@@ -366,8 +377,9 @@ ApplicationWindow {
         width:Math.min(root.width-24,420);height:Math.min(root.height-2*root.safeMargin,480)
         x:Math.max(8,Math.min(root.width-width-8,dock.x));y:Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
         modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
+        background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ColumnLayout {
-            Label{text:"Tools";font.bold:true}
+            RowLayout{Layout.fillWidth:true;Label{text:"Tools";font.bold:true;Layout.fillWidth:true} ToolButton{text:"×";Accessible.name:"Close tools";onClicked:toolLibrary.close()}}
             TextField{placeholderText:"Search tools";Layout.fillWidth:true;onTextChanged:toolLibrary.query=text}
             ComboBox{model:root.groups();onActivated:root.toolGroup=currentText;Layout.fillWidth:true;Accessible.name:"Tool category"}
             ScrollView{
@@ -380,7 +392,7 @@ ApplicationWindow {
                             required property var modelData
                             Layout.fillWidth:true
                             IconButton{glyph:modelData.icon || "";label:modelData.label;onClicked:{toolLibrary.close();root.openTool(modelData)}}
-                            Button{flat:true;text:modelData.label;Layout.fillWidth:true;onClicked:{toolLibrary.close();root.openTool(modelData)}}
+                            Button{flat:true;text:modelData.label;Layout.fillWidth:true;onClicked:{toolLibrary.close();root.openTool(modelData)};contentItem:Label{text:parent.text;verticalAlignment:Text.AlignVCenter;elide:Text.ElideRight}}
                             ToolButton{text:root.pins.includes(modelData.id)?"−":"+";Accessible.name:(root.pins.includes(modelData.id)?"Unpin ":"Pin ")+modelData.label;onClicked:root.togglePin(modelData.id)}
                         }
                     }
@@ -458,7 +470,7 @@ ApplicationWindow {
                     id:moreSettings
                     objectName:"moreToolSettings"
                     text:"More settings";visible:!!variantMenu.tool.menu;Layout.fillWidth:true
-                    onClicked:{settings.fromOptions=true;settings.anchorBox=root.anchorRect(moreSettings);root.openSettings(variantMenu.tool)}
+                    onClicked:{settings.fromOptions=true;settings.anchorBox=root.popupRect(variantMenu);root.openSettings(variantMenu.tool)}
                 }
             }
         }
@@ -491,12 +503,16 @@ ApplicationWindow {
                 Repeater {
                     model: quickPopup.kind.choices || []
                     delegate: Button {
+                        id:presetButton
                         required property var modelData
+                        required property int index
+                        objectName:"preset-"+quickPopup.parameter.key+"-"+index
                         property var optionValue: quickPopup.kind.type==="number" ? modelData : modelData[1]
                         text: quickPopup.kind.type==="color" ? "" : quickPopup.kind.type==="number" ? (quickPopup.parameter.percentage ? Math.round(modelData*100)+"%" : String(modelData)) : modelData[0]
                         Accessible.name:quickPopup.kind.type==="color"?modelData[0]:text
                         implicitWidth:quickPopup.kind.type==="color"?44:implicitContentWidth+24
-                        background: Rectangle {radius:quickPopup.kind.type==="color"?22:8;color:quickPopup.kind.type==="color"?root.rgb(optionValue):(parent.highlighted?"#dbe8f4":"#eeeeee");border.width:parent.highlighted?3:1;border.color:parent.highlighted?"#27486c":"#c9ced4"}
+                        implicitHeight:44
+                        background: Rectangle {radius:quickPopup.kind.type==="color"?22:8;color:quickPopup.kind.type==="color"?root.rgb(presetButton.optionValue):(presetButton.highlighted?"#dbe8f4":"#eeeeee");border.width:presetButton.highlighted?3:1;border.color:presetButton.highlighted?"#27486c":"#c9ced4"}
                         highlighted: JSON.stringify(optionValue)===JSON.stringify(quickPopup.current)
                         onClicked: quickPopup.choose(optionValue)
                     }
@@ -509,10 +525,11 @@ ApplicationWindow {
                 Layout.fillWidth:true
                 text:"Custom color…"
                 onClicked:{
-                    advancedColor.anchorBox=root.anchorRect(customColorButton)
-                    let c=root.rgb(quickPopup.current)
-                    advancedColor.hue=Math.max(0,c.hsvHue);advancedColor.saturation=c.hsvSaturation;advancedColor.brightness=c.hsvValue
-                    advancedColor.open()
+                    advancedColor.anchorBox=root.popupRect(quickPopup)
+                    if(quickPopup.current && quickPopup.current.length===3){
+                        root.loadColor(quickPopup.current)
+                        advancedColor.open()
+                    }
                 }
             }
             Slider {
@@ -573,20 +590,42 @@ ApplicationWindow {
         onClosed:if(quickPopup.opened)quickPopup.contentItem.forceActiveFocus()
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ColumnLayout {
-            Rectangle{Layout.fillWidth:true;implicitHeight:48;radius:8;color:advancedColor.selected;border.color:"#c9ced4"}
-            Label{text:"Hue"}
-            Slider{Layout.fillWidth:true;from:0;to:1;value:advancedColor.hue;onMoved:advancedColor.hue=value}
-            Label{text:"Saturation"}
-            Slider{Layout.fillWidth:true;from:0;to:1;value:advancedColor.saturation;onMoved:advancedColor.saturation=value}
-            Label{text:"Brightness"}
-            Slider{Layout.fillWidth:true;from:0;to:1;value:advancedColor.brightness;onMoved:advancedColor.brightness=value}
+            Rectangle {
+                id:svPlane
+                Layout.fillWidth:true;implicitHeight:150;radius:8;clip:true
+                gradient:Gradient{orientation:Gradient.Horizontal;GradientStop{position:0;color:"white"} GradientStop{position:1;color:Qt.hsva(advancedColor.hue,1,1,1)}}
+                Rectangle{anchors.fill:parent;gradient:Gradient{GradientStop{position:0;color:"transparent"} GradientStop{position:1;color:"black"}}}
+                Rectangle{x:advancedColor.saturation*parent.width-width/2;y:(1-advancedColor.brightness)*parent.height-height/2;width:16;height:16;radius:8;color:"transparent";border.color:"white";border.width:2}
+                MouseArea{
+                    anchors.fill:parent
+                    function updateColor(px,py){advancedColor.saturation=Math.max(0,Math.min(1,px/width));advancedColor.brightness=1-Math.max(0,Math.min(1,py/height))}
+                    onPressed:mouse=>updateColor(mouse.x,mouse.y)
+                    onPositionChanged:mouse=>{if(pressed)updateColor(mouse.x,mouse.y)}
+                }
+            }
+            Slider {
+                id:hueControl
+                Layout.fillWidth:true;from:0;to:1;value:advancedColor.hue;onMoved:advancedColor.hue=value
+                Accessible.name:"Hue"
+                background:Rectangle {
+                    x:hueControl.leftPadding;y:hueControl.height/2-height/2;width:hueControl.availableWidth;height:14;radius:7
+                    gradient:Gradient{orientation:Gradient.Horizontal;GradientStop{position:0;color:"red"} GradientStop{position:1/6;color:"yellow"} GradientStop{position:2/6;color:"lime"} GradientStop{position:3/6;color:"cyan"} GradientStop{position:4/6;color:"blue"} GradientStop{position:5/6;color:"magenta"} GradientStop{position:1;color:"red"}}
+                }
+            }
+            RowLayout{
+                Layout.fillWidth:true
+                Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:root.rgb(quickPopup.current);border.color:"#c9ced4"}
+                Label{text:"→"}
+                Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:advancedColor.selected;border.color:"#c9ced4"}
+            }
             TextField{
                 Layout.fillWidth:true
+                objectName:"customHexField"
                 text:"#"+[advancedColor.selected.r,advancedColor.selected.g,advancedColor.selected.b].map(v=>Math.round(v*255).toString(16).padStart(2,"0")).join("")
                 Accessible.name:"Hex color"
                 onAccepted:if(/^#?[0-9a-fA-F]{6}$/.test(text)){
-                    let c=Qt.color(text.startsWith("#")?text:"#"+text)
-                    advancedColor.hue=Math.max(0,c.hsvHue);advancedColor.saturation=c.hsvSaturation;advancedColor.brightness=c.hsvValue
+                    let s=text.replace("#","")
+                    root.loadColor([parseInt(s.slice(0,2),16),parseInt(s.slice(2,4),16),parseInt(s.slice(4,6),16)])
                 }
             }
         }
@@ -794,11 +833,11 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Rectangle {
                                 width: 30; height: 30; radius: 4
-                                color: visible && Array.isArray(parameter.value) ? Qt.rgb(parameter.value[0]/255, parameter.value[1]/255, parameter.value[2]/255) : "transparent"
+                                color: visible ? root.rgb(parameter.value) : "transparent"
                             }
                             TextField {
                                 Layout.fillWidth: true
-                                text: Array.isArray(parameter.value) ? "#" + parameter.value.map(v => Number(v).toString(16).padStart(2,"0")).join("") : ""
+                                text: root.hex(parameter.value)
                                 placeholderText: "#RRGGBB"
                                 onAccepted: {
                                     if (/^#?[0-9a-fA-F]{6}$/.test(text)) {

@@ -3,6 +3,8 @@
 #include <QQmlError>
 #include <QLibraryInfo>
 #include <cstdio>
+#include <QEventLoop>
+#include <QTimer>
 
 // Nix/Qt logging filters may suppress qWarning. Preserve the actual QML
 // component error regardless of logging configuration.
@@ -69,8 +71,13 @@ int main(int argc,char **argv) {
             QDir().mkpath(artifacts);
             if(auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first())){
                 // Capture actual shell states, not just the primitive renderer.
+                // Process animation frames and the render loop before
+                // capture; processEvents alone does not advance transitions.
+                auto settle=[](){
+                    QEventLoop loop;QTimer::singleShot(350,&loop,&QEventLoop::quit);loop.exec();
+                };
                 auto capture=[&](const QString &name){
-                    QCoreApplication::processEvents();
+                    settle();
                     auto image=window->grabWindow();
                     if(image.isNull()||!image.save(artifacts+"/"+name+".png")){
                         std::fprintf(stderr,"Shell capture unavailable: %s\n",qPrintable(name));return false;
@@ -90,10 +97,13 @@ int main(int argc,char **argv) {
                     return findVisual(findVisual,window->contentItem(),key);
                 };
                 auto invoke=[&](const char *name,const char *method){
-                    QCoreApplication::processEvents();
+                    settle();
                     auto *item=findUi(name);
                     if(!item){std::fprintf(stderr,"Missing UI: %s\n",name);return false;}
-                    return QMetaObject::invokeMethod(item,method,Qt::DirectConnection);
+                    const bool ok=QMetaObject::invokeMethod(item,method,Qt::DirectConnection);
+                    settle();
+                    if(!ok)std::fprintf(stderr,"UI invocation failed: %s/%s\n",name,method);
+                    return ok;
                 };
                 auto visible=[&](const char *name){
                     auto *item=findUi(name);
@@ -106,10 +116,20 @@ int main(int argc,char **argv) {
                 if(!invoke("dockTool-phenix.ink.pen","pressAndHold")||!capture("qt-brush-options")||!visible("toolOptionsPopup"))return 8;
                 if(!invoke("option-color","clicked")||!capture("qt-layered-palette")||!visible("toolOptionsPopup")||!visible("quickSettingsPopup"))return 8;
                 if(!invoke("customColorButton","clicked")||!capture("qt-layered-custom-color")||!visible("toolOptionsPopup")||!visible("quickSettingsPopup")||!visible("advancedColorPopup"))return 8;
-                if(!invoke("advancedColorPopup","close")||!invoke("quickSettingsPopup","close")||!visible("toolOptionsPopup"))return 8;
+                if(!invoke("advancedColorPopup","close")||!visible("quickSettingsPopup")||!visible("toolOptionsPopup"))return 8;
+                auto value=[&](const QString &key){
+                    return canvas->menu("phenix.ink.pen").value("panel").toMap().value("values").toMap().value(key);
+                };
+                if(!invoke("preset-color-2","clicked")||value("color").toList()!=QVariantList{185,45,45}||!visible("toolOptionsPopup"))return 8;
+                if(!capture("qt-applied-color"))return 8;
                 if(!invoke("moreToolSettings","clicked")||!capture("qt-brush-settings")||!visible("toolOptionsPopup")||!invoke("toolSettingsPopup","close")||!invoke("toolOptionsPopup","close"))return 8;
-                if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("quickSettingsPopup","close"))return 8;
-                if(!invoke("quick-color","clicked")||!capture("qt-quick-color")||!invoke("quickSettingsPopup","close"))return 8;
+                if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("preset-width-6","clicked")||value("width").toDouble()!=12.)return 8;
+                if(!invoke("quick-opacity","clicked")||!capture("qt-quick-opacity")||!invoke("preset-opacity-2","clicked")||value("opacity").toDouble()!=0.5)return 8;
+                if(!canvas->shellParameterStroke()||!capture("qt-adjusted-stroke"))return 8;
+                if(!invoke("quick-color","clicked")||!capture("qt-quick-color")||!invoke("customColorButton","clicked"))return 8;
+                auto *hex=findUi("customHexField");
+                if(!hex||!hex->setProperty("text","#36965c")||!invoke("customHexField","accepted")||!invoke("advancedColorPopup","accept")||value("color").toList()!=QVariantList{54,150,92})return 8;
+                if(!invoke("quickSettingsPopup","close")||!capture("qt-applied-custom-color"))return 8;
                 window->resize(360,800);
                 if(!capture("qt-phone-shell"))return 8;
             }
