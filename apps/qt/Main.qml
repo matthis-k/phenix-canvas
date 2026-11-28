@@ -307,9 +307,20 @@ ApplicationWindow {
                     glyph: "M 3 3 L 10 3 L 10 10 L 3 10 Z M 14 3 L 21 3 L 21 10 L 14 10 Z M 3 14 L 10 14 L 10 21 L 3 21 Z M 14 14 L 21 14 L 21 21 L 14 21 Z"
                     onClicked: root.openLibrary()
                 }
+                IconButton {
+                    objectName:"compactSettingsToggle"
+                    visible:root.dockOpen
+                    label:root.compactSettings && !root.fullSettings?"Hide quick settings":"Show quick settings"
+                    glyph:"M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18 M 9 3 L 9 9 M 15 9 L 15 15 M 8 15 L 8 21"
+                    checked:root.compactSettings && !root.fullSettings
+                    focusPolicy:Qt.NoFocus
+                    Accessible.checkable:true
+                    Accessible.checked:checked
+                    onClicked:root.toggleCompactSettings()
+                }
                 ScrollView {
                     visible: root.dockOpen
-                    Layout.preferredWidth: root.sideDock?72:Math.min(Math.max(46,root.width-290),toolRow.implicitWidth)
+                    Layout.preferredWidth: root.sideDock?72:Math.min(Math.max(46,root.width-336),toolRow.implicitWidth)
                     Layout.preferredHeight: root.sideDock?Math.min(toolRow.implicitHeight,Math.max(46,root.height-2*root.safeMargin-352)):46
                     clip: true
                     ScrollBar.vertical.policy:root.sideDock?ScrollBar.AsNeeded:ScrollBar.AlwaysOff
@@ -355,13 +366,17 @@ ApplicationWindow {
                 IconButton {visible:root.dockOpen && root.width>=400;label:"Undo";glyph:"M 9 5 L 3 11 L 9 17 M 3 11 L 14 11 C 19 11 21 14 21 19";onClicked:{canvas.undo();canvas.forceActiveFocus()}}
                 IconButton {visible:root.dockOpen && root.width>=400;label:"Redo";glyph:"M 15 5 L 21 11 L 15 17 M 21 11 L 10 11 C 5 11 3 14 3 19";onClicked:{canvas.redo();canvas.forceActiveFocus()}}
             }
-            ScrollView {
+            GridLayout {
                 id:compactPanel
                 objectName:"compactSettingsPanel"
-                visible: root.dockOpen && root.compactSettings && !root.fullSettings && (root.quickParameters.length>0 || root.pendingActions.length>0)
+                visible: root.dockOpen && root.compactSettings && !root.fullSettings && (root.quickParameters.length>0 || root.pendingActions.length>0 || canvas.tools.some(t=>t.id===canvas.tool && t.menu))
                 Layout.alignment:Qt.AlignTop
-                Layout.preferredWidth:root.sideDock?104:Math.min(root.width-28,quickRow.implicitWidth)
-                Layout.preferredHeight: visible ? (root.sideDock?Math.min(quickRow.implicitHeight,Math.max(90,root.height-2*root.safeMargin-80)):44) : 0
+                columns:root.sideDock?1:2
+                columnSpacing:2;rowSpacing:2
+                Layout.preferredWidth:root.sideDock?104:Math.min(root.width-28,quickRow.implicitWidth+48)
+                ScrollView {
+                Layout.preferredWidth:root.sideDock?104:Math.min(Math.max(0,root.width-76),quickRow.implicitWidth)
+                Layout.preferredHeight: root.sideDock?Math.min(quickRow.implicitHeight,Math.max(0,root.height-2*root.safeMargin-80)):44
                 clip: true
                 ScrollBar.vertical.policy:root.sideDock?ScrollBar.AsNeeded:ScrollBar.AlwaysOff
                 ScrollBar.horizontal.policy:root.sideDock?ScrollBar.AlwaysOff:ScrollBar.AsNeeded
@@ -457,31 +472,13 @@ ApplicationWindow {
                         }
                     }
                 }
-            }
-            RowLayout {
-                objectName:"settingsModeControls"
-                visible:root.dockOpen && canvas.tools.some(t=>t.id===canvas.tool && t.menu)
-                Layout.columnSpan:root.sideDock?2:1
-                Layout.alignment:Qt.AlignLeft
-                spacing:4
-                IconButton {
-                    objectName:"compactSettingsToggle"
-                    label:root.compactSettings && !root.fullSettings?"Hide quick settings":"Show quick settings"
-                    glyph:"M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18 M 9 3 L 9 9 M 15 9 L 15 15 M 8 15 L 8 21"
-                    checked:root.compactSettings && !root.fullSettings
-                    focusPolicy:Qt.NoFocus
-                    Accessible.checkable:true
-                    Accessible.checked:checked
-                    onClicked:root.toggleCompactSettings()
-                }
                 IconButton {
                     objectName:"fullSettingsToggle"
-                    label:root.fullSettings?"Close full settings":"Open full settings"
-                    glyph:"M 4 4 L 20 4 L 20 20 L 4 20 Z M 10 4 L 10 20 M 13 8 L 17 8 M 13 12 L 17 12 M 13 16 L 17 16"
-                    checked:root.fullSettings
+                    visible:canvas.tools.some(t=>t.id===canvas.tool && t.menu)
+                    label:"Expand tool settings"
+                    glyph:root.sideDock?"M 9 5 L 16 12 L 9 19 M 3 5 L 10 12 L 3 19":"M 5 15 L 12 8 L 19 15 M 5 21 L 12 14 L 19 21"
+                    Layout.alignment:root.sideDock?Qt.AlignRight:Qt.AlignVCenter
                     focusPolicy:Qt.NoFocus
-                    Accessible.checkable:true
-                    Accessible.checked:checked
                     onClicked:root.toggleFullSettings()
                 }
             }
@@ -1043,7 +1040,25 @@ ApplicationWindow {
         y:root.popupY(fromOptions?anchorBox:root.anchorRect(dock),width,height,fromOptions||root.sideDock)
         width: Math.min(root.width-24, 440)
         title: menuData.title || "Tool settings"
-        standardButtons: Dialog.Close
+        standardButtons: dockMode ? Dialog.NoButton : Dialog.Close
+        header: RowLayout {
+            spacing:4
+            Label {
+                text:settings.title
+                font.bold:true
+                Layout.leftMargin:12
+                Layout.fillWidth:true
+                elide:Text.ElideRight
+            }
+            IconButton {
+                objectName:"collapseFullSettings"
+                visible:settings.dockMode
+                label:"Collapse to quick settings"
+                glyph:root.sideDock?"M 15 5 L 8 12 L 15 19 M 21 5 L 14 12 L 21 19":"M 5 3 L 12 10 L 19 3 M 5 9 L 12 16 L 19 9"
+                focusPolicy:Qt.NoFocus
+                onClicked:settings.close()
+            }
+        }
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ScrollView {
             implicitHeight: Math.min(420, Math.max(80,root.height-2*root.safeMargin-128),settingsBody.implicitHeight)

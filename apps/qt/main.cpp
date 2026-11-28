@@ -159,7 +159,7 @@ int main(int argc,char **argv) {
                 if(!invoke("fullSettingsToggle","clicked")||!visible("toolSettingsPopup")||
                    visible("compactSettingsPanel")||!canvas->isEnabled()||!canvas->secondaryInputExclusion()||
                    !capture("qt-tablet-full-settings"))return 8;
-                if(!invoke("fullSettingsToggle","clicked")||visible("toolSettingsPopup")||
+                if(!invoke("collapseFullSettings","clicked")||visible("toolSettingsPopup")||
                    !visible("compactSettingsPanel")||canvas->secondaryInputExclusion())return 8;
                 window->resize(360,800);
                 if(!capture("qt-phone-shell"))return 8;
