@@ -158,9 +158,14 @@ adb exec-out screencap -p > qt-android-tablet-compact-settings.png
 activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)"
 adb shell am force-stop "$pkg"
 if adb shell am start -n "$activity" --es applicationArguments "--software-scenegraph"; then
-    sleep 4
-    adb exec-out screencap -p > qt-android-software-diagnostic.png
-    adb logcat -d | grep -F "Canvas diagnostic: software scenegraph requested" || echo "Software backend request not confirmed"
+    if wait_for_canvas; then
+        sleep 2
+        adb exec-out screencap -p > qt-android-software-diagnostic.png
+        adb logcat -d | grep -F "Canvas diagnostic: software scenegraph requested" || echo "Software backend request not confirmed"
+    else
+        adb exec-out screencap -p > qt-android-software-not-ready.png
+        echo "::warning::Software diagnostic did not initialize a drawing surface; no valid comparison"
+    fi
 fi
 rm -f "$tmp"
 if adb logcat -d -b crash | grep -Fq "Process: $pkg"; then

@@ -168,6 +168,16 @@ int main(int argc,char **argv) {
                     return ok;
                 };
                 if(!checkSettingsWidth("tablet 1280"))return 8;
+                auto *opacityLabel=findUi("full-value-opacity");
+                if(!opacityLabel||opacityLabel->property("text").toString()!="75%")return 8;
+                if(!invoke("full-swatch-color-3","clicked")||!checkValue("color",QVariantList{36,107,93})||!visible("toolSettingsPopup"))return 8;
+                if(!invoke("full-value-opacity","clicked")||!visible("quickSettingsPopup")||
+                   !visible("toolSettingsPopup")||!capture("qt-full-opacity-popup")||
+                   !invoke("preset-opacity-2","clicked")||!checkValue("opacity",0.5)||!visible("toolSettingsPopup"))return 8;
+                if(!invoke("full-palette-color","clicked")||!visible("quickSettingsPopup")||
+                   !visible("toolSettingsPopup")||!capture("qt-full-color-palette")||
+                   !invoke("preset-color-2","clicked")||!checkValue("color",QVariantList{185,45,45})||!visible("toolSettingsPopup"))return 8;
+                if(!capture("qt-full-settings-applied"))return 8;
                 window->resize(1920,1080);
                 settle();
                 if(!checkSettingsWidth("desktop 1920")||!capture("qt-desktop-full-settings-bounded"))return 8;

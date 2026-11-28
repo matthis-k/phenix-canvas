@@ -114,13 +114,14 @@ ApplicationWindow {
         variantMenu.menuData=canvas.menu(t.id)
         variantMenu.open()
     }
-    function openParameter(id,p,anchor,fromOptions) {
+    function openParameter(id,p,anchor,fromOptions,fromSettings) {
         quickPopup.toolId=id
         quickPopup.parameter=p
         quickPopup.menuData=canvas.menu(id)
-        quickPopup.anchorBox=fromOptions?popupRect(variantMenu):anchorRect(dock)
-        quickPopup.originX=anchorRect(anchor).x
+        quickPopup.anchorBox=fromSettings?popupRect(settings):fromOptions?popupRect(variantMenu):anchorRect(dock)
+        quickPopup.originX=fromSettings?settings.x:anchorRect(anchor).x
         quickPopup.fromOptions=fromOptions
+        quickPopup.fromSettings=!!fromSettings
         quickPopup.open()
     }
     function applyParameter(id,key,value) {
@@ -737,20 +738,21 @@ ApplicationWindow {
         property var menuData:({})
         property rect anchorBox:Qt.rect(0,0,0,0)
         property bool fromOptions:false
+        property bool fromSettings:false
         property real originX:0
         property var current: menuData.panel && parameter.key ? menuData.panel.values[parameter.key] : null
         property var kind: parameter.kind || ({})
         function choose(v) { if(root.applyParameter(toolId,parameter.key,v))close() }
-        modal:false;focus:true;z:30
+        modal:false;focus:true;z:35
         closePolicy:advancedColor.visible?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
-        x:(fromOptions||root.sideDock)?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
-        y:root.popupY(anchorBox,width,height,fromOptions||root.sideDock)
+        x:(fromSettings||fromOptions||root.sideDock)?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
+        y:root.popupY(anchorBox,width,height,fromSettings||fromOptions||root.sideDock)
         width: Math.min(root.width-24,360)
         title: parameter.label || "Quick setting"
         standardButtons: Dialog.Close
         // Numeric brush adjustments show a visual sample while the draft
         // moves. Commit only when a preset or Apply is chosen.
-        onClosed: {advancedColor.close();if(variantMenu.opened)variantMenu.contentItem.forceActiveFocus();else canvas.forceActiveFocus()}
+        onClosed: {advancedColor.close();if(fromSettings && settings.opened && !settings.dockMode)settings.contentItem.forceActiveFocus();else if(variantMenu.opened)variantMenu.contentItem.forceActiveFocus();else canvas.forceActiveFocus();fromSettings=false}
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem: ColumnLayout {
             Rectangle {
@@ -1062,7 +1064,7 @@ ApplicationWindow {
         property string toolId
         property var menuData: ({})
         function applyParameter(key, value) {
-            if (canvas.setParameter(toolId,key,value))
+            if (root.applyParameter(toolId,key,value))
                 menuData = canvas.menu(toolId)
         }
         function applyAction(action) {
@@ -1070,7 +1072,7 @@ ApplicationWindow {
                 menuData = canvas.menu(toolId)
         }
         modal:false;focus:!dockMode;z:30
-        closePolicy:dockMode?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
+        closePolicy:dockMode||(quickPopup.visible&&quickPopup.fromSettings)?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         x:root.popupX(fromOptions?anchorBox:root.anchorRect(dock),width,height,fromOptions||root.sideDock)
         y:root.popupY(fromOptions?anchorBox:root.anchorRect(dock),width,height,fromOptions||root.sideDock)
         // A local inspector, never a stretching pane. The viewport cap
@@ -1131,7 +1133,14 @@ ApplicationWindow {
                         property var value: settings.menuData.panel.values[modelData.key]
                         property var kind: modelData.kind
                         Layout.fillWidth: true
-                        Label { text: parameter.modelData.label; Layout.fillWidth: true; wrapMode:Text.WordWrap }
+                        spacing:2
+                        Label {
+                            text:parameter.modelData.label
+                            Layout.fillWidth:true
+                            wrapMode:Text.WordWrap
+                            font.weight:Font.Medium
+                            color:"#293747"
+                        }
                         ComboBox {
                             Layout.fillWidth: true
                             visible: parameter.kind.type === "choice"
@@ -1143,49 +1152,82 @@ ApplicationWindow {
                             onActivated: settings.applyParameter(parameter.modelData.key, parameter.kind.choices[currentIndex][1])
                         }
                         RowLayout {
-                            visible: parameter.kind.type === "number"
-                            Layout.fillWidth: true
+                            visible:parameter.kind.type==="number"
+                            Layout.fillWidth:true
                             Slider {
-                                id: numeric
-                                Layout.fillWidth: true
-                                from: parameter.kind.min ?? 0
-                                to: parameter.kind.max ?? 1
-                                stepSize: parameter.modelData.integer ? 1 : 0
-                                value: Number(parameter.value) || 0
-                                onMoved: numericField.text = value.toFixed(parameter.modelData.integer ? 0 : 3)
-                                onPressedChanged: if (!pressed && visible && Math.abs(value - Number(parameter.value)) > 0.000001)
-                                    settings.applyParameter(parameter.modelData.key, value)
-                            }
-                            TextField {
-                                id: numericField
-                                Layout.preferredWidth: 76
-                                Layout.minimumWidth: 60
-                                text: Number(parameter.value).toString()
-                                inputMethodHints: Qt.ImhFormattedNumbersOnly
-                                onAccepted: {
-                                    let v = Number(text)
-                                    if (Number.isFinite(v) && v >= numeric.from && v <= numeric.to)
-                                        settings.applyParameter(parameter.modelData.key, parameter.modelData.integer ? Math.round(v) : v)
+                                id:numeric
+                                objectName:"full-slider-"+parameter.modelData.key
+                                Layout.fillWidth:true
+                                Layout.minimumWidth:60
+                                focusPolicy:Qt.NoFocus
+                                Accessible.name:parameter.modelData.label
+                                property real lo:Number(parameter.kind.min ?? 0)
+                                property real hi:Number(parameter.kind.max ?? 1)
+                                property bool logarithmic:!!parameter.modelData.logarithmic && lo>0 && hi>lo
+                                function actual(t) {
+                                    let v=logarithmic?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
+                                    return parameter.modelData.integer?Math.round(v):v
                                 }
+                                function normalized(v) {
+                                    return hi<=lo?0:Math.max(0,Math.min(1,logarithmic?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)))
+                                }
+                                from:0;to:1
+                                enabled:hi>lo
+                                value:normalized(Number(parameter.value)||0)
+                                function commitValue(){settings.applyParameter(parameter.modelData.key,actual(value))}
+                                onMoved:if(!pressed)commitValue()
+                                onPressedChanged:if(!pressed&&visible&&Math.abs(actual(value)-Number(parameter.value))>0.000001)commitValue()
+                            }
+                            Button {
+                                id:fullValue
+                                objectName:"full-value-"+parameter.modelData.key
+                                focusPolicy:Qt.NoFocus
+                                Layout.preferredWidth:68
+                                Layout.minimumHeight:44
+                                property real shownValue:numeric.pressed?numeric.actual(numeric.value):Number(parameter.value)||0
+                                text:parameter.modelData.percentage?Math.round(shownValue*100)+"%":String(Number(shownValue.toPrecision(3)))
+                                Accessible.name:parameter.modelData.label+": "+text
+                                contentItem:Label{text:fullValue.text;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;color:"#293747";font.weight:Font.Medium}
+                                background:Rectangle{radius:8;color:fullValue.down?"#dbe8f4":"#eff3f7"}
+                                onClicked:root.openParameter(settings.toolId,parameter.modelData,fullValue,false,true)
                             }
                         }
-                        RowLayout {
-                            visible: parameter.kind.type === "color"
-                            Layout.fillWidth: true
-                            Rectangle {
-                                width: 30; height: 30; radius: 4
-                                color: visible ? root.rgb(parameter.value) : "transparent"
-                            }
-                            TextField {
-                                Layout.fillWidth: true
-                                text: root.hex(parameter.value)
-                                placeholderText: "#RRGGBB"
-                                onAccepted: {
-                                    if (/^#?[0-9a-fA-F]{6}$/.test(text)) {
-                                        let v = text.replace("#","")
-                                        settings.applyParameter(parameter.modelData.key, [parseInt(v.slice(0,2),16),parseInt(v.slice(2,4),16),parseInt(v.slice(4,6),16)])
+                        Flow {
+                            visible:parameter.kind.type==="color"
+                            Layout.fillWidth:true
+                            spacing:3
+                            Repeater {
+                                model:parameter.kind.type==="color"?(parameter.kind.choices||[]).slice(0,4):[]
+                                delegate:ToolButton {
+                                    id:fullSwatch
+                                    required property var modelData
+                                    required property int index
+                                    objectName:"full-swatch-"+parameter.modelData.key+"-"+index
+                                    width:44;height:44;focusPolicy:Qt.NoFocus
+                                    Accessible.name:modelData[0]
+                                    property bool selected:root.hex(modelData[1])===root.hex(parameter.value)
+                                    background:Rectangle {
+                                        anchors.centerIn:parent;width:32;height:32;radius:16
+                                        color:root.rgb(fullSwatch.modelData[1])
+                                        border.color:fullSwatch.selected?"#27486c":"#c9ced4"
+                                        border.width:fullSwatch.selected?3:1
                                     }
+                                    contentItem:Label {
+                                        text:fullSwatch.selected?"✓":""
+                                        horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+                                        color:Number(fullSwatch.modelData[1][0])+Number(fullSwatch.modelData[1][1])+Number(fullSwatch.modelData[1][2])>480?"#182433":"white"
+                                        font.pixelSize:18
+                                    }
+                                    onClicked:settings.applyParameter(parameter.modelData.key,modelData[1])
                                 }
+                            }
+                            IconButton {
+                                id:fullPalette
+                                objectName:"full-palette-"+parameter.modelData.key
+                                glyph:"M 12 4 L 12 20 M 4 12 L 20 12"
+                                label:"More colors"
+                                focusPolicy:Qt.NoFocus
+                                onClicked:root.openParameter(settings.toolId,parameter.modelData,fullPalette,false,true)
                             }
                         }
                     }
