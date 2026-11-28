@@ -150,6 +150,17 @@ int main(int argc,char **argv) {
                 if(!direct||!direct->setProperty("value",(.75-.01)/(.99))||!invoke("direct-opacity","moved")||std::abs(value("opacity").toDouble()-.75)>0.00001)return 8;
                 if(!invoke("direct-color-2","clicked")||!checkValue("color",QVariantList{185,45,45}))return 8;
                 if(!canvas->shellDeferredParameter()||!capture("qt-tablet-direct-adjustments"))return 8;
+                auto *dock=findUi("floatingDock");
+                if(!dock||!visible("compactSettingsPanel"))return 8;
+                const double compactWidth=dock->property("width").toDouble();
+                if(!invoke("compactSettingsToggle","clicked")||visible("compactSettingsPanel")||
+                   dock->property("width").toDouble()>=compactWidth||!capture("qt-tablet-tools-only"))return 8;
+                if(!invoke("compactSettingsToggle","clicked")||!visible("compactSettingsPanel"))return 8;
+                if(!invoke("fullSettingsToggle","clicked")||!visible("toolSettingsPopup")||
+                   visible("compactSettingsPanel")||!canvas->isEnabled()||!canvas->secondaryInputExclusion()||
+                   !capture("qt-tablet-full-settings"))return 8;
+                if(!invoke("fullSettingsToggle","clicked")||visible("toolSettingsPopup")||
+                   !visible("compactSettingsPanel")||canvas->secondaryInputExclusion())return 8;
                 window->resize(360,800);
                 if(!capture("qt-phone-shell"))return 8;
             }

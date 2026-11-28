@@ -138,6 +138,7 @@ class CanvasItem : public QQuickPaintedItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(CanvasSurface)
     Q_PROPERTY(QQuickItem* inputExclusion READ inputExclusion WRITE setInputExclusion)
+    Q_PROPERTY(QQuickItem* secondaryInputExclusion READ secondaryInputExclusion WRITE setSecondaryInputExclusion)
     Q_PROPERTY(QVariantList tools READ tools NOTIFY toolsChanged)
     Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged)
     Q_PROPERTY(QVariantMap interaction READ interaction NOTIFY interactionChanged)
@@ -180,6 +181,8 @@ public:
     }
     QQuickItem *inputExclusion() const {return m_inputExclusion.data();}
     void setInputExclusion(QQuickItem *item){m_inputExclusion=item;}
+    QQuickItem *secondaryInputExclusion() const {return m_secondaryInputExclusion.data();}
+    void setSecondaryInputExclusion(QQuickItem *item){m_secondaryInputExclusion=item;}
     QVariantList tools() const { return m_tools; }
     QString tool() const { return m_tool; }
     QVariantMap interaction() const { return m_interaction; }
@@ -1727,7 +1730,10 @@ protected:
     }
 private:
     bool overInputExclusion(QPointF scene) const {
-        return m_inputExclusion&&m_inputExclusion->isVisible()&&m_inputExclusion->contains(m_inputExclusion->mapFromScene(scene));
+        const auto hit=[scene](const QPointer<QQuickItem> &item){
+            return item&&item->isVisible()&&item->contains(item->mapFromScene(scene));
+        };
+        return hit(m_inputExclusion)||hit(m_secondaryInputExclusion);
     }
     bool smokeFailure(const char *stage,const QString &detail) { std::fprintf(stderr,"Canvas smoke failed: %s %s\n",stage,qPrintable(detail)); return false; }
     static QString mouseSignal(Qt::MouseButton button) {
@@ -2594,7 +2600,7 @@ private:
     qint64 m_pointerDeviceId=0;
     bool m_touchContacts=false,m_touchBlocked=false;
     QPointer<QQuickWindow> m_window;
-    QPointer<QQuickItem> m_inputExclusion;
+    QPointer<QQuickItem> m_inputExclusion,m_secondaryInputExclusion;
     QVariantList m_tools;
     QString m_tool, m_gestureTool, m_error;
     QVariantMap m_interaction;
