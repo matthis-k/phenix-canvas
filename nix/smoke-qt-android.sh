@@ -3,13 +3,15 @@ set -Eeuo pipefail
 set -x
 pkg=dev.phenix.canvas.qtpreview
 trap 'adb logcat -d -b crash; adb logcat -d -t 1000 | tail -200; adb exec-out screencap -p > qt-android-failure.png' ERR
-# Tablet-only target: 2560x1600 physical pixels, 320dpi, i.e.
-# 1280x800 density-independent pixels in landscape. Use portrait-native
-# dimensions and rotate, rather than a stretched phone screenshot.
-adb shell wm size 1600x2560
-adb shell wm density 320
-adb shell settings put system accelerometer_rotation 0
-adb shell settings put system user_rotation 1
+# Tablet-only target: 1920x1200 physical pixels at 240dpi, i.e.
+# the same 1280x800 logical viewport. The phone AVD capped the previous
+# 2560-pixel override at 1920; keep both dimensions within that limit.
+adb shell wm size 1200x1920
+adb shell wm density 240
+# Use WindowManager's rotation commands rather than just writing settings.
+# Ignore app orientation requests for this landscape-only test fixture.
+adb shell wm fixed-to-user-rotation enabled
+adb shell wm user-rotation lock 1
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install "${1:?APK path required}"
 adb shell am wait-for-broadcast-idle
@@ -23,15 +25,23 @@ for attempt in {1..30}; do
 done
 adb shell pidof "$pkg"
 adb shell dumpsys window displays | grep "mCurrentFocus=.*$pkg"
-sleep 3
-adb exec-out screencap -p > qt-android-start.png
+# Wait for the real rotated framebuffer, not merely an active window.
+for attempt in {1..15}; do
+    adb exec-out screencap -p > qt-android-start.png
+    if python3 -c 'import struct,sys; f=open(sys.argv[1],"rb"); h=f.read(24); sys.exit(0 if len(h)==24 and struct.unpack(">II",h[16:24])==(1920,1200) else 1)' qt-android-start.png; then
+        break
+    fi
+    sleep 1
+done
+adb shell wm user-rotation
+adb shell wm size
 python3 - <<'PY'
 import struct
 with open("qt-android-start.png","rb") as f:
     header=f.read(24)
 assert header[:8]==b"\x89PNG\r\n\x1a\n"
 w,h=struct.unpack(">II",header[16:24])
-assert (w,h)==(2560,1600), ("Expected landscape tablet framebuffer",w,h)
+assert (w,h)==(1920,1200), ("Expected landscape tablet framebuffer",w,h)
 print("Tablet verification framebuffer:",w,h)
 PY
 adb shell wm size
