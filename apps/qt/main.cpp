@@ -77,16 +77,37 @@ int main(int argc,char **argv) {
                     }
                     return true;
                 };
+                // Repeater delegates are visual children, not necessarily
+                // QObject descendants of the window.
+                auto findVisual=[&](auto &&self,QQuickItem *item,const QString &name)->QObject*{
+                    if(item->objectName()==name)return item;
+                    for(auto *child:item->childItems())if(auto *found=self(self,child,name))return found;
+                    return nullptr;
+                };
+                auto findUi=[&](const char *name)->QObject*{
+                    const auto key=QString::fromUtf8(name);
+                    if(auto *found=window->findChild<QObject *>(key))return found;
+                    return findVisual(findVisual,window->contentItem(),key);
+                };
                 auto invoke=[&](const char *name,const char *method){
-                    auto *item=window->findChild<QObject *>(QString::fromUtf8(name));
+                    QCoreApplication::processEvents();
+                    auto *item=findUi(name);
                     if(!item){std::fprintf(stderr,"Missing UI: %s\n",name);return false;}
                     return QMetaObject::invokeMethod(item,method,Qt::DirectConnection);
+                };
+                auto visible=[&](const char *name){
+                    auto *item=findUi(name);
+                    return item&&item->property("visible").toBool();
                 };
                 window->resize(1280,800);
                 if(!capture("qt-material-shell"))return 8;
                 if(!invoke("allToolsButton","clicked")||!capture("qt-tool-library")||!invoke("toolLibraryPopup","close"))return 8;
                 canvas->setTool("phenix.ink.pen");
-                if(!invoke("dockTool-phenix.ink.pen","clicked")||!capture("qt-brush-settings")||!invoke("toolSettingsPopup","close"))return 8;
+                if(!invoke("dockTool-phenix.ink.pen","pressAndHold")||!capture("qt-brush-options")||!visible("toolOptionsPopup"))return 8;
+                if(!invoke("option-color","clicked")||!capture("qt-layered-palette")||!visible("toolOptionsPopup")||!visible("quickSettingsPopup"))return 8;
+                if(!invoke("customColorButton","clicked")||!capture("qt-layered-custom-color")||!visible("toolOptionsPopup")||!visible("quickSettingsPopup")||!visible("advancedColorPopup"))return 8;
+                if(!invoke("advancedColorPopup","close")||!invoke("quickSettingsPopup","close")||!visible("toolOptionsPopup"))return 8;
+                if(!invoke("moreToolSettings","clicked")||!capture("qt-brush-settings")||!visible("toolOptionsPopup")||!invoke("toolSettingsPopup","close")||!invoke("toolOptionsPopup","close"))return 8;
                 if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("quickSettingsPopup","close"))return 8;
                 if(!invoke("quick-color","clicked")||!capture("qt-quick-color")||!invoke("quickSettingsPopup","close"))return 8;
                 window->resize(360,800);
