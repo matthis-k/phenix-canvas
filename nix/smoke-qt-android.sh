@@ -106,7 +106,7 @@ PY
 # Query accessible geometry instead of assuming the desktop/phone layout.
 adb shell uiautomator dump /sdcard/canvas-ui.xml
 adb pull /sdcard/canvas-ui.xml /tmp/canvas-ui.xml
-read -r fx fy x1 y1 x2 y2 < <(python3 - <<'PY'
+geometry="$(python3 - <<'PY'
 import xml.etree.ElementTree as ET,re
 nodes=list(ET.parse("/tmp/canvas-ui.xml").iter("node"))
 def bounds(name):
@@ -119,12 +119,16 @@ def bounds(name):
 # Undo/redo must remain fully reachable above the Android taskbar.
 for name in ("Undo","Redo"):
     x,y,r,b=bounds(name)
-    assert b<=1200-96 and b-y>=72 and r-x>=72, ("Dock action clipped by system bars",name,(x,y,r,b))
+    assert b<=1200-96, ("Dock action clipped by system bars",name,(x,y,r,b))
+    # Accessibility reports integer physical edges; allow one pixel of
+    # rounding. Desktop separately asserts the actual 48dp item size.
+    assert b-y>=71 and r-x>=71, ("Dock touch target too small",name,(x,y,r,b))
 a,b,c,d=bounds("Finger drawing")
 l,t,r,bt=bounds("Drawing surface")
 print((a+c)//2,(b+d)//2,l+(r-l)//4,t+(bt-t)//4,l+(r-l)*3//4,t+(bt-t)//2)
 PY
-)
+)"
+read -r fx fy x1 y1 x2 y2 <<< "$geometry"
 check_strokes() {
     adb exec-out run-as "$pkg" cat "$file" > "$tmp"
     python3 - "$tmp" "$1" <<'PY'

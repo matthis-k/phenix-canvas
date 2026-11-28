@@ -414,26 +414,20 @@ ApplicationWindow {
                                     onClicked: root.openTool(toolSlot.modelData,dockToolButton)
                                     onPressAndHold: root.openToolOptions(toolSlot.modelData,dockToolButton)
                                 }
-                                ToolButton {
-                                    visible: root.related(toolSlot.modelData).length>1
-                                    implicitWidth:root.touchTarget;implicitHeight:root.touchTarget
-                                    contentItem:Item {
-                                        ToolGlyph {anchors.centerIn:parent;svg:"M 7 10 L 12 15 L 17 10"}
-                                    }
-                                    Accessible.name: "Choose "+toolSlot.modelData.label+" variant"
+                                IconButton {
+                                    visible:root.related(toolSlot.modelData).length>1
+                                    glyph:"M 7 10 L 12 15 L 17 10"
+                                    label:"Choose "+toolSlot.modelData.label+" variant"
                                     onClicked: root.openToolOptions(toolSlot.modelData,dockToolButton)
                                 }
                             }
                         }
                     }
                 }
-                ToolButton {
-                    visible:root.dockOpen;objectName:"fingerDrawButton";text:"";checkable:true;checked:canvas.fingerDraw
-                    contentItem:Item {
-                        ToolGlyph {anchors.centerIn:parent;svg:"M 7 12 L 7 5 C 7 3 10 3 10 5 L 10 10 L 10 3 C 10 1 13 1 13 3 L 13 10 L 13 4 C 13 2 16 2 16 4 L 16 11 L 16 7 C 16 5 19 5 19 7 L 19 15 C 19 21 15 22 12 22 C 8 22 6 19 4 16 L 2 13 C 1 11 3 9 5 10 Z"}
-                    }
-                    implicitWidth:root.touchTarget;implicitHeight:root.touchTarget
-                    Accessible.name:"Finger drawing";Accessible.role:Accessible.CheckBox;Accessible.checkable:true;Accessible.checked:checked
+                IconButton {
+                    visible:root.dockOpen;objectName:"fingerDrawButton";checkable:true;checked:canvas.fingerDraw
+                    glyph:"M 7 12 L 7 5 C 7 3 10 3 10 5 L 10 10 L 10 3 C 10 1 13 1 13 3 L 13 10 L 13 4 C 13 2 16 2 16 4 L 16 11 L 16 7 C 16 5 19 5 19 7 L 19 15 C 19 21 15 22 12 22 C 8 22 6 19 4 16 L 2 13 C 1 11 3 9 5 10 Z"
+                    label:"Finger drawing";Accessible.role:Accessible.CheckBox
                     onClicked:{canvas.fingerDraw=checked;canvas.forceActiveFocus()}
                 }
                 IconButton {visible:root.dockOpen && root.width>=400;label:"Undo";glyph:"M 9 5 L 3 11 L 9 17 M 3 11 L 14 11 C 19 11 21 14 21 19";onClicked:{canvas.undo();canvas.forceActiveFocus()}}
@@ -732,21 +726,14 @@ ApplicationWindow {
                                 }
                                 onClicked:{toolLibrary.close();root.openTool(toolTile.modelData)}
                             }
-                            ToolButton {
+                            IconButton {
                                 anchors.top:parent.top;anchors.right:parent.right
-                                width:root.touchTarget;height:root.touchTarget;padding:8
+                                width:root.touchTarget;height:root.touchTarget
                                 id:tilePin
                                 property bool pinned:root.pins.includes(toolTile.modelData.id)
-                                Accessible.name:(pinned?"Unpin ":"Pin ")+toolTile.modelData.label
-                                Accessible.checkable:true
-                                Accessible.checked:pinned
-                                contentItem:Item {
-                                    ToolGlyph {
-                                        anchors.centerIn:parent
-                                        svg:tilePin.pinned?"M 8 4 L 16 4 L 15 10 L 19 14 L 5 14 L 9 10 Z M 12 14 L 12 21":"M 12 5 L 12 19 M 5 12 L 19 12"
-                                    }
-                                }
-                                background:Rectangle{radius:10;color:tilePin.pinned?root.uiSelected:tilePin.down?"#e3e8ee":"transparent"}
+                                label:(pinned?"Unpin ":"Pin ")+toolTile.modelData.label
+                                checked:pinned
+                                glyph:pinned?"M 8 4 L 16 4 L 15 10 L 19 14 L 5 14 L 9 10 Z M 12 14 L 12 21":"M 12 5 L 12 19 M 5 12 L 19 12"
                                 onClicked:root.togglePin(toolTile.modelData.id)
                             }
                         }
@@ -1043,7 +1030,7 @@ ApplicationWindow {
             RowLayout{
                 Layout.fillWidth:true
                 Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:root.rgb(quickPopup.current);border.color:"#c9ced4"}
-                Label{text:"→"}
+                ToolGlyph{svg:"M 4 12 L 20 12 M 14 6 L 20 12 L 14 18"}
                 Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:advancedColor.selected;border.color:"#c9ced4"}
             }
             TextField{
@@ -1427,18 +1414,18 @@ ApplicationWindow {
                         }
                         RowLayout {
                             Layout.fillWidth: true
-                            Button {
-                                text: "↑"
-                                visible: !!settings.menuData.rows_panel.reorder
-                                enabled: row.index>0
-                                Accessible.name: "Move up"
+                            IconButton {
+                                glyph:"M 12 20 L 12 4 M 6 10 L 12 4 L 18 10"
+                                visible:!!settings.menuData.rows_panel.reorder
+                                enabled:row.index>0
+                                label:"Move up"
                                 onClicked: row.reorderTo(settings.menuData.rows_panel.rows[row.index-1])
                             }
-                            Button {
-                                text: "↓"
-                                visible: !!settings.menuData.rows_panel.reorder
-                                enabled: row.index+1<settings.menuData.rows_panel.rows.length
-                                Accessible.name: "Move down"
+                            IconButton {
+                                glyph:"M 12 4 L 12 20 M 6 14 L 12 20 L 18 14"
+                                visible:!!settings.menuData.rows_panel.reorder
+                                enabled:row.index+1<settings.menuData.rows_panel.rows.length
+                                label:"Move down"
                                 onClicked: row.reorderTo(settings.menuData.rows_panel.rows[row.index+1])
                             }
                         }
