@@ -25,6 +25,28 @@ for attempt in {1..30}; do
 done
 adb shell pidof "$pkg"
 adb shell dumpsys window displays | grep "mCurrentFocus=.*$pkg"
+# Activity focus is not application readiness: Android can focus the Qt
+# window while native initialization is still running behind its splash.
+# Require a saved Rust notebook and an accessible drawing surface.
+wait_for_canvas() {
+    local attempt candidate
+    for attempt in {1..30}; do
+        candidate="$(adb shell run-as "$pkg" find files -name default.canvas 2>/dev/null | tr -d '\r' | head -1 || true)"
+        if [[ -n "$candidate" ]] &&
+            adb shell uiautomator dump /sdcard/canvas-ready.xml >/dev/null 2>&1 &&
+            adb shell cat /sdcard/canvas-ready.xml | grep -q 'content-desc="Drawing surface"'; then
+            file="$candidate"
+            return 0
+        fi
+        sleep 2
+    done
+    echo "Qt application did not expose a notebook and drawing surface"
+    adb shell dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp' || true
+    return 1
+}
+wait_for_canvas
+# Give the scenegraph a completed presentation after accessibility is ready.
+sleep 2
 # Wait for the real rotated framebuffer, not merely an active window.
 for attempt in {1..15}; do
     adb exec-out screencap -p > qt-android-start.png
@@ -48,7 +70,6 @@ adb shell wm size
 adb shell wm density
 # Verify the actual Rust application opened and persisted a notebook rather
 # than merely showing an Android/Qt splash screen.
-file="$(adb shell run-as "$pkg" find files -name default.canvas | tr -d '\r' | head -1)"
 test -n "$file"
 tmp="$(mktemp)"
 adb exec-out run-as "$pkg" cat "$file" > "$tmp"
@@ -104,7 +125,8 @@ check_strokes 1
 adb exec-out screencap -p > qt-android-finger-ink.png
 adb shell am force-stop "$pkg"
 adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
-sleep 4
+wait_for_canvas
+sleep 2
 check_strokes 1
 adb exec-out screencap -p > qt-android-reopened.png
 # Capture the actual Android settings panel through native accessibility
