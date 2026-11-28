@@ -56,6 +56,7 @@
 #include <QUrl>
 #include <QVariant>
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace canvas_detail {
@@ -338,6 +339,10 @@ public:
         if(!values.contains(key))return fail("Unknown tool parameter");
         const auto next=actionValue(value);
         if(next.isNull()||next.isUndefined())return fail("Invalid tool parameter");
+        if(m_drawing){
+            m_pendingParameters[id].insert(key,next.toVariant());
+            return true;
+        }
         values.insert(key,next);
         return action(id,QJsonObject{{"settings",values}}.toVariantMap());
     }
@@ -375,6 +380,16 @@ public:
     }
     // Shell scenario: UI-selected parameters must reach the actual ink
     // plugin and raster output, not merely update a label.
+    bool shellDeferredParameter(){
+        if(m_tool!="phenix.ink.pen")return false;
+        const auto count=m_order.size();
+        const auto value=[&]{return menu(m_tool).value("panel").toMap().value("values").toMap().value("width").toDouble();};
+        const double previous=value();
+        begin(sample({320,180},1.,10));append(sample({460,180},1.,20));
+        if(!setParameter(m_tool,"width",7.)||!m_drawing||value()!=previous)return false;
+        finish();
+        return m_order.size()==count+1 && value()==7.;
+    }
     bool shellParameterStroke(){
         if(m_tool!="phenix.ink.pen")return false;
         const auto count=m_order.size();
@@ -2000,13 +2015,19 @@ private:
         transientDamage(damage,m_preview);
         presentDamage(damage);
     }
+    QHash<QString,QVariantMap> m_pendingParameters;
     void finish() {
         m_frame.stop();
+        const auto pending=std::exchange(m_pendingParameters,{});
         const bool ok=canvas_commit_samples(m_gestureTool.toUtf8().constData(),m_samples.data(),m_samples.size());
         cancel();
         if (ok) changed(); else fail("Gesture failed");
+        for(auto tool=pending.cbegin();tool!=pending.cend();++tool)
+            for(auto parameter=tool.value().cbegin();parameter!=tool.value().cend();++parameter)
+                setParameter(tool.key(),parameter.key(),parameter.value());
     }
     void cancel() {
+        m_pendingParameters.clear();
         m_frame.stop(); m_hold.stop(); m_navCount=0; m_drawing = false; m_tablet = false; m_navigating = false; m_touchDrawing = false; m_mouseButton=Qt::NoButton;
         m_samples.clear(); m_preview = {};m_preparedPreview.clear(); m_hover = {}; update();
     }

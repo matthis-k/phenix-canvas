@@ -14,6 +14,12 @@ ApplicationWindow {
     title: "Phenix Canvas"
     property string toolGroup: "All"
     property bool dockOpen: true
+    property string dockOrientation: "auto"
+    readonly property bool sideDock: dockOrientation==="side" || (dockOrientation==="auto" && width>=720 && height>=480 && width>height)
+    function changeDockOrientation() {
+        dockOrientation=sideDock?"bottom":"side"
+        canvas.setUiPreference("dockOrientation",dockOrientation)
+    }
     property real dockX: 0
     property real dockY: 1
     property var pins: []
@@ -27,6 +33,7 @@ ApplicationWindow {
         recentColors=JSON.parse(String(canvas.uiPreference("recentColors","[]")))
         variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
         dockOpen=String(canvas.uiPreference("dockOpen",true))==="true"
+        dockOrientation=String(canvas.uiPreference("dockOrientation","auto"))
         dockX=Number(canvas.uiPreference("dockX",0)); dockY=Number(canvas.uiPreference("dockY",1))
         preferencesReady=true
     }
@@ -224,11 +231,15 @@ ApplicationWindow {
         width: Math.min(parent.width-16, dockContent.implicitWidth+12)
         height: dockContent.implicitHeight+12
         radius: 13; color: "#ffffff"; border.color: "#d5dbe2"
-        ColumnLayout {
+        GridLayout {
             id: dockContent
-            anchors.fill: parent; anchors.margins: 6; spacing: 3
-            RowLayout {
-                spacing: 2
+            anchors.fill: parent; anchors.margins: 6
+            columns:root.sideDock?2:1
+            columnSpacing:4;rowSpacing:3
+            GridLayout {
+                columns:root.sideDock?1:9
+                columnSpacing:2;rowSpacing:2
+                Layout.alignment:Qt.AlignTop
                 IconButton {
                     label: root.dockOpen ? "Collapse tools" : "Expand tools"
                     glyph: root.dockOpen ? "M 5 12 L 19 12" : "M 5 12 L 19 12 M 12 5 L 12 19"
@@ -236,7 +247,7 @@ ApplicationWindow {
                 }
                 Item {
                     visible: root.dockOpen
-                    implicitWidth: 28; implicitHeight: 46
+                    implicitWidth: root.sideDock?46:28; implicitHeight: root.sideDock?24:46
                     ToolGlyph {anchors.centerIn: parent; svg: "M 8 5 L 8 7 M 16 5 L 16 7 M 8 11 L 8 13 M 16 11 L 16 13 M 8 17 L 8 19 M 16 17 L 16 19"}
                     MouseArea {
                         anchors.fill: parent
@@ -269,11 +280,14 @@ ApplicationWindow {
                 }
                 ScrollView {
                     visible: root.dockOpen
-                    Layout.preferredWidth: Math.min(Math.max(46,root.width-290),toolRow.implicitWidth)
-                    Layout.preferredHeight: 46
-                    clip: true; ScrollBar.vertical.policy: ScrollBar.AlwaysOff
-                    Row {
+                    Layout.preferredWidth: root.sideDock?72:Math.min(Math.max(46,root.width-290),toolRow.implicitWidth)
+                    Layout.preferredHeight: root.sideDock?Math.min(toolRow.implicitHeight,Math.max(94,root.height-2*root.safeMargin-296)):46
+                    clip: true
+                    ScrollBar.vertical.policy:root.sideDock?ScrollBar.AsNeeded:ScrollBar.AlwaysOff
+                    ScrollBar.horizontal.policy:root.sideDock?ScrollBar.AlwaysOff:ScrollBar.AsNeeded
+                    Grid {
                         id: toolRow
+                        columns:root.sideDock?1:Math.max(1,root.dockTools().length)
                         spacing: 2
                         Repeater {
                             model: root.dockTools()
@@ -314,17 +328,29 @@ ApplicationWindow {
             }
             ScrollView {
                 visible: root.dockOpen && (root.quickParameters.length>0 || root.pendingActions.length>0)
-                Layout.preferredWidth: Math.min(root.width-28,quickRow.implicitWidth)
-                Layout.preferredHeight: visible ? 44 : 0
-                clip: true; ScrollBar.vertical.policy: ScrollBar.AlwaysOff
-                Row {
+                Layout.alignment:Qt.AlignTop
+                Layout.preferredWidth:root.sideDock?80:Math.min(root.width-28,quickRow.implicitWidth)
+                Layout.preferredHeight: visible ? (root.sideDock?Math.min(quickRow.implicitHeight,Math.max(90,root.height-2*root.safeMargin-24)):44) : 0
+                clip: true
+                ScrollBar.vertical.policy:root.sideDock?ScrollBar.AsNeeded:ScrollBar.AlwaysOff
+                ScrollBar.horizontal.policy:root.sideDock?ScrollBar.AlwaysOff:ScrollBar.AsNeeded
+                Grid {
                     id: quickRow
+                    columns:root.sideDock?1:Math.max(1,root.quickParameters.length+root.pendingActions.length)
                     spacing: 4
                     Repeater {
                         model: root.quickParameters
-                        delegate: ToolButton {
+                        delegate: Column {
+                            id:quickEntry
                             required property var modelData
+                            property var descriptor:modelData
+                            property bool direct:root.sideDock && descriptor.kind.type==="number" && (descriptor.key==="width" || descriptor.key==="opacity")
+                            width:root.sideDock?76:quickDockButton.implicitWidth
+                            spacing:1
+                            ToolButton {
+                            property var modelData:quickEntry.descriptor
                             id: quickDockButton
+                            width:quickEntry.width
                             objectName: "quick-"+modelData.key
                             text: modelData.kind.type==="color" ? "" : root.quickLabel(modelData)
                             Accessible.name: modelData.label+": "+root.quickLabel(modelData)
@@ -332,11 +358,61 @@ ApplicationWindow {
                             implicitWidth: modelData.kind.type==="color" ? 48 : Math.max(48,implicitContentWidth+24)
                             contentItem: Row {
                                 anchors.centerIn: parent; spacing: 4
-                                ToolGlyph {svg: modelData.icon || ""; visible: modelData.kind.type!=="color"}
-                                Rectangle {visible: modelData.kind.type==="color";width:26;height:26;radius:13;border.color:"#bcc5cf";color:root.rgb(root.quickMenu.panel.values[modelData.key])}
-                                Label {anchors.verticalCenter:parent.verticalCenter;visible:modelData.kind.type!=="color";text:root.quickLabel(modelData)}
+                                ToolGlyph {svg: quickDockButton.modelData.icon || ""; visible: quickDockButton.modelData.kind.type!=="color"}
+                                Rectangle {visible: quickDockButton.modelData.kind.type==="color";width:26;height:26;radius:13;border.color:"#bcc5cf";color:root.rgb(root.quickMenu.panel.values[quickDockButton.modelData.key])}
+                                Label {anchors.verticalCenter:parent.verticalCenter;visible:quickDockButton.modelData.kind.type!=="color";text:root.quickLabel(quickDockButton.modelData);font.pixelSize:12;color:"#293747"}
                             }
                             onClicked: root.openParameter(canvas.tool,modelData,quickDockButton,false)
+                            }
+                            Slider {
+                                id:directSlider
+                                objectName:"direct-"+quickEntry.descriptor.key
+                                visible:quickEntry.direct
+                                anchors.horizontalCenter:parent.horizontalCenter
+                                width:46;height:116
+                                orientation:Qt.Vertical
+                                from:0;to:1
+                                Accessible.name:quickEntry.descriptor.label
+                                property real lo:Number(quickEntry.descriptor.kind.min ?? 0)
+                                property real hi:Number(quickEntry.descriptor.kind.max ?? 1)
+                                property bool logarithmic:!!quickEntry.descriptor.logarithmic && lo>0
+                                property real current:Number(root.quickMenu.panel.values[quickEntry.descriptor.key])||0
+                                function actual(t) {
+                                    let v=logarithmic?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
+                                    return quickEntry.descriptor.integer?Math.round(v):v
+                                }
+                                function normalized(v) {
+                                    return hi===lo?0:logarithmic?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)
+                                }
+                                value:normalized(current)
+                                function commitValue(){root.applyParameter(canvas.tool,quickEntry.descriptor.key,actual(value))}
+                                onMoved:if(!pressed)commitValue()
+                                onPressedChanged:if(!pressed && Math.abs(actual(value)-current)>0.00001)commitValue()
+                            }
+                            Label {
+                                visible:quickEntry.direct && directSlider.pressed
+                                anchors.horizontalCenter:parent.horizontalCenter
+                                text:quickEntry.descriptor.percentage?Math.round(directSlider.actual(directSlider.value)*100)+"%":Number(directSlider.actual(directSlider.value).toPrecision(3)).toString()
+                                color:"#293747";font.pixelSize:12
+                            }
+                            Flow {
+                                visible:root.sideDock && quickEntry.descriptor.kind.type==="color"
+                                width:quickEntry.width
+                                spacing:3
+                                Repeater {
+                                    model:quickEntry.descriptor.kind.type==="color"?(quickEntry.descriptor.kind.choices||[]).slice(0,4):[]
+                                    delegate:ToolButton {
+                                        id:railSwatch
+                                        required property var modelData
+                                        required property int index
+                                        objectName:"direct-color-"+index
+                                        width:36;height:40;padding:4
+                                        Accessible.name:modelData[0]
+                                        background:Rectangle{anchors.centerIn:parent;width:28;height:28;radius:14;color:root.rgb(railSwatch.modelData[1]);border.color:"#aeb8c4";border.width:1}
+                                        onClicked:root.applyParameter(canvas.tool,"color",modelData[1])
+                                    }
+                                }
+                            }
                         }
                     }
                     Repeater {
@@ -351,6 +427,7 @@ ApplicationWindow {
             }
             RowLayout {
                 visible: root.dockOpen && (!!canvas.interaction.hint || !!canvas.interaction.pending)
+                Layout.columnSpan:root.sideDock?2:1
                 Layout.maximumWidth: root.width-28
                 Label {text:canvas.interaction.hint || ""; Layout.fillWidth:true;wrapMode:Text.WordWrap}
                 Button {text:"Back";visible:!!canvas.interaction.back;onClicked:canvas.action(canvas.tool,canvas.interaction.back)}
@@ -367,13 +444,15 @@ ApplicationWindow {
     }
     Popup {
         id:fileMenu
-        x:Math.max(8,Math.min(root.width-width-8,dock.x));y:Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
+        x:root.popupX(root.anchorRect(dock),width,height,root.sideDock)
+        y:root.popupY(root.anchorRect(dock),width,height,root.sideDock)
         width:240;modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         ColumnLayout {
             Button{text:"Open notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();openDialog.open()}}
             Button{text:"Save notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.save()}}
             Button{text:"Undo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.undo()}}
             Button{text:"Redo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.redo()}}
+            Button{text:root.sideDock?"Use bottom dock":"Use side dock";Layout.fillWidth:true;onClicked:{fileMenu.close();root.changeDockOrientation()}}
             Button{text:"Input bindings";Layout.fillWidth:true;onClicked:{fileMenu.close();inputSettings.draft=JSON.parse(JSON.stringify(canvas.bindings));inputSettings.open()}}
             CheckBox {
                 text:"Finger drawing";checked:canvas.fingerDraw
@@ -387,7 +466,8 @@ ApplicationWindow {
         objectName: "toolLibraryPopup"
         property string query:""
         width:Math.min(root.width-24,420);height:Math.min(root.height-2*root.safeMargin,480)
-        x:Math.max(8,Math.min(root.width-width-8,dock.x));y:Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
+        x:root.popupX(root.anchorRect(dock),width,height,root.sideDock)
+        y:root.popupY(root.anchorRect(dock),width,height,root.sideDock)
         modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         background:Rectangle{radius:13;color:"#ffffff";border.color:"#d5dbe2"}
         contentItem:ColumnLayout {
@@ -490,8 +570,8 @@ ApplicationWindow {
         property real originX:0
         width:Math.min(root.width-24,330)
         height:Math.min(root.height-2*root.safeMargin,variantBody.implicitHeight+24)
-        x:Math.max(8,Math.min(root.width-width-8,originX))
-        y:root.popupY(anchorBox,width,height,false)
+        x:root.sideDock?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
+        y:root.popupY(anchorBox,width,height,root.sideDock)
         z:20
         modal:false;focus:true
         closePolicy: quickPopup.visible || settings.visible || advancedColor.visible ? Popup.NoAutoClose : Popup.CloseOnEscape|Popup.CloseOnPressOutside
@@ -571,8 +651,8 @@ ApplicationWindow {
         function choose(v) { if(root.applyParameter(toolId,parameter.key,v))close() }
         modal:false;focus:true;z:30
         closePolicy:advancedColor.visible?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
-        x:fromOptions?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
-        y:root.popupY(anchorBox,width,height,fromOptions)
+        x:(fromOptions||root.sideDock)?root.popupX(anchorBox,width,height,true):Math.max(8,Math.min(root.width-width-8,originX))
+        y:root.popupY(anchorBox,width,height,fromOptions||root.sideDock)
         width: Math.min(root.width-24,360)
         title: parameter.label || "Quick setting"
         standardButtons: Dialog.Close

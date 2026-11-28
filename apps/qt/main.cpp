@@ -145,6 +145,11 @@ int main(int argc,char **argv) {
                 auto *hex=findUi("customHexField");
                 if(!hex||!hex->setProperty("text","#36965c")||!invoke("customHexField","accepted")||!invoke("advancedColorPopup","accept")||!checkValue("color",QVariantList{54,150,92}))return 8;
                 if(!invoke("quickSettingsPopup","close")||!capture("qt-applied-custom-color"))return 8;
+                if(!capture("qt-tablet-side-dock"))return 8;
+                auto *direct=findUi("direct-opacity");
+                if(!direct||!direct->setProperty("value",(.75-.01)/(.99))||!invoke("direct-opacity","moved")||std::abs(value("opacity").toDouble()-.75)>0.00001)return 8;
+                if(!invoke("direct-color-2","clicked")||!checkValue("color",QVariantList{185,45,45}))return 8;
+                if(!canvas->shellDeferredParameter()||!capture("qt-tablet-direct-adjustments"))return 8;
                 window->resize(360,800);
                 if(!capture("qt-phone-shell"))return 8;
             }
