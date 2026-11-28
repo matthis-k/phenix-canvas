@@ -68,9 +68,29 @@ int main(int argc,char **argv) {
         if(!artifacts.isEmpty()){
             QDir().mkpath(artifacts);
             if(auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first())){
-                auto screenshot=window->grabWindow();
-                if(!screenshot.isNull()) screenshot.save(artifacts+"/qt-material-shell.png");
-                else std::fprintf(stderr,"Offscreen window capture unavailable\n");
+                // Capture actual shell states, not just the primitive renderer.
+                auto capture=[&](const QString &name){
+                    QCoreApplication::processEvents();
+                    auto image=window->grabWindow();
+                    if(image.isNull()||!image.save(artifacts+"/"+name+".png")){
+                        std::fprintf(stderr,"Shell capture unavailable: %s\n",qPrintable(name));return false;
+                    }
+                    return true;
+                };
+                auto invoke=[&](const char *name,const char *method){
+                    auto *item=window->findChild<QObject *>(QString::fromUtf8(name));
+                    if(!item){std::fprintf(stderr,"Missing UI: %s\n",name);return false;}
+                    return QMetaObject::invokeMethod(item,method,Qt::DirectConnection);
+                };
+                window->resize(1280,800);
+                if(!capture("qt-material-shell"))return 8;
+                if(!invoke("allToolsButton","clicked")||!capture("qt-tool-library")||!invoke("toolLibraryPopup","close"))return 8;
+                canvas->setTool("phenix.ink.pen");
+                if(!invoke("dockTool-phenix.ink.pen","clicked")||!capture("qt-brush-settings")||!invoke("toolSettingsPopup","close"))return 8;
+                if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("quickSettingsPopup","close"))return 8;
+                if(!invoke("quick-color","clicked")||!capture("qt-quick-color")||!invoke("quickSettingsPopup","close"))return 8;
+                window->resize(360,800);
+                if(!capture("qt-phone-shell"))return 8;
             }
         }
         return 0;

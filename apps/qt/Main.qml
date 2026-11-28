@@ -128,6 +128,7 @@ ApplicationWindow {
     CanvasSurface {
         id: canvas
         objectName: "canvasSurface"
+        inputExclusion: dock
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
         enabled: !settings.opened && !openDialog.visible && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !variantMenu.opened && !fileMenu.opened
@@ -152,6 +153,7 @@ ApplicationWindow {
     // Full canvas; the dock floats above it and never changes the document viewport.
     Rectangle {
         id: dock
+        objectName: "floatingDock"
         z: 5
         x: 8 + Math.max(0,parent.width-width-16)*root.dockX
         y: root.safeMargin + Math.max(0,parent.height-height-2*root.safeMargin)*root.dockY
@@ -196,6 +198,7 @@ ApplicationWindow {
                 }
                 IconButton {
                     visible: root.dockOpen
+                    objectName: "allToolsButton"
                     label: "All tools"
                     glyph: "M 3 3 L 10 3 L 10 10 L 3 10 Z M 14 3 L 21 3 L 21 10 L 14 10 Z M 3 14 L 10 14 L 10 21 L 3 21 Z M 14 14 L 21 14 L 21 21 L 14 21 Z"
                     onClicked: toolLibrary.open()
@@ -215,6 +218,7 @@ ApplicationWindow {
                                 required property var modelData
                                 spacing: 0
                                 IconButton {
+                                    objectName: "dockTool-"+toolSlot.modelData.id
                                     glyph: toolSlot.modelData.icon || ""
                                     label: toolSlot.modelData.label
                                     checked: canvas.tool===toolSlot.modelData.id
@@ -237,8 +241,8 @@ ApplicationWindow {
                     Accessible.name:"Finger drawing";Accessible.role:Accessible.CheckBox;Accessible.checkable:true;Accessible.checked:checked
                     onClicked:{canvas.fingerDraw=checked;canvas.forceActiveFocus()}
                 }
-                IconButton {visible:root.dockOpen;label:"Undo";glyph:"M 9 5 L 3 11 L 9 17 M 3 11 L 14 11 C 19 11 21 14 21 19";onClicked:{canvas.undo();canvas.forceActiveFocus()}}
-                IconButton {visible:root.dockOpen;label:"Redo";glyph:"M 15 5 L 21 11 L 15 17 M 21 11 L 10 11 C 5 11 3 14 3 19";onClicked:{canvas.redo();canvas.forceActiveFocus()}}
+                IconButton {visible:root.dockOpen && root.width>=400;label:"Undo";glyph:"M 9 5 L 3 11 L 9 17 M 3 11 L 14 11 C 19 11 21 14 21 19";onClicked:{canvas.undo();canvas.forceActiveFocus()}}
+                IconButton {visible:root.dockOpen && root.width>=400;label:"Redo";glyph:"M 15 5 L 21 11 L 15 17 M 21 11 L 10 11 C 5 11 3 14 3 19";onClicked:{canvas.redo();canvas.forceActiveFocus()}}
             }
             ScrollView {
                 visible: root.dockOpen && (root.quickParameters.length>0 || root.pendingActions.length>0)
@@ -252,6 +256,7 @@ ApplicationWindow {
                         model: root.quickParameters
                         delegate: ToolButton {
                             required property var modelData
+                            objectName: "quick-"+modelData.key
                             text: modelData.kind.type==="color" ? "" : root.quickLabel(modelData)
                             Accessible.name: modelData.label+": "+root.quickLabel(modelData)
                             icon.color: "transparent"
@@ -298,6 +303,8 @@ ApplicationWindow {
         ColumnLayout {
             Button{text:"Open notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();openDialog.open()}}
             Button{text:"Save notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.save()}}
+            Button{text:"Undo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.undo()}}
+            Button{text:"Redo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.redo()}}
             Button{text:"Input bindings";Layout.fillWidth:true;onClicked:{fileMenu.close();inputSettings.draft=JSON.parse(JSON.stringify(canvas.bindings));inputSettings.open()}}
             CheckBox {
                 text:"Finger drawing";checked:canvas.fingerDraw
@@ -308,6 +315,7 @@ ApplicationWindow {
     }
     Popup {
         id:toolLibrary
+        objectName: "toolLibraryPopup"
         property string query:""
         width:Math.min(root.width-24,420);height:Math.min(root.height-2*root.safeMargin,480)
         x:Math.max(8,Math.min(root.width-width-8,dock.x));y:Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
@@ -360,6 +368,7 @@ ApplicationWindow {
     }
     Dialog {
         id: quickPopup
+        objectName: "quickSettingsPopup"
         property var parameter: ({})
         property var current: root.quickMenu.panel && parameter.key ? root.quickMenu.panel.values[parameter.key] : null
         property var kind: parameter.kind || ({})
@@ -534,6 +543,7 @@ ApplicationWindow {
     }
     Dialog {
         id: settings
+        objectName: "toolSettingsPopup"
         onClosed: canvas.forceActiveFocus()
         property string toolId
         property var menuData: ({})

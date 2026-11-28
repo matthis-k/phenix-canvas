@@ -117,6 +117,7 @@ using namespace canvas_detail;
 class CanvasItem : public QQuickPaintedItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(CanvasSurface)
+    Q_PROPERTY(QQuickItem* inputExclusion READ inputExclusion WRITE setInputExclusion)
     Q_PROPERTY(QVariantList tools READ tools NOTIFY toolsChanged)
     Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged)
     Q_PROPERTY(QVariantMap interaction READ interaction NOTIFY interactionChanged)
@@ -157,6 +158,8 @@ public:
         connect(&m_save, &QTimer::timeout, this, [this]{ save(); });
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this]{ if (m_open) save(); });
     }
+    QQuickItem *inputExclusion() const {return m_inputExclusion.data();}
+    void setInputExclusion(QQuickItem *item){m_inputExclusion=item;}
     QVariantList tools() const { return m_tools; }
     QString tool() const { return m_tool; }
     QVariantMap interaction() const { return m_interaction; }
@@ -463,6 +466,14 @@ public:
                 QTabletEvent event(type,&device,scene,scene,pressure,15,20,0,0,0,Qt::NoModifier,button,buttons);
                 eventFilter(m_window.data(),&event);
             };
+            // Native tablet events over a floating panel belong to the UI,
+            // not the canvas. This also exercises the window event filter.
+            QQuickItem exclusion(this);
+            exclusion.setPosition({10,10});exclusion.setSize({100,20});
+            setInputExclusion(&exclusion);
+            tablet(QEvent::TabletPress,{30,20},0.5,Qt::LeftButton,Qt::LeftButton);
+            ok &= check(!m_drawing,"tablet press over dock is not ink");
+            setInputExclusion(nullptr);
             tablet(QEvent::TabletPress,{30,40},0.2,Qt::LeftButton,Qt::LeftButton);
             tablet(QEvent::TabletMove,{55,45},0.5,Qt::NoButton,Qt::LeftButton);
             tablet(QEvent::TabletMove,{90,50},0.9,Qt::NoButton,Qt::LeftButton);
@@ -471,8 +482,12 @@ public:
             const auto count=m_samples.size();
             handleTouch(QEvent::TouchBegin,{{10,10},{20,20}},{},1,Qt::NoModifier);
             ok &= check(m_tablet && m_samples.size()==count && !m_navigating,"palm contact cannot interrupt pen");
-            tablet(QEvent::TabletRelease,{90,50},0.9,Qt::LeftButton,Qt::NoButton);
+            tablet(QEvent::TabletRelease,{600,450},0.,Qt::LeftButton,Qt::NoButton);
             ok &= check(m_order.size()==1 && !m_drawing,"tablet release commits once");
+            QImage releaseFrame(640,480,QImage::Format_ARGB32_Premultiplied);
+            releaseFrame.fill(Qt::white);
+            {QPainter p(&releaseFrame);paint(&p);}
+            ok &= check(releaseFrame.pixelColor(400,300)==QColor(Qt::white),"zero-pressure release does not draw hover tail");
             const auto beforePalm=m_view;
             handleTouch(QEvent::TouchUpdate,{{10,10},{40,40}},{},2,Qt::NoModifier);
             handleTouch(QEvent::TouchUpdate,{{5,5},{70,70}},{},3,Qt::NoModifier);
@@ -1607,7 +1622,7 @@ protected:
         if(event->type()==QEvent::NativeGesture) {
             auto *e=static_cast<QNativeGestureEvent *>(event);
             const auto pos=mapFromScene(e->position());
-            if(!m_open||m_drawing||!contains(pos))return false;
+            if(!m_open||m_drawing||!contains(pos)||overInputExclusion(e->position()))return false;
             if(handleNativeGesture(e->gestureType(),pos,e->value(),e->delta())){
                 e->accept();return true;
             }
@@ -1616,7 +1631,7 @@ protected:
         if (event->type() != QEvent::TabletPress && event->type() != QEvent::TabletMove && event->type() != QEvent::TabletRelease) return false;
         auto *e = static_cast<QTabletEvent *>(event);
         const QPointF pos = mapFromScene(e->position());
-        if (!m_open || (!m_tablet && !contains(pos))) return false;
+        if (!m_open || (!m_tablet && (!contains(pos)||overInputExclusion(e->position())))) return false;
         if(m_drawing && !m_touchDrawing && (!m_tablet || e->pointingDevice()->systemId()!=m_pointerDeviceId)){
             e->accept();return true;
         }
@@ -1640,13 +1655,21 @@ protected:
             begin(s,route.value("tool").toString(m_tool));
         } else if (m_tablet && m_drawing) {
             m_input.pen(e); routeInput();
-            if(m_drawing) { append(s); if (event->type() == QEvent::TabletRelease) finish(); }
+            if(m_drawing) {
+                // A zero-pressure release is no longer a contact sample. It
+                // may carry a hover position outside the last ink point.
+                if(event->type()!=QEvent::TabletRelease||s.pressure>0.)append(s);
+                if (event->type() == QEvent::TabletRelease) finish();
+            }
         } else if (event->type() == QEvent::TabletMove && !m_drawing && !m_navigating) { inputPrecision(1.); m_input.pen(e); hover(pos,routeInput().value("tool").toString(m_tool)); }
         else return false;
         e->accept();
         return true;
     }
 private:
+    bool overInputExclusion(QPointF scene) const {
+        return m_inputExclusion&&m_inputExclusion->isVisible()&&m_inputExclusion->contains(m_inputExclusion->mapFromScene(scene));
+    }
     bool smokeFailure(const char *stage,const QString &detail) { std::fprintf(stderr,"Canvas smoke failed: %s %s\n",stage,qPrintable(detail)); return false; }
     static QString mouseSignal(Qt::MouseButton button) {
         switch(button) {
@@ -2506,6 +2529,7 @@ private:
     qint64 m_pointerDeviceId=0;
     bool m_touchContacts=false,m_touchBlocked=false;
     QPointer<QQuickWindow> m_window;
+    QPointer<QQuickItem> m_inputExclusion;
     QVariantList m_tools;
     QString m_tool, m_gestureTool, m_error;
     QVariantMap m_interaction;
