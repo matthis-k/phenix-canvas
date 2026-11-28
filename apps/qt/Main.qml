@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtQuick.Shapes
 import Phenix.Canvas 1.0
 
 ApplicationWindow {
@@ -12,6 +13,58 @@ ApplicationWindow {
     visible: true
     title: "Phenix Canvas"
     property string toolGroup: "All"
+    property bool dockOpen: true
+    property real dockX: 0
+    property real dockY: 1
+    property var pins: []
+    property var variants: ({})
+    property bool preferencesReady: false
+    readonly property int safeMargin: Qt.platform.os === "android" ? 40 : 8
+    function loadPreferences() {
+        if (preferencesReady || canvas.tools.length === 0) return
+        pins=JSON.parse(String(canvas.uiPreference("pins",JSON.stringify(canvas.defaultPins()))))
+        variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
+        dockOpen=String(canvas.uiPreference("dockOpen",true))==="true"
+        dockX=Number(canvas.uiPreference("dockX",0)); dockY=Number(canvas.uiPreference("dockY",1))
+        preferencesReady=true
+    }
+    function togglePin(id) {
+        let next=pins.slice()
+        if(next.includes(id)) next=next.filter(x=>x!==id); else next.push(id)
+        pins=next
+        canvas.setUiPreference("pins",JSON.stringify(pins))
+    }
+    function dockTools() {
+        let ids=pins.slice()
+        if(canvas.tool && !ids.includes(canvas.tool)) ids.push(canvas.tool)
+        return ids.map(id=>canvas.tools.find(t=>t.id===id)).filter(t=>!!t)
+    }
+    function related(t) { return t.group ? canvas.tools.filter(x=>x.group && x.group.id===t.group.id) : [t] }
+    function openSettings(t) {
+        settings.toolId=t.id; settings.menuData=canvas.menu(t.id); settings.open()
+    }
+    function rgb(v) {return Array.isArray(v) ? Qt.rgb(v[0]/255,v[1]/255,v[2]/255) : "transparent"}
+    component ToolGlyph: Shape {
+        id: glyphShape
+        property string svg: ""
+        property color ink: "#293747"
+        implicitWidth: 24; implicitHeight: 24
+        ShapePath { strokeColor: glyphShape.ink; strokeWidth: 1.6; fillColor: "transparent"; capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin; PathSvg { path: glyphShape.svg } }
+    }
+    component IconButton: ToolButton {
+        id: iconButton
+        property string glyph: ""
+        property string label: ""
+        implicitWidth: 46; implicitHeight: 46
+        Accessible.name: label
+        contentItem: Item {
+            ToolGlyph { anchors.centerIn: parent; svg: iconButton.glyph; visible: svg.length>0 }
+            Label { anchors.centerIn: parent; text: iconButton.label.slice(0,2); visible: !iconButton.glyph }
+        }
+        background: Rectangle {radius: 9;color: iconButton.checked || iconButton.down ? "#dbe8f4" : "transparent"}
+        ToolTip.text: label
+        ToolTip.visible: hovered && !down
+    }
     property var quickMenu: ({})
     property var quickParameters: quickMenu.panel ? quickMenu.panel.parameters.filter(p => p.quick) : []
     property var pendingActions: {
@@ -43,6 +96,7 @@ ApplicationWindow {
     }
     Connections {
         target: canvas
+        function onToolsChanged() { root.loadPreferences() }
         function onToolChanged() { root.refreshQuick() }
         function onToolSettingsChanged() { root.refreshQuick() }
         function onInteractionChanged() { root.refreshQuick() }
@@ -68,50 +122,18 @@ ApplicationWindow {
             settings.open()
         } else { canvas.activate(t.id); canvas.forceActiveFocus() }
     }
-    Material.theme: Material.System
+    Material.theme: Material.Light
+    Material.accent: "#27486c"
+    Material.primary: "#faf9f4"
     CanvasSurface {
         id: canvas
         objectName: "canvasSurface"
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
-        enabled: !settings.opened && !openDialog.visible && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened
+        enabled: !settings.opened && !openDialog.visible && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !variantMenu.opened && !fileMenu.opened
         focus: true
         onContextRequested: (sections, position) => { contextDialog.sections = sections; contextDialog.open() }
-        anchors.top: dock.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-    }
-    header: ToolBar {
-        contentItem: GridLayout {
-            columns: root.width < 520 ? 3 : 7
-            columnSpacing: 2
-            rowSpacing: 0
-            ToolButton { text: "Open"; onClicked: openDialog.open() }
-            ToolButton { text: "Save"; onClicked: { canvas.save(); canvas.forceActiveFocus() } }
-            ToolButton { text: "Undo"; onClicked: { canvas.undo(); canvas.forceActiveFocus() } }
-            ToolButton { text: "Redo"; onClicked: { canvas.redo(); canvas.forceActiveFocus() } }
-            ToolButton { text: "Input"; onClicked: { inputSettings.draft=JSON.parse(JSON.stringify(canvas.bindings)); inputSettings.open() } }
-            ToolButton {
-                objectName: "fingerDrawButton"
-                text: "Finger ink"
-                checkable: true
-                checked: canvas.fingerDraw
-                onClicked: { canvas.fingerDraw = checked; canvas.forceActiveFocus() }
-                Accessible.name: "Finger drawing"
-                Accessible.role: Accessible.CheckBox
-                Accessible.checkable: true
-                Accessible.checked: canvas.fingerDraw
-            }
-            Label {
-                text: canvas.error
-                visible: text.length > 0 || root.width >= 520
-                color: "#b91c1c"
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-                Layout.columnSpan: root.width < 520 ? 3 : 1
-            }
-        }
+        anchors.fill: parent
     }
     FileDialog {
         id: openDialog
@@ -127,90 +149,213 @@ ApplicationWindow {
         onAccepted: { canvas.importFile(toolId,selectedFile); canvas.forceActiveFocus() }
         onRejected: canvas.forceActiveFocus()
     }
-    ColumnLayout {
+    // Full canvas; the dock floats above it and never changes the document viewport.
+    Rectangle {
         id: dock
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        spacing: 2
-        RowLayout {
-            Layout.fillWidth: true
-            ComboBox {
-                model: root.groups()
-                onActivated: root.toolGroup = currentText
-                Layout.maximumWidth: Math.min(root.width * 0.42,220)
-                Accessible.name: "Tool category"
-            }
-            Label {
-                Layout.fillWidth: true
-                text: { let t=canvas.tools.find(t => t.id===canvas.tool); return t ? t.label : "" }
-                elide: Text.ElideRight
-            }
-            ToolButton {
-                text: "Settings"
-                enabled: canvas.tools.some(t => t.id===canvas.tool && t.menu)
-                onClicked: {
-                    settings.toolId=canvas.tool
-                    settings.menuData=canvas.menu(canvas.tool)
-                    settings.open()
+        z: 5
+        x: 8 + Math.max(0,parent.width-width-16)*root.dockX
+        y: root.safeMargin + Math.max(0,parent.height-height-2*root.safeMargin)*root.dockY
+        width: Math.min(parent.width-16, dockContent.implicitWidth+12)
+        height: dockContent.implicitHeight+12
+        radius: 13; color: "#ffffff"; border.color: "#d5dbe2"
+        ColumnLayout {
+            id: dockContent
+            anchors.fill: parent; anchors.margins: 6; spacing: 3
+            RowLayout {
+                spacing: 2
+                IconButton {
+                    label: root.dockOpen ? "Collapse tools" : "Expand tools"
+                    glyph: root.dockOpen ? "M 5 12 L 19 12" : "M 5 12 L 19 12 M 12 5 L 12 19"
+                    onClicked: {root.dockOpen=!root.dockOpen;canvas.setUiPreference("dockOpen",root.dockOpen)}
                 }
+                Item {
+                    visible: root.dockOpen
+                    implicitWidth: 28; implicitHeight: 46
+                    ToolGlyph {anchors.centerIn: parent; svg: "M 8 5 L 8 7 M 16 5 L 16 7 M 8 11 L 8 13 M 16 11 L 16 13 M 8 17 L 8 19 M 16 17 L 16 19"}
+                    MouseArea {
+                        anchors.fill: parent
+                        property real startX
+                        property real startY
+                        property real originX
+                        property real originY
+                        onPressed: mouse=>{let p=mapToItem(root.contentItem,mouse.x,mouse.y);startX=p.x;startY=p.y;originX=dock.x;originY=dock.y}
+                        onPositionChanged: mouse=>{
+                            if(!pressed)return
+                            let p=mapToItem(root.contentItem,mouse.x,mouse.y)
+                            root.dockX=Math.max(0,Math.min(1,(originX+p.x-startX-8)/Math.max(1,root.contentItem.width-dock.width-16)))
+                            root.dockY=Math.max(0,Math.min(1,(originY+p.y-startY-root.safeMargin)/Math.max(1,root.contentItem.height-dock.height-2*root.safeMargin)))
+                        }
+                        onReleased: {canvas.setUiPreference("dockX",root.dockX);canvas.setUiPreference("dockY",root.dockY)}
+                    }
+                }
+                IconButton {
+                    visible: root.dockOpen
+                    label: "Notebooks and actions"
+                    glyph: "M 2 6 L 9 6 L 12 9 L 22 9 L 22 20 L 2 20 Z"
+                    onClicked: fileMenu.open()
+                }
+                IconButton {
+                    visible: root.dockOpen
+                    label: "All tools"
+                    glyph: "M 3 3 L 10 3 L 10 10 L 3 10 Z M 14 3 L 21 3 L 21 10 L 14 10 Z M 3 14 L 10 14 L 10 21 L 3 21 Z M 14 14 L 21 14 L 21 21 L 14 21 Z"
+                    onClicked: toolLibrary.open()
+                }
+                ScrollView {
+                    visible: root.dockOpen
+                    Layout.preferredWidth: Math.min(Math.max(46,root.width-290),toolRow.implicitWidth)
+                    Layout.preferredHeight: 46
+                    clip: true; ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+                    Row {
+                        id: toolRow
+                        spacing: 2
+                        Repeater {
+                            model: root.dockTools()
+                            delegate: Row {
+                                id: toolSlot
+                                required property var modelData
+                                spacing: 0
+                                IconButton {
+                                    glyph: toolSlot.modelData.icon || ""
+                                    label: toolSlot.modelData.label
+                                    checked: canvas.tool===toolSlot.modelData.id
+                                    onClicked: root.openTool(toolSlot.modelData)
+                                    onPressAndHold: {variantMenu.tool=toolSlot.modelData;variantMenu.open()}
+                                }
+                                ToolButton {
+                                    visible: root.related(toolSlot.modelData).length>1
+                                    text: "⌄"; implicitWidth: 24; implicitHeight: 46
+                                    Accessible.name: "Choose "+toolSlot.modelData.label+" variant"
+                                    onClicked: {variantMenu.tool=toolSlot.modelData;variantMenu.open()}
+                                }
+                            }
+                        }
+                    }
+                }
+                ToolButton {
+                    visible:root.dockOpen;objectName:"fingerDrawButton";text:"✋";checkable:true;checked:canvas.fingerDraw
+                    implicitWidth:40;implicitHeight:46
+                    Accessible.name:"Finger drawing";Accessible.role:Accessible.CheckBox;Accessible.checkable:true;Accessible.checked:checked
+                    onClicked:{canvas.fingerDraw=checked;canvas.forceActiveFocus()}
+                }
+                IconButton {visible:root.dockOpen;label:"Undo";glyph:"M 9 5 L 3 11 L 9 17 M 3 11 L 14 11 C 19 11 21 14 21 19";onClicked:{canvas.undo();canvas.forceActiveFocus()}}
+                IconButton {visible:root.dockOpen;label:"Redo";glyph:"M 15 5 L 21 11 L 15 17 M 21 11 L 10 11 C 5 11 3 14 3 19";onClicked:{canvas.redo();canvas.forceActiveFocus()}}
             }
-        }
-        ScrollView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 54
-            ScrollBar.vertical.policy: ScrollBar.AlwaysOff
-            Row {
-                spacing: 4
-                Repeater {
-                    model: root.shownTools()
-                    delegate: Button {
-                        flat: true
-                        required property var modelData
-                        text: modelData.label
-                        highlighted: canvas.tool === modelData.id
-                        onClicked: root.openTool(modelData)
+            ScrollView {
+                visible: root.dockOpen && (root.quickParameters.length>0 || root.pendingActions.length>0)
+                Layout.preferredWidth: Math.min(root.width-28,quickRow.implicitWidth)
+                Layout.preferredHeight: visible ? 44 : 0
+                clip: true; ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+                Row {
+                    id: quickRow
+                    spacing: 4
+                    Repeater {
+                        model: root.quickParameters
+                        delegate: ToolButton {
+                            required property var modelData
+                            text: modelData.kind.type==="color" ? "" : root.quickLabel(modelData)
+                            Accessible.name: modelData.label+": "+root.quickLabel(modelData)
+                            icon.color: "transparent"
+                            implicitWidth: modelData.kind.type==="color" ? 48 : Math.max(48,implicitContentWidth+24)
+                            contentItem: Row {
+                                anchors.centerIn: parent; spacing: 4
+                                ToolGlyph {svg: modelData.icon || ""; visible: modelData.kind.type!=="color"}
+                                Rectangle {visible: modelData.kind.type==="color";width:26;height:26;radius:13;border.color:"#bcc5cf";color:root.rgb(root.quickMenu.panel.values[modelData.key])}
+                                Label {anchors.verticalCenter:parent.verticalCenter;visible:modelData.kind.type!=="color";text:root.quickLabel(modelData)}
+                            }
+                            onClicked: {quickPopup.parameter=modelData;quickPopup.open()}
+                        }
+                    }
+                    Repeater {
+                        model: root.pendingActions
+                        delegate: Button {
+                            required property var modelData
+                            text:modelData.label
+                            onClicked:{settings.toolId=canvas.tool;settings.menuData=root.quickMenu;rowAction.openAction(modelData)}
+                        }
                     }
                 }
             }
+            RowLayout {
+                visible: root.dockOpen && (!!canvas.interaction.hint || !!canvas.interaction.pending)
+                Layout.maximumWidth: root.width-28
+                Label {text:canvas.interaction.hint || ""; Layout.fillWidth:true;wrapMode:Text.WordWrap}
+                Button {text:"Back";visible:!!canvas.interaction.back;onClicked:canvas.action(canvas.tool,canvas.interaction.back)}
+                Button {text:"Confirm";visible:!!canvas.interaction.confirm;onClicked:canvas.action(canvas.tool,canvas.interaction.confirm)}
+                Button {text:"Cancel";visible:!!canvas.interaction.cancel;onClicked:canvas.action(canvas.tool,canvas.interaction.cancel)}
+            }
         }
-        ScrollView {
-            visible: root.quickParameters.length>0 || root.pendingActions.length>0
-            Layout.fillWidth: true
-            Layout.preferredHeight: visible ? 44 : 0
-            ScrollBar.vertical.policy: ScrollBar.AlwaysOff
-            Row {
-                spacing: 4
-                Repeater {
-                    model: root.quickParameters
-                    delegate: Button {
-                        required property var modelData
-                        text: modelData.label + ": " + root.quickLabel(modelData)
-                        onClicked: {quickPopup.parameter=modelData;quickPopup.open()}
-                    }
-                }
-                Repeater {
-                    model: root.pendingActions
-                    delegate: Button {
-                        required property var modelData
-                        text: modelData.label
-                        highlighted: true
-                        onClicked: {
-                            settings.toolId=canvas.tool
-                            settings.menuData=root.quickMenu
-                            rowAction.openAction(modelData)
+    }
+    Label {
+        anchors.top:parent.top;anchors.topMargin:root.safeMargin
+        anchors.horizontalCenter:parent.horizontalCenter
+        visible:canvas.error.length>0; text:canvas.error; color:"#a32020";z:6
+        padding:8; background:Rectangle{radius:8;color:"#fff1f0"}
+    }
+    Popup {
+        id:fileMenu
+        x:Math.max(8,Math.min(root.width-width-8,dock.x));y:Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
+        width:240;modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
+        ColumnLayout {
+            Button{text:"Open notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();openDialog.open()}}
+            Button{text:"Save notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.save()}}
+            Button{text:"Input bindings";Layout.fillWidth:true;onClicked:{fileMenu.close();inputSettings.draft=JSON.parse(JSON.stringify(canvas.bindings));inputSettings.open()}}
+            CheckBox {
+                text:"Finger drawing";checked:canvas.fingerDraw
+                Accessible.name:"Finger drawing";Accessible.role:Accessible.CheckBox;Accessible.checked:checked
+                onToggled:canvas.fingerDraw=checked
+            }
+        }
+    }
+    Popup {
+        id:toolLibrary
+        property string query:""
+        width:Math.min(root.width-24,420);height:Math.min(root.height-2*root.safeMargin,480)
+        x:Math.max(8,Math.min(root.width-width-8,dock.x));y:Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
+        modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
+        contentItem:ColumnLayout {
+            Label{text:"Tools";font.bold:true}
+            TextField{placeholderText:"Search tools";Layout.fillWidth:true;onTextChanged:toolLibrary.query=text}
+            ComboBox{model:root.groups();onActivated:root.toolGroup=currentText;Layout.fillWidth:true;Accessible.name:"Tool category"}
+            ScrollView{
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true
+                ColumnLayout{
+                    width:toolLibrary.availableWidth
+                    Repeater{
+                        model:root.shownTools().filter(t=>t.label.toLowerCase().includes(toolLibrary.query.toLowerCase()))
+                        delegate:RowLayout{
+                            required property var modelData
+                            Layout.fillWidth:true
+                            IconButton{glyph:modelData.icon || "";label:modelData.label;onClicked:{toolLibrary.close();root.openTool(modelData)}}
+                            Button{flat:true;text:modelData.label;Layout.fillWidth:true;onClicked:{toolLibrary.close();root.openTool(modelData)}}
+                            ToolButton{text:root.pins.includes(modelData.id)?"−":"+";Accessible.name:(root.pins.includes(modelData.id)?"Unpin ":"Pin ")+modelData.label;onClicked:root.togglePin(modelData.id)}
                         }
                     }
                 }
             }
         }
-        RowLayout {
-            visible: !!canvas.interaction.hint || !!canvas.interaction.pending
-            Layout.fillWidth: true
-            Label { text: canvas.interaction.hint || ""; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-            Button { text: "Back"; visible: !!canvas.interaction.back; onClicked: { canvas.action(canvas.tool, canvas.interaction.back); canvas.forceActiveFocus() } }
-            Button { text: "Confirm"; visible: !!canvas.interaction.confirm; onClicked: { canvas.action(canvas.tool, canvas.interaction.confirm); canvas.forceActiveFocus() } }
-            Button { text: "Cancel"; visible: !!canvas.interaction.cancel; onClicked: { canvas.action(canvas.tool, canvas.interaction.cancel); canvas.forceActiveFocus() } }
+    }
+    Popup {
+        id:variantMenu
+        property var tool:({})
+        width:Math.min(root.width-24,300);height:Math.min(root.height-2*root.safeMargin,variantBody.implicitHeight+24)
+        x:Math.max(8,Math.min(root.width-width-8,dock.x));y:Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
+        modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
+        contentItem:ScrollView {
+            clip:true
+            ColumnLayout {
+                id:variantBody;width:variantMenu.availableWidth
+                Button {text:"Tool settings";visible:!!variantMenu.tool.menu;Layout.fillWidth:true;onClicked:{variantMenu.close();root.openSettings(variantMenu.tool)}}
+                Repeater {
+                    model:root.related(variantMenu.tool)
+                    delegate:RowLayout{
+                        required property var modelData
+                        Layout.fillWidth:true
+                        IconButton{glyph:modelData.icon||"";label:modelData.label;onClicked:{variantMenu.close();root.openTool(modelData)}}
+                        Button{flat:true;text:modelData.label;Layout.fillWidth:true;onClicked:{variantMenu.close();root.openTool(modelData)}}
+                        ToolButton{text:root.pins.includes(modelData.id)?"−":"+";Accessible.name:(root.pins.includes(modelData.id)?"Unpin ":"Pin ")+modelData.label;onClicked:root.togglePin(modelData.id)}
+                    }
+                }
+            }
         }
     }
     Dialog {
@@ -220,7 +365,8 @@ ApplicationWindow {
         property var kind: parameter.kind || ({})
         function choose(v) { root.setQuick(parameter.key,v); close() }
         modal: true
-        anchors.centerIn: parent
+        x: Math.max(8,Math.min(root.width-width-8,dock.x))
+        y: Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
         width: Math.min(root.width-24,360)
         title: parameter.label || "Quick setting"
         standardButtons: Dialog.Close
@@ -235,6 +381,7 @@ ApplicationWindow {
                         required property var modelData
                         property var optionValue: quickPopup.kind.type==="number" ? modelData : modelData[1]
                         text: quickPopup.kind.type==="number" ? (quickPopup.parameter.percentage ? Math.round(modelData*100)+"%" : String(modelData)) : modelData[0]
+                        background: Rectangle {radius:8;color:quickPopup.kind.type==="color"?root.rgb(optionValue):(parent.highlighted?"#dbe8f4":"#eeeeee")}
                         highlighted: JSON.stringify(optionValue)===JSON.stringify(quickPopup.current)
                         onClicked: quickPopup.choose(optionValue)
                     }
@@ -401,7 +548,8 @@ ApplicationWindow {
                 menuData = canvas.menu(toolId)
         }
         modal: true
-        anchors.centerIn: parent
+        x: Math.max(8,Math.min(root.width-width-8,dock.x))
+        y: Math.max(root.safeMargin,Math.min(root.height-height-root.safeMargin,dock.y-height-6))
         width: Math.min(root.width-24, 440)
         title: menuData.title || "Tool settings"
         standardButtons: Dialog.Close
@@ -412,7 +560,7 @@ ApplicationWindow {
                 id: settingsBody
                 width: settings.width-36
                 Repeater {
-                    model: settings.menuData.choices || []
+                    model: settings.menuData.panel ? [] : (settings.menuData.choices || [])
                     delegate: Button {
                         required property var modelData
                         Layout.fillWidth: true

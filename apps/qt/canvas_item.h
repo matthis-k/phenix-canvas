@@ -298,12 +298,22 @@ public:
         const QVariant inputValue=QJsonObject{{"source",source},{"mime",mime},{"previews",previews},{"origin",QJsonObject{{"x",origin.x()},{"y",origin.y()}}}}.toVariantMap();
         return action(id,inputValue);
     }
+    Q_INVOKABLE QVariant uiPreference(const QString &key,const QVariant &fallback) const {
+        return QSettings().value("ui/"+key,fallback);
+    }
+    Q_INVOKABLE void setUiPreference(const QString &key,const QVariant &value) {
+        QSettings().setValue("ui/"+key,value);
+    }
+    Q_INVOKABLE QVariantList defaultPins() const {
+        return object(canvas_tools()).value("default_shortcuts").toArray().toVariantList();
+    }
     Q_INVOKABLE QVariantMap menu(const QString &id) {
         return object(canvas_menu(id.toUtf8().constData())).toVariantMap();
     }
     Q_INVOKABLE bool action(const QString &id, const QVariant &input) {
         cancel();
         if (!canvas_action(id.toUtf8().constData(), payload(input).constData())) return fail("Tool action failed");
+        m_error.clear();emit errorChanged();
         changed();
         emit toolSettingsChanged();
         return true;
@@ -1243,6 +1253,21 @@ public:
             return ok;
         };
         bool ok = true;
+        // A short reversal used to cancel the winding contour at the end
+        // of handwritten strokes. Both opaque and translucent folds must
+        // cover the retraced centerline, without double compositing.
+        QImage folds(220,100,QImage::Format_ARGB32_Premultiplied);folds.fill(Qt::white);
+        for(int i=0;i<2;++i){
+            const double y=10.+i*45.,a=i==0?1.:.5;
+            auto folded=preparePrimitive(QJsonObject{{"color",QJsonArray{0,0,0}},
+                {"ribbon",QJsonArray{10,y,10,y+20,a,100,y,100,y+20,a,30,y,30,y+20,a}}});
+            ok &= check(folded.ribbon.uniformAlpha()&&!folded.ribbon.contourSafe(),"fold detection");
+            QPainter p(&folds);paintPrepared(&p,folded);
+            p.end();
+            const auto expected=i==0?0:127;
+            ok &= check(std::abs(folds.pixelColor(70,int(y)+10).red()-expected)<=1,"retraced ink retains coverage once");
+        }
+        if(!artifactDir.isEmpty()){QDir().mkpath(artifactDir);ok &= folds.save(artifactDir+"/ribbon-folds.png");}
         ok &= check(image.pixelColor(50,40) == QColor(30,100,180),"nonzero fill or object transform");
         ok &= check(image.pixelColor(5,5) == QColor(Qt::white),"unexpected outside drawing");
         const auto half = image.pixelColor(130,30);
@@ -2418,7 +2443,7 @@ private:
         case PreparedPrimitive::Kind::Points:paintPoints(p,d,dirty);break;
         case PreparedPrimitive::Kind::Dynamic:paintDynamic(p,d.dynamic,dirty);break;
         case PreparedPrimitive::Kind::Ribbon:
-            if(d.ribbon.uniformAlpha())canvas_ribbon::paintUniform(*p,d.ribbon,d.ribbonColor);
+            if(d.ribbon.uniformAlpha()&&d.ribbon.contourSafe())canvas_ribbon::paintUniform(*p,d.ribbon,d.ribbonColor);
             else canvas_ribbon::paint(*p,d.ribbon,d.ribbonColor,true,dirty);
             break;
         }
