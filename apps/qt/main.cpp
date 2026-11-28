@@ -120,15 +120,22 @@ int main(int argc,char **argv) {
                 auto value=[&](const QString &key){
                     return canvas->menu("phenix.ink.pen").value("panel").toMap().value("values").toMap().value(key);
                 };
-                if(!invoke("preset-color-2","clicked")||value("color").toList()!=QVariantList{185,45,45}||!visible("toolOptionsPopup"))return 8;
+                auto checkValue=[&](const char *key,const QVariant &expected){
+                    const auto actual=value(key);
+                    if(actual==expected)return true;
+                    std::fprintf(stderr,"UI parameter mismatch %s: expected %s actual %s\n",key,
+                        qPrintable(QString::fromUtf8(payload(expected))),qPrintable(QString::fromUtf8(payload(actual))));
+                    return false;
+                };
+                if(!invoke("preset-color-2","clicked")||!checkValue("color",QVariantList{185,45,45})||!visible("toolOptionsPopup"))return 8;
                 if(!capture("qt-applied-color"))return 8;
                 if(!invoke("moreToolSettings","clicked")||!capture("qt-brush-settings")||!visible("toolOptionsPopup")||!invoke("toolSettingsPopup","close")||!invoke("toolOptionsPopup","close"))return 8;
-                if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("preset-width-6","clicked")||value("width").toDouble()!=12.)return 8;
-                if(!invoke("quick-opacity","clicked")||!capture("qt-quick-opacity")||!invoke("preset-opacity-2","clicked")||value("opacity").toDouble()!=0.5)return 8;
+                if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("preset-width-6","clicked")||!checkValue("width",12.))return 8;
+                if(!invoke("quick-opacity","clicked")||!capture("qt-quick-opacity")||!invoke("preset-opacity-2","clicked")||!checkValue("opacity",0.5))return 8;
                 if(!canvas->shellParameterStroke()||!capture("qt-adjusted-stroke"))return 8;
                 if(!invoke("quick-color","clicked")||!capture("qt-quick-color")||!invoke("customColorButton","clicked"))return 8;
                 auto *hex=findUi("customHexField");
-                if(!hex||!hex->setProperty("text","#36965c")||!invoke("customHexField","accepted")||!invoke("advancedColorPopup","accept")||value("color").toList()!=QVariantList{54,150,92})return 8;
+                if(!hex||!hex->setProperty("text","#36965c")||!invoke("customHexField","accepted")||!invoke("advancedColorPopup","accept")||!checkValue("color",QVariantList{54,150,92}))return 8;
                 if(!invoke("quickSettingsPopup","close")||!capture("qt-applied-custom-color"))return 8;
                 window->resize(360,800);
                 if(!capture("qt-phone-shell"))return 8;

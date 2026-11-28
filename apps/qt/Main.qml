@@ -76,11 +76,7 @@ ApplicationWindow {
         quickPopup.open()
     }
     function applyParameter(id,key,value) {
-        let panel=canvas.menu(id).panel
-        if (!panel) return false
-        let values=Object.assign({},panel.values)
-        values[key]=value
-        if (!canvas.action(id,{settings:values})) return false
+        if (!canvas.setParameter(id,key,value)) return false
         if (variantMenu.opened && variantMenu.tool.id===id) variantMenu.menuData=canvas.menu(id)
         if (settings.opened && settings.toolId===id) settings.menuData=canvas.menu(id)
         if (quickPopup.opened && quickPopup.toolId===id) quickPopup.menuData=canvas.menu(id)
@@ -90,7 +86,7 @@ ApplicationWindow {
         settings.toolId=t.id; settings.menuData=canvas.menu(t.id); settings.open()
     }
     // QVariantList sequences are not necessarily JavaScript arrays.
-    function rgb(v) {return v && v.length===3 ? Qt.rgb(Number(v[0])/255,Number(v[1])/255,Number(v[2])/255) : Qt.rgb(0,0,0)}
+    function rgb(v) {return v && v.length===3 ? Qt.rgba(Number(v[0])/255,Number(v[1])/255,Number(v[2])/255,1) : "#000000"}
     function hex(v) {return v && v.length===3 ? "#"+Array.from(v).map(n=>Number(n).toString(16).padStart(2,"0")).join("") : ""}
     function popupRect(p) {return Qt.rect(p.x,p.y,p.width,p.height)}
     function loadColor(v) {
@@ -135,12 +131,6 @@ ApplicationWindow {
     }
     function refreshQuick() {
         quickMenu=canvas.tool ? canvas.menu(canvas.tool) : ({})
-    }
-    function setQuick(key, value) {
-        let values=Object.assign({},quickMenu.panel.values)
-        values[key]=value
-        canvas.action(canvas.tool,{settings:values})
-        canvas.forceActiveFocus()
     }
     function quickLabel(p) {
         let v=quickMenu.panel.values[p.key]
@@ -785,9 +775,7 @@ ApplicationWindow {
         property string toolId
         property var menuData: ({})
         function applyParameter(key, value) {
-            let values = Object.assign({}, menuData.panel.values)
-            values[key] = value
-            if (canvas.action(toolId, {settings: values}))
+            if (canvas.setParameter(toolId,key,value))
                 menuData = canvas.menu(toolId)
         }
         function applyAction(action) {

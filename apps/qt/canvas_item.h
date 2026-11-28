@@ -11,6 +11,7 @@
 #include <QtQuick/QQuickPaintedItem>
 #include <QtQuick/QQuickWindow>
 #include <QtQml/QQmlApplicationEngine>
+#include <QtQml/QJSValue>
 #include <QtQml/qqmlregistration.h>
 #include <QGuiApplication>
 #include <QPainter>
@@ -66,8 +67,26 @@ inline QJsonObject object(char *raw) {
 }
 inline QByteArray json(const QJsonArray &value) { return QJsonDocument(value).toJson(QJsonDocument::Compact); }
 inline QByteArray json(const QJsonObject &value) { return QJsonDocument(value).toJson(QJsonDocument::Compact); }
+inline QJsonValue actionValue(const QVariant &value) {
+    // QML object literals passed to a QVariant parameter can arrive as
+    // QJSValue. QJsonValue::fromVariant alone silently converts them to null.
+    if(value.metaType()==QMetaType::fromType<QJSValue>())
+        return actionValue(value.value<QJSValue>().toVariant());
+    if(value.metaType()==QMetaType::fromType<QVariantMap>()){
+        QJsonObject result;
+        const auto map=value.toMap();
+        for(auto it=map.cbegin();it!=map.cend();++it)result.insert(it.key(),actionValue(it.value()));
+        return result;
+    }
+    if(value.metaType()==QMetaType::fromType<QVariantList>()){
+        QJsonArray result;
+        for(const auto &item:value.toList())result.append(actionValue(item));
+        return result;
+    }
+    return QJsonValue::fromVariant(value);
+}
 inline QByteArray payload(const QVariant &value) {
-    return json(QJsonArray{QJsonValue::fromVariant(value)}).mid(1).chopped(1);
+    return json(QJsonArray{actionValue(value)}).mid(1).chopped(1);
 }
 inline QColor color(const QJsonArray &rgb, double alpha = 1.0) {
     QColor c(rgb.at(0).toInt(), rgb.at(1).toInt(), rgb.at(2).toInt());
@@ -312,6 +331,15 @@ public:
     }
     Q_INVOKABLE QVariantMap menu(const QString &id) {
         return object(canvas_menu(id.toUtf8().constData())).toVariantMap();
+    }
+    Q_INVOKABLE bool setParameter(const QString &id,const QString &key,const QVariant &value) {
+        const auto descriptor=object(canvas_menu(id.toUtf8().constData())).value("panel").toObject();
+        auto values=descriptor.value("values").toObject();
+        if(!values.contains(key))return fail("Unknown tool parameter");
+        const auto next=actionValue(value);
+        if(next.isNull()||next.isUndefined())return fail("Invalid tool parameter");
+        values.insert(key,next);
+        return action(id,QJsonObject{{"settings",values}}.toVariantMap());
     }
     Q_INVOKABLE bool action(const QString &id, const QVariant &input) {
         cancel();
