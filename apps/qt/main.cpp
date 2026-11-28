@@ -127,6 +127,12 @@ int main(int argc,char **argv) {
                    !checkTouchTarget("fingerDrawButton")||!checkTouchTarget("fullSettingsToggle")||
                    !checkTouchTarget("direct-color-2"))return 8;
                 if(!invoke("allToolsButton","clicked")||!capture("qt-tool-library"))return 8;
+                auto *tile=qobject_cast<QQuickItem*>(findUi("library-tool-phenix.ink.pen"));
+                auto *pin=qobject_cast<QQuickItem*>(findUi("library-pin-phenix.ink.pen"));
+                if(!tile||!pin||tile->height()<48||pin->height()<48||
+                   tile->mapToScene(QPointF()).y()+.1<pin->mapToScene(QPointF(0,pin->height())).y()){
+                    std::fprintf(stderr,"Library tool and pin targets overlap or are too small\n");return 8;
+                }
                 auto *search=findUi("toolSearchField");
                 if(!search||!search->setProperty("text","rectangle")||!invoke("toolSearchField","textEdited")||
                    visible("toolCategoryScroll")||visible("emptyToolSearch")||!capture("qt-tool-search"))return 8;
@@ -193,6 +199,11 @@ int main(int argc,char **argv) {
                     std::fprintf(stderr,"Full settings palette must fit on one row\n");return 8;
                 }
                 auto *settingsScroll=findUi("fullSettingsScroll");
+                auto *scrollbar=qobject_cast<QQuickItem*>(findUi("inspectorScrollbar"));
+                auto *scroll=qobject_cast<QQuickItem*>(settingsScroll);
+                if(!scroll||!scrollbar||scrollbar->x()<scroll->width()-12){
+                    std::fprintf(stderr,"Inspector scrollbar must occupy trailing gutter\n");return 8;
+                }
                 if(!settingsScroll||settingsScroll->property("height").toDouble()<=420){
                     std::fprintf(stderr,"Tablet inspector did not use available vertical space\n");return 8;
                 }

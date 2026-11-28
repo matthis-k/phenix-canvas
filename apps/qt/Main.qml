@@ -671,6 +671,13 @@ ApplicationWindow {
                             background:Rectangle {
                                 radius:10
                                 color:categoryButton.highlighted?root.uiSelected:root.uiContainer
+                                border.width:categoryButton.activeFocus?2:0
+                                border.color:root.uiFocus
+                                Rectangle {
+                                    anchors.fill:parent;radius:parent.radius
+                                    color:root.uiOnSurface
+                                    opacity:categoryButton.down?0.12:categoryButton.hovered?0.08:0
+                                }
                             }
                             onClicked:{root.toolGroup=modelData;toolLibrary.query="";toolSearch.text=""}
                         }
@@ -708,21 +715,36 @@ ApplicationWindow {
                         delegate:Rectangle {
                             id:toolTile
                             required property var modelData
-                            Layout.fillWidth:true;Layout.preferredWidth:100;Layout.preferredHeight:94
-                            radius:9
-                            color:canvas.tool===modelData.id?"#e4effa":"#f7f8fa"
-                            border.color:canvas.tool===modelData.id?"#8baacb":"#e1e5ea"
+                            Layout.fillWidth:true;Layout.preferredWidth:100;Layout.preferredHeight:128
+                            radius:12
+                            property bool selected:canvas.tool===modelData.id
+                            color:selected?root.uiSelected:root.uiContainer
+                            border.color:selected?root.uiFocus:root.uiOutline
                             ToolButton {
-                                anchors.fill:parent; padding:6
+                                id:tileAction
+                                objectName:"library-tool-"+toolTile.modelData.id
+                                anchors.left:parent.left;anchors.right:parent.right
+                                anchors.bottom:parent.bottom;anchors.top:tilePin.bottom
+                                padding:4
                                 Accessible.name:toolTile.modelData.label
+                                Accessible.checkable:true
+                                Accessible.checked:toolTile.selected
                                 contentItem:Item {
                                     Column {
                                         width:parent.width
                                         anchors.verticalCenter:parent.verticalCenter
-                                        spacing:7
-                                        ToolGlyph {anchors.horizontalCenter:parent.horizontalCenter;svg:toolTile.modelData.icon||""}
-                                        Label {width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:toolTile.modelData.label;font.pixelSize:13;color:root.uiOnSurface}
+                                        spacing:4
+                                        ToolGlyph {
+                                            anchors.horizontalCenter:parent.horizontalCenter
+                                            svg:toolTile.modelData.icon||""
+                                            ink:toolTile.selected?root.uiPrimary:root.uiOnSurface
+                                        }
+                                        Label {width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:toolTile.modelData.label;font.pixelSize:13;font.weight:toolTile.selected?Font.Medium:Font.Normal;color:root.uiOnSurface}
                                     }
+                                }
+                                background:Rectangle {
+                                    radius:10;color:root.uiOnSurface
+                                    opacity:tileAction.down?0.12:tileAction.activeFocus?0.10:tileAction.hovered?0.08:0
                                 }
                                 onClicked:{toolLibrary.close();root.openTool(toolTile.modelData)}
                             }
@@ -730,6 +752,7 @@ ApplicationWindow {
                                 anchors.top:parent.top;anchors.right:parent.right
                                 width:root.touchTarget;height:root.touchTarget
                                 id:tilePin
+                                objectName:"library-pin-"+toolTile.modelData.id
                                 property bool pinned:root.pins.includes(toolTile.modelData.id)
                                 label:(pinned?"Unpin ":"Pin ")+toolTile.modelData.label
                                 checked:pinned
@@ -1228,6 +1251,12 @@ ApplicationWindow {
             ScrollBar.vertical:ScrollBar {
                 id:inspectorScrollbar
                 objectName:"inspectorScrollbar"
+                // Explicit geometry: custom attached bars must not fall
+                // back to x=0 on Android's Material style.
+                parent:settingsScroll
+                x:settingsScroll.width-width
+                y:0
+                height:settingsScroll.height
                 policy:settingsScroll.contentHeight>settingsScroll.availableHeight+1?ScrollBar.AlwaysOn:ScrollBar.AlwaysOff
                 width:8
                 padding:2
