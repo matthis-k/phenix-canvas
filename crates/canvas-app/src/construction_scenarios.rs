@@ -93,6 +93,37 @@ fn check_clean(editor: &Editor) -> Result<()> {
     require(editor.overlay(PEN)?.is_empty(),"guide overlay remained enabled")
 }
 
+fn check_crossings(editor: &Editor) -> Result<()> {
+    require(editor.document().objects().len()==4,"wrong crossing fixture guide count")?;
+    snap(editor,p(231.,161.),p(230.,160.),SnapKind::Intersection)?;
+    snap(editor,p(229.,241.),p(230.,240.),SnapKind::Intersection)?;
+    // The infinite extensions cross, but these finite guide segments do not.
+    let hit=editor.read(PEN).snap_hit(p(487.,101.),8.)?.ok_or("missing segment endpoint")?;
+    require(hit.kind != SnapKind::Intersection,"snap invented a crossing beyond the segment")
+}
+fn check_crossing_ink(editor: &Editor) -> Result<()> {
+    require(editor.document().objects().len()==5,"expected one crossing segment")?;
+    let o=editor.document().objects().last().ok_or("missing crossing segment")?;
+    require(o.type_id=="phenix.geometry.line","expected visible crossing segment")?;
+    let a: Point=serde_json::from_value(o.payload["start"].clone())?;
+    let b: Point=serde_json::from_value(o.payload["end"].clone())?;
+    require(close(o.transform.apply(a),p(230.,160.)) && close(o.transform.apply(b),p(230.,240.)),"line did not snap to both circle intersections")
+}
+fn crossing_case(device: &str) -> ToolScenario {
+    let mut steps=Vec::new();
+    shape(&mut steps,device,GUIDE_CIRCLE,p(200.,200.),p(200.,250.));
+    shape(&mut steps,device,GUIDE_CIRCLE,p(260.,200.),p(260.,250.));
+    shape(&mut steps,device,GUIDE_LINE,p(400.,100.),p(480.,100.));
+    shape(&mut steps,device,GUIDE_LINE,p(490.,80.),p(490.,120.));
+    steps.push(action(GUIDE_LINE,json!({"construction":{"kind":"cancel"}})));
+    steps.push(follow(true));
+    steps.push(ScenarioStep::Check(check_crossings));
+    shape(&mut steps,device,LINE,p(231.,161.),p(229.,241.));
+    steps.push(action(LINE,json!({"construction":{"kind":"cancel"}})));
+    steps.push(ScenarioStep::Check(check_crossing_ink));
+    ToolScenario{method:"workflow/circle-intersections".into(),device:device.into(),steps}
+}
+
 pub(super) fn cases() -> Vec<ToolScenario> {
     let mut out=Vec::new();
     for &device in POINTER_DEVICES {
@@ -131,6 +162,7 @@ pub(super) fn cases() -> Vec<ToolScenario> {
         steps.push(ScenarioStep::Check(check_clean));
         steps.push(ScenarioStep::Check(check_car));
         out.push(ToolScenario{method:"workflow/car/clean".into(),device:device.into(),steps});
+        out.push(crossing_case(device));
     }
     out
 }
