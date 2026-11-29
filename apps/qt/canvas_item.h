@@ -3563,8 +3563,10 @@ private:
         QString runKey;
         int runIndex=0;
         auto flush=[&]{
-            if(run.empty())return;
+            // Empty runs still occupy their compositing boundary. Visibility
+            // culling must not shift subsequent tile identities on pan.
             const auto index=QString::number(runIndex++);
+            if(run.empty())return;
             const auto key="raster:"+index+":"+viewKey+":"+runKey;
             const QRect extent=unbounded?viewport:runBounds.intersected(viewport);
             bool tiled=false;
