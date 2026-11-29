@@ -1135,6 +1135,32 @@ public:
             m_zoomSettle.stop();m_zoomPreview=false;update();
             if(!check(capture()==exactFinal,"interactive zoom settles to exact pixels"))return false;
             report(48,"hybrid_zoom_exact",exactZoom);report(48,"hybrid_zoom_interactive",interactiveZoom);
+            // A far pan removes scene nodes, forcing recreation on return.
+            // Compare CPU-only staging cache against native texture residency.
+            std::vector<double> stagedRevisit,residentRevisit;
+            for(bool resident:{false,true}){
+                m_hybridGpuTileResidency=resident;
+                if(!navigate(base,{0,0},{8192,8192},1.))return false;
+                if(capture().isNull())return false;
+                if(!navigate(base,{0,0},{0,0},1.))return false;
+                const auto expected=capture();
+                if(expected.isNull())return false;
+                const auto beforeUploads=m_hybridTextureCreates.load();
+                const auto beforeHits=m_hybridTextureHits.load();
+                auto &times=resident?residentRevisit:stagedRevisit;
+                for(int i=0;i<8;++i){
+                    if(!navigate(base,{0,0},{8192,8192},1.))return false;
+                    if(capture().isNull())return false;
+                    if(!navigate(base,{0,0},{0,0},1.))return false;
+                    timer.restart();const auto restored=capture();times.push_back(timer.nsecsElapsed()/1e6);
+                    if(!check(restored==expected,"offscreen texture revisit matches pixels"))return false;
+                }
+                if(resident){
+                    if(!check(m_hybridTextureCreates.load()==beforeUploads&&m_hybridTextureHits.load()>beforeHits,
+                        "offscreen texture revisit avoids texture creation"))return false;
+                }else if(!check(m_hybridTextureCreates.load()>beforeUploads,"staging-only revisit recreates textures"))return false;
+            }
+            report(48,"hybrid_revisit_staging",stagedRevisit);report(48,"hybrid_revisit_resident",residentRevisit);
             m_deadlineRaster=true;
             m_navigationSettle.stop();m_panPreview=false;
             // A new exact scale has no cached tiles. The first frame must
@@ -3383,11 +3409,24 @@ private:
     // transparent QPainter runs for the existing portable vocabulary.
     // Retained runs are reused during brush motion and untouched mesh nodes
     // never re-upload merely because a viewport or selection changed.
+    using TileTexture=std::shared_ptr<QSGTexture>;
+    // The scene node and the cache each hold a lease. Evicting a cache
+    // entry cannot destroy a texture still referenced by the scene.
+    // All leases remain confined to the Qt scene graph render thread.
+    struct ResidentTileNode : QSGSimpleTextureNode {
+        TileTexture resource;
+        explicit ResidentTileNode(TileTexture texture):resource(std::move(texture)){
+            setOwnsTexture(false);
+            setTexture(resource.get());
+        }
+    };
     struct HybridRoot : QSGClipNode {
         QHash<QString,QSGNode*> nodes;
-        // Render-thread-owned. Retain offscreen pixel tiles independently
-        // of QSG texture lifetime; visible textures stay in scene nodes.
+        // CPU staging pixels and native texture resources use the same
+        // core cache policy, with separate memory budgets. The texture
+        // cache is scoped to this scene graph/context and render thread.
         canvas_tiles::Cache<QImage> tiles{32u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
+        canvas_tiles::Cache<TileTexture> textures{32u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
         // Only retry a bounded number of times for a particular view.
         // The complete fallback remains authoritative if resources cannot
         // fit the cache or a backend allocation fails.
@@ -3400,6 +3439,7 @@ private:
         auto *root=old?static_cast<HybridRoot*>(old):new HybridRoot;
         root->setIsRectangular(true);root->setClipRect(boundingRect());
         if(!window()||width()<=0.||height()<=0.)return root;
+        if(!m_hybridGpuTileResidency)root->textures.clear();
         auto previous=std::exchange(root->nodes,{});
         // Reconcile the ordered scene in place. Detaching every retained
         // node dirties Qt's batching state even on a one-chunk pen update.
@@ -3492,7 +3532,8 @@ private:
                     const auto tileKey="tile:"+index+":"+scaleKey+":"+QString::number(qlonglong(tile.key_x))+":"+QString::number(qlonglong(tile.key_y))+":"+signature;
                     identities.push_back({{tile.key_x,tile.key_y},scope,tileKey});
                     const auto &identity=identities.back();
-                    cold.push_back(!previous.contains(identity.node)&&!root->tiles.contains(identity.key,identity.scope));
+                    cold.push_back(!previous.contains(identity.node)&&!root->tiles.contains(identity.key,identity.scope)&&
+                        !root->textures.contains(identity.key,identity.scope));
                 }
                 // Paint each cold strip once, then extract guttered tiles.
                 // The core decides membership, batching and ordering;
@@ -3548,7 +3589,7 @@ private:
                         // All tiles must be available at promotion time;
                         // old scene nodes may be evicted when fallback starts.
                         promote=std::all_of(identities.begin(),identities.end(),[&](const auto &id){
-                            return root->tiles.contains(id.key,id.scope);
+                            return root->tiles.contains(id.key,id.scope)||root->textures.contains(id.key,id.scope);
                         });
                     }
                     if(!promote){
@@ -3570,21 +3611,39 @@ private:
                     const auto &w=work.work[i];const auto &tile=w.tile;const auto &identity=identities[i];
                     if(previous.contains(identity.node))++m_hybridTileHits;
                     auto *node=static_cast<QSGSimpleTextureNode*>(retain(identity.node,[&]()->QSGNode*{
-                        bool hit=false;
-                        const auto image=root->tiles.acquire(identity.key,identity.scope,[&]()->std::optional<std::pair<QImage,size_t>>{
-                            auto image=std::move(generated[i]);
-                            if(image.isNull())image=paintStrip(tile,1,work.members+w.member_start,w.member_count);
-                            if(image.isNull())return std::nullopt;
-                            ++m_hybridTileRasters;
-                            const auto bytes=size_t(image.sizeInBytes());
-                            return std::make_pair(std::move(image),bytes);
-                        },&hit);
-                        if(!image)return nullptr;
-                        if(hit)++m_hybridTileHits;
-                        auto *texture=window()->createTextureFromImage(*image);
-                        if(!texture)return nullptr;
-                        auto *node=new QSGSimpleTextureNode;
-                        node->setTexture(texture);node->setOwnsTexture(true);
+                        auto upload=[&]()->std::optional<std::pair<TileTexture,size_t>>{
+                            bool hit=false;
+                            const auto image=root->tiles.acquire(identity.key,identity.scope,[&]()->std::optional<std::pair<QImage,size_t>>{
+                                auto image=std::move(generated[i]);
+                                if(image.isNull())image=paintStrip(tile,1,work.members+w.member_start,w.member_count);
+                                if(image.isNull())return std::nullopt;
+                                ++m_hybridTileRasters;
+                                const auto bytes=size_t(image.sizeInBytes());
+                                return std::make_pair(std::move(image),bytes);
+                            },&hit);
+                            if(!image)return std::nullopt;
+                            if(hit)++m_hybridTileHits;
+                            TileTexture texture(window()->createTextureFromImage(*image));
+                            if(!texture)return std::nullopt;
+                            ++m_hybridTextureCreates;
+                            // Approximate resident bytes (RGBA8, no mipmaps).
+                            // Do not use atlas textures or read pixels back.
+                            const auto bytes=size_t(image->sizeInBytes());
+                            return std::make_pair(std::move(texture),bytes);
+                        };
+                        TileTexture texture;
+                        if(m_hybridGpuTileResidency){
+                            bool hit=false;
+                            auto resident=root->textures.acquire(identity.key,identity.scope,upload,&hit);
+                            if(!resident)return nullptr;
+                            texture=std::move(*resident);
+                            if(hit){++m_hybridTileHits;++m_hybridTextureHits;}
+                        }else{
+                            auto created=upload();
+                            if(!created)return nullptr;
+                            texture=std::move(created->first);
+                        }
+                        auto *node=new ResidentTileNode(std::move(texture));
                         node->setSourceRect(QRectF(gutter,gutter,side,side));
                         return node;
                     }));
@@ -3750,8 +3809,9 @@ private:
         &&QQuickWindow::graphicsApi()!=QSGRendererInterface::Software;
     quint64 m_hybridSerial=0,m_hybridFrame=0,m_hybridGroupGeneration=0;
     bool m_hybridTiles=true;
-    bool m_deadlineRaster=true;
+    bool m_deadlineRaster=true,m_hybridGpuTileResidency=true;
     std::atomic<quint64> m_hybridTileHits{0},m_hybridTileRasters{0},m_hybridFallbackFrames{0},m_hybridTilePromotions{0};
+    std::atomic<quint64> m_hybridTextureCreates{0},m_hybridTextureHits{0};
     QString m_graphitePath;
     InputAdapter m_input;
     QJsonArray m_profile;
