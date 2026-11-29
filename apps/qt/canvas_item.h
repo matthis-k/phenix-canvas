@@ -1140,10 +1140,15 @@ public:
             // A new exact scale has no cached tiles. The first frame must
             // be complete, and eventual cache promotion must preserve it.
             m_hybridTiles=false;
-            if(!navigate(base,{0,0},{0,0},1.171))return false;
+            if(!navigate(base,{0,0},{0,0},2.))return false;
             const auto referenceFrame=capture();
-            m_hybridTiles=true;update();
+            if(!navigate(base,{0,0},{0,0},1.))return false;
+            capture();
+            m_hybridTiles=true;
             const auto beforeRefinement=m_hybridTileRasters.load();
+            const auto beforeFallback=m_hybridFallbackFrames.load();
+            const auto beforePromotion=m_hybridTilePromotions.load();
+            if(!navigate(base,{0,0},{0,0},2.))return false;
             timer.restart();const auto firstFrame=capture();
             const double firstMs=timer.nsecsElapsed()/1e6;
             if(!check(!firstFrame.isNull()&&firstFrame==referenceFrame,"deadline fallback preserves complete frame"))return false;
@@ -1153,7 +1158,8 @@ public:
                 refinementFrames.push_back(timer.nsecsElapsed()/1e6);
                 if(!check(frame==referenceFrame,"deadline refinement preserves pixels"))return false;
             }
-            if(!check(m_hybridTileRasters.load()>beforeRefinement,"deadline refinement populates tiles"))return false;
+            if(!check(m_hybridFallbackFrames.load()>beforeFallback&&m_hybridTileRasters.load()>beforeRefinement&&
+                m_hybridTilePromotions.load()>beforePromotion,"deadline refinement populates and promotes tiles"))return false;
             report(48,"hybrid_deadline_first_frame",{firstMs});report(48,"hybrid_deadline_refinement",refinementFrames);
         }
         return true;
@@ -2187,7 +2193,7 @@ protected:
         }
         if(terminal || points.size()>1)m_hold.stop();
         if(points.size()==1 && QLineF(points.first(),m_holdOrigin).length()>8){m_holdMoved=true;m_hold.stop();}
-        if (phase==QEvent::TouchCancel) { if(m_touchDrawing)cancel();m_navigating=false;m_navCount=0;return; }
+        if (phase==QEvent::TouchCancel) { if(m_touchDrawing)cancel();m_navigating=false;m_navCount=0;update();return; }
         if (m_drawing && !m_touchDrawing) return;
         if (m_touchDrawing) {
             if (phase==QEvent::TouchEnd && points.isEmpty()) {append(pointerSample(release,1,timestamp));finish();return;}
@@ -2207,7 +2213,7 @@ protected:
                 return;
             }
         }
-        if(points.isEmpty()||points.size()>2){m_navigating=false;m_navCount=0;return;}
+        if(points.isEmpty()||points.size()>2){const bool wasNavigating=m_navigating;m_navigating=false;m_navCount=0;if(wasNavigating)update();return;}
         const int count=int(points.size());
         const QPointF center=count==1?points.first():(points[0]+points[1])/2;
         const double span=count==1?1.:QLineF(points[0],points[1]).length();
@@ -2218,7 +2224,7 @@ protected:
         }
         navigate(m_navBase,m_navCenter,center,span/m_navSpan,true);
     }
-    void touchUngrabEvent() override { if (m_touchDrawing) cancel(); m_navigating = false; m_touchContacts=false; m_touchBlocked=false; }
+    void touchUngrabEvent() override { if (m_touchDrawing) cancel(); m_navigating = false; m_touchContacts=false; m_touchBlocked=false; update(); }
     bool navigate(const QJsonObject &base,QPointF from,QPointF to,double factor,bool interactive=false){
         const auto previousScale=viewScale();
         if(!canvas_navigate(json(base).constData(),from.x(),from.y(),to.x(),to.y(),factor))return false;
@@ -3546,6 +3552,7 @@ private:
                         });
                     }
                     if(!promote){
+                        ++m_hybridFallbackFrames;
                         tiled=false;
                         if(!busy&&attempt<16)requestRefinement=true;
                     }else root->refinementAttempts.remove(key);
@@ -3558,6 +3565,7 @@ private:
                             generated[batch.first+n]=batch.count==1?strip:strip.copy(int(n)*side,0,side+2*gutter,side+2*gutter);
                     }
                 }
+                if(promote&&hasFallback&&m_deadlineRaster&&work.count>0)++m_hybridTilePromotions;
                 if(promote)for(size_t i=0;i<work.count;++i){
                     const auto &w=work.work[i];const auto &tile=w.tile;const auto &identity=identities[i];
                     if(previous.contains(identity.node))++m_hybridTileHits;
@@ -3743,7 +3751,7 @@ private:
     quint64 m_hybridSerial=0,m_hybridFrame=0,m_hybridGroupGeneration=0;
     bool m_hybridTiles=true;
     bool m_deadlineRaster=true;
-    std::atomic<quint64> m_hybridTileHits{0},m_hybridTileRasters{0};
+    std::atomic<quint64> m_hybridTileHits{0},m_hybridTileRasters{0},m_hybridFallbackFrames{0},m_hybridTilePromotions{0};
     QString m_graphitePath;
     InputAdapter m_input;
     QJsonArray m_profile;
