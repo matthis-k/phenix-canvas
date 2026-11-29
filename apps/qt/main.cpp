@@ -424,6 +424,10 @@ int main(int argc,char **argv) {
                 const auto grain=canvas->parameterPreview("phenix.ink.pencil","grain",graphiteValues,192,40).value("source").toString();
                 if(grain.isEmpty()||!grain.startsWith("data:image/png;base64,")||
                    !invoke("collapseFullSettings","clicked"))return 8;
+                // The following assertions measure the side dock, not the
+                // portrait bottom dock left over from the earlier test.
+                window->resize(1280,800);
+                settle();
                 // Selection quick settings are independent, contributed icon choices.
                 canvas->setTool("phenix.selection.select");
                 settle();
@@ -433,7 +437,9 @@ int main(int argc,char **argv) {
                 if(dockItem->width()>120.||!visible("interactionStatusStrip")||
                    !invoke("fullSettingsToggle","clicked")||dockItem->width()>72.||
                    !visible("inspectorReadiness")||!capture("qt-selection-bounded-inspector")||
-                   !invoke("collapseFullSettings","clicked"))return 8;
+                   !invoke("collapseFullSettings","clicked")){
+                    std::fprintf(stderr,"Selection side-dock invariant failed: width=%.1f\n",dockItem->width());return 8;
+                }
                 if(visible("quickPaletteSection")||!visible("quick-strategy")||!visible("quick-operation")||
                    !visible("quick-contained")||!capture("qt-selection-new-rectangle"))return 8;
                 if(!invoke("quick-strategy","clicked")||selectionValue("strategy").toString()!="lasso"||
