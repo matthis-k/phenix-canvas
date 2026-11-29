@@ -16,3 +16,5 @@ pub mod cache;
 pub mod lod;
 
 pub mod scheduling;
+
+pub mod spatial;

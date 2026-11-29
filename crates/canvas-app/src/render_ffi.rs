@@ -488,3 +488,46 @@ mod contact_chunk_tests{
         }
     }
 }
+
+use canvas_render::spatial::VisibilityIndex;
+#[no_mangle]
+pub extern "C" fn canvas_visibility_new()->*mut VisibilityIndex{
+    super::guard(std::ptr::null_mut(),||Ok(Box::into_raw(Box::new(VisibilityIndex::default()))))
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_free(index:*mut VisibilityIndex){
+    if !index.is_null(){drop(unsafe{Box::from_raw(index)});}
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_clear(index:*mut VisibilityIndex){
+    if let Some(i)=unsafe{index.as_mut()}{i.clear();}
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_upsert(index:*mut VisibilityIndex,id:u64,bounds:Rect,known:bool){
+    super::guard((),||{
+        if let Some(i)=unsafe{index.as_mut()}{i.upsert(id,known.then_some(bounds));}
+        Ok(())
+    });
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_remove(index:*mut VisibilityIndex,id:u64){
+    super::guard((),||{
+        if let Some(i)=unsafe{index.as_mut()}{i.remove(id);}
+        Ok(())
+    });
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_query(index:*const VisibilityIndex,bounds:Rect)->*mut Vec<u64>{
+    super::guard(std::ptr::null_mut(),||Ok(unsafe{index.as_ref()}.map_or(std::ptr::null_mut(),|i|Box::into_raw(Box::new(i.query(bounds))))))
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_ids(ids:*const Vec<u64>,count:*mut usize)->*const u64{
+    if let Some(count)=unsafe{count.as_mut()}{*count=0;}
+    let Some(ids)=(unsafe{ids.as_ref()})else{return std::ptr::null();};
+    if let Some(count)=unsafe{count.as_mut()}{*count=ids.len();}
+    ids.as_ptr()
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_ids_free(ids:*mut Vec<u64>){
+    if !ids.is_null(){drop(unsafe{Box::from_raw(ids)});}
+}

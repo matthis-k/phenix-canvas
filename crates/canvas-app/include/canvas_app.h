@@ -79,6 +79,16 @@ CanvasDamagePixels canvas_render_damage(const CanvasDamageRect *rects,size_t cou
 enum { CANVAS_RASTER_TILE_SIDE=256, CANVAS_RASTER_TILE_GUTTER=4, CANVAS_RASTER_MAX_TILES=256 };
 typedef struct CanvasRasterTile { int64_t key_x,key_y; double screen_x,screen_y; } CanvasRasterTile;
 size_t canvas_render_raster_tiles(CanvasDamageRect extent,double offset_x,double offset_y,CanvasRasterTile *out,size_t capacity);
+typedef struct CanvasVisibilityIndex CanvasVisibilityIndex;
+typedef struct CanvasVisibilityIds CanvasVisibilityIds;
+CanvasVisibilityIndex *canvas_visibility_new(void);
+void canvas_visibility_free(CanvasVisibilityIndex *index);
+void canvas_visibility_clear(CanvasVisibilityIndex *index);
+void canvas_visibility_upsert(CanvasVisibilityIndex *index,uint64_t id,CanvasDamageRect bounds,bool known);
+void canvas_visibility_remove(CanvasVisibilityIndex *index,uint64_t id);
+CanvasVisibilityIds *canvas_visibility_query(const CanvasVisibilityIndex *index,CanvasDamageRect bounds);
+const uint64_t *canvas_visibility_ids(const CanvasVisibilityIds *ids,size_t *count);
+void canvas_visibility_ids_free(CanvasVisibilityIds *ids);
 typedef struct CanvasRasterPlan CanvasRasterPlan;
 typedef struct CanvasRasterBatches CanvasRasterBatches;
 typedef struct CanvasRasterWork { CanvasRasterTile tile; size_t member_start,member_count; } CanvasRasterWork;

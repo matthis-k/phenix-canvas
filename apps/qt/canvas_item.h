@@ -1161,6 +1161,16 @@ public:
                 }else if(!check(m_hybridTextureCreates.load()>beforeUploads,"staging-only revisit recreates textures"))return false;
             }
             report(48,"hybrid_revisit_staging",stagedRevisit);report(48,"hybrid_revisit_resident",residentRevisit);
+            // Stable ordinary groups outside a conservative tile margin
+            // should not enter paint planning. Indexed and exhaustive
+            // scene traversal must remain pixel-identical.
+            m_sceneVisibility=false;
+            if(!navigate(base,{0,0},{8192,8192},1.))return false;
+            const auto exhaustive=capture();
+            m_sceneVisibility=true;
+            const auto culled=m_hybridCulledGroups.load();update();
+            if(!check(capture()==exhaustive&&m_hybridCulledGroups.load()>culled,
+                "shared visibility culls offscreen groups without pixel changes"))return false;
             m_deadlineRaster=true;
             m_navigationSettle.stop();m_panPreview=false;
             // A new exact scale has no cached tiles. The first frame must
@@ -2500,7 +2510,7 @@ private:
         if (!appendOnly&&!repair) {
             m_cache={}; m_cachedCount=0;
         }
-        if (reset) {m_groups.clear();m_preparedGroups.clear();}
+        if (reset) {m_groups.clear();m_preparedGroups.clear();canvas_visibility_clear(m_visibility.get());}
         m_order = nextOrder;
         if(scene.contains("layer_order"))m_layerOrder=scene.value("layer_order").toArray();
         const auto liveIds=scene.contains("live_ids")?scene.value("live_ids").toArray():m_liveIds;
@@ -2508,7 +2518,10 @@ private:
             QSet<QString> live;
             for(const auto &id:liveIds)live.insert(key(id));
             for(auto it=m_preparedGroups.begin();it!=m_preparedGroups.end();){
-                if(!live.contains(it.key())){m_groups.remove(it.key());it=m_preparedGroups.erase(it);}else ++it;
+                if(!live.contains(it.key())){
+                    canvas_visibility_remove(m_visibility.get(),uint64_t(it.key().toLongLong()));
+                    m_groups.remove(it.key());it=m_preparedGroups.erase(it);
+                }else ++it;
             }
             m_liveIds=liveIds;
         }
@@ -2523,6 +2536,11 @@ private:
                 if(!typed)m_groups.insert(id,group);
                 else m_groups.remove(id);
                 incoming[size_t(i)].generation=++m_hybridGroupGeneration;
+                const auto &prepared=incoming[size_t(i)];
+                const auto bounds=prepared.transform.mapRect(prepared.bounds);
+                canvas_visibility_upsert(m_visibility.get(),uint64_t(id.toLongLong()),
+                    {bounds.left(),bounds.top(),bounds.right(),bounds.bottom()},
+                    prepared.hasBounds&&prepared.transform.isAffine());
                 m_preparedGroups.insert(id,std::move(incoming[size_t(i)]));
             }
         }
@@ -3731,6 +3749,22 @@ private:
             }
             flushCoverage();composedPreviewLayers.insert(id);
         };
+        // Query in document coordinates with sufficient margin for
+        // guttered full tiles at any supported interactive resolution.
+        // Keep coverage unions and contact boundaries intact for now;
+        // transformed previews bypass the committed bounds index.
+        std::unique_ptr<CanvasVisibilityIds,decltype(&canvas_visibility_ids_free)> visible(nullptr,canvas_visibility_ids_free);
+        QSet<quint64> visibleIds;
+        if(m_sceneVisibility&&m_cull&&m_visibility&&view.isAffine()&&dpr>0.){
+            bool invertible=false;
+            const auto inverse=(view*QTransform::fromScale(dpr,dpr)).inverted(&invertible);
+            if(invertible){
+                const auto query=inverse.mapRect(QRectF(viewport).adjusted(-320,-320,320,320));
+                visible.reset(canvas_visibility_query(m_visibility.get(),{query.left(),query.top(),query.right(),query.bottom()}));
+                size_t count=0;const auto *ids=canvas_visibility_ids(visible.get(),&count);
+                for(size_t i=0;i<count;++i)visibleIds.insert(ids[i]);
+            }
+        }
         auto drawObject=[&](const QString &k,const PreparedGroup &g){
             if(hidden.contains(k)){
                 size_t fragment=0;
@@ -3741,6 +3775,10 @@ private:
                 return;
             }
             const auto replacement=transforms.value(k).toArray();
+            if(visible&&replacement.isEmpty()&&!g.contact&&!g.coverageCount&&
+                !visibleIds.contains(uint64_t(k.toLongLong()))){
+                ++m_hybridCulledGroups;return;
+            }
             const auto transform=replacement.isEmpty()?g.transform:canvas_detail::decodeTransform(replacement);
             drawGroupInOrder(k,g,transform,k+"/"+QString::number(g.generation)+QString::fromUtf8(json(replacement)),replacement.isEmpty());
         };
@@ -3809,7 +3847,9 @@ private:
         &&QQuickWindow::graphicsApi()!=QSGRendererInterface::Software;
     quint64 m_hybridSerial=0,m_hybridFrame=0,m_hybridGroupGeneration=0;
     bool m_hybridTiles=true;
-    bool m_deadlineRaster=true,m_hybridGpuTileResidency=true;
+    bool m_deadlineRaster=true,m_hybridGpuTileResidency=true,m_sceneVisibility=true;
+    std::unique_ptr<CanvasVisibilityIndex,decltype(&canvas_visibility_free)> m_visibility{canvas_visibility_new(),canvas_visibility_free};
+    std::atomic<quint64> m_hybridCulledGroups{0};
     std::atomic<quint64> m_hybridTileHits{0},m_hybridTileRasters{0},m_hybridFallbackFrames{0},m_hybridTilePromotions{0};
     std::atomic<quint64> m_hybridTextureCreates{0},m_hybridTextureHits{0};
     QString m_graphitePath;
