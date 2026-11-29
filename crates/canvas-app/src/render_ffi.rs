@@ -55,6 +55,21 @@ pub unsafe extern "C" fn canvas_raster_batches(plan:*const RasterPlan,cold:*cons
         Ok(tiles::cold_batches(plan,cold).map_or(std::ptr::null_mut(),|p|Box::into_raw(Box::new(p))))
     })
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn canvas_raster_batches_prioritize(plan:*const RasterPlan,batches:*mut RasterBatches,x:f64,y:f64){
+    if let Some((plan,batches))=unsafe{plan.as_ref()}.zip(unsafe{batches.as_mut()}){
+        tiles::prioritize_batches(plan,batches,x,y);
+    }
+}
+#[no_mangle]
+pub extern "C" fn canvas_render_refinement_allowed(elapsed_us:u64,estimated_us:u64,completed:usize,live_input:bool,navigating:bool)->bool{
+    canvas_render::scheduling::FrameBudget{elapsed_us,estimated_us,completed,live_input,navigating}.allows_refinement()
+}
+#[no_mangle]
+pub extern "C" fn canvas_render_refinement_estimate(previous:u64,measured:u64)->u64{
+    canvas_render::scheduling::estimate(previous,measured)
+}
 #[no_mangle]
 pub unsafe extern "C" fn canvas_raster_batches_view(batches:*const RasterBatches)->RasterBatchView{
     unsafe{batches.as_ref()}.map_or(RasterBatchView{work:std::ptr::null(),count:0,members:std::ptr::null(),member_count:0},|p|RasterBatchView{work:p.work.as_ptr(),count:p.work.len(),members:p.members.as_ptr(),member_count:p.members.len()})

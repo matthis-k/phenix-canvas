@@ -104,6 +104,17 @@ pub fn cold_batches(plan:&RasterPlan,cold:&[u8])->Option<RasterBatches>{
     }
     Some(out)
 }
+/// Prefer visible-center work when a frame cannot finish every cold strip.
+pub fn prioritize_batches(plan:&RasterPlan,batches:&mut RasterBatches,center_x:f64,center_y:f64){
+    if !center_x.is_finite()||!center_y.is_finite(){return;}
+    let distance=|b:&RasterBatch|{
+        let t=plan.work[b.first].tile;
+        let x=t.screen_x+f64::from(SIDE)*b.count as f64*0.5-center_x;
+        let y=t.screen_y+f64::from(SIDE)*0.5-center_y;
+        x.hypot(y)
+    };
+    batches.work.sort_by(|a,b|distance(a).total_cmp(&distance(b)).then(a.first.cmp(&b.first)));
+}
 /// CPU viewport reuse must only capture complete, unclipped tiles.
 pub fn complete(offset_x:i64,offset_y:i64,width:i32,height:i32)->Option<Vec<RasterTile>>{
     if offset_x.unsigned_abs()>1_000_000_000||offset_y.unsigned_abs()>1_000_000_000||width<0||height<0{return None;}
@@ -209,6 +220,14 @@ mod tests{
                 assert!(tiles.windows(2).all(|w|w[0].tile.key_y==w[1].tile.key_y&&w[0].tile.key_x+1==w[1].tile.key_x));
             }
             assert_eq!(seen,cold);
+            let mut batches=cold_batches(&p,&cold).unwrap();
+            prioritize_batches(&p,&mut batches,640.,360.);
+            let distance=|b:&RasterBatch|{
+                let t=p.work[b.first].tile;
+                (t.screen_x+128.*b.count as f64-640.).hypot(t.screen_y+128.-360.)
+            };
+            assert!(batches.work.windows(2).all(|w|distance(&w[0])<=distance(&w[1])));
+            assert_eq!(batches.work.iter().map(|b|b.count).sum::<usize>(),cold.iter().map(|v|*v as usize).sum::<usize>());
         }
     }
     #[test]fn complete_lattice_matches_containment(){

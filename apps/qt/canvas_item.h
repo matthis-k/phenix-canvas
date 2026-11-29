@@ -193,6 +193,9 @@ public:
         m_frame.setSingleShot(true);
         m_frame.setInterval(16);
         connect(&m_frame, &QTimer::timeout, this, &CanvasItem::preview);
+        m_navigationSettle.setSingleShot(true);
+        m_navigationSettle.setInterval(80);
+        connect(&m_navigationSettle,&QTimer::timeout,this,[this]{m_panPreview=false;update();});
         m_zoomSettle.setSingleShot(true);
         m_zoomSettle.setInterval(120);
         connect(&m_zoomSettle,&QTimer::timeout,this,[this]{
@@ -1063,6 +1066,9 @@ public:
             report(count,"preview_prepare",prepare);report(count,"frame_readback",frame);report(count,"commit",commit);report(count,"growing_preview_prepare",growing);report(count,"growing_frame_readback",growingFrames);
         }
         if(expectGpu){
+            // Existing exact parity benchmarks use synchronous tiles.
+            // The progressive path is exercised separately below.
+            m_deadlineRaster=false;
             // New, empty layer underneath existing content. Verify the
             // preview is obscured by upper-layer ink, just like the commit.
             const QString layers="phenix.layers.manage";
@@ -1129,6 +1135,26 @@ public:
             m_zoomSettle.stop();m_zoomPreview=false;update();
             if(!check(capture()==exactFinal,"interactive zoom settles to exact pixels"))return false;
             report(48,"hybrid_zoom_exact",exactZoom);report(48,"hybrid_zoom_interactive",interactiveZoom);
+            m_deadlineRaster=true;
+            m_navigationSettle.stop();m_panPreview=false;
+            // A new exact scale has no cached tiles. The first frame must
+            // be complete, and eventual cache promotion must preserve it.
+            m_hybridTiles=false;
+            if(!navigate(base,{0,0},{0,0},1.171))return false;
+            const auto referenceFrame=capture();
+            m_hybridTiles=true;update();
+            const auto beforeRefinement=m_hybridTileRasters.load();
+            timer.restart();const auto firstFrame=capture();
+            const double firstMs=timer.nsecsElapsed()/1e6;
+            if(!check(!firstFrame.isNull()&&firstFrame==referenceFrame,"deadline fallback preserves complete frame"))return false;
+            std::vector<double> refinementFrames;
+            for(int i=0;i<20;++i){
+                update();timer.restart();const auto frame=capture();
+                refinementFrames.push_back(timer.nsecsElapsed()/1e6);
+                if(!check(frame==referenceFrame,"deadline refinement preserves pixels"))return false;
+            }
+            if(!check(m_hybridTileRasters.load()>beforeRefinement,"deadline refinement populates tiles"))return false;
+            report(48,"hybrid_deadline_first_frame",{firstMs});report(48,"hybrid_deadline_refinement",refinementFrames);
         }
         return true;
     }
@@ -2197,6 +2223,8 @@ protected:
         const auto previousScale=viewScale();
         if(!canvas_navigate(json(base).constData(),from.x(),from.y(),to.x(),to.y(),factor))return false;
         reload();
+        if(interactive&&m_hybrid){m_panPreview=true;m_navigationSettle.start();}
+        else if(!interactive){m_panPreview=false;m_navigationSettle.stop();}
         if(interactive&&m_hybrid&&(viewScale()!=previousScale||m_zoomPreview)){
             m_zoomPreview=true;m_zoomSettle.start();
         }else if(!interactive){
@@ -2211,7 +2239,7 @@ protected:
         const auto pixels=e->pixelDelta();
         const auto pivot=e->position();
         if(!pixels.isNull() && !(e->modifiers()&Qt::ControlModifier))
-            navigate(m_view,pivot,pivot+QPointF(pixels),1.);
+            navigate(m_view,pivot,pivot+QPointF(pixels),1.,true);
         else {
             const double delta=pixels.isNull()?e->angleDelta().y():pixels.y()*3.;
             navigate(m_view,pivot,pivot,std::pow(1.0015,delta),true);
@@ -2222,7 +2250,7 @@ protected:
         if(!m_open||m_drawing||m_navigating)return false;
         if(kind==Qt::BeginNativeGesture||kind==Qt::EndNativeGesture)return true;
         if(kind==Qt::ZoomNativeGesture)return navigate(m_view,pivot,pivot,1+value,true);
-        if(kind==Qt::PanNativeGesture)return navigate(m_view,pivot,pivot+delta,1.);
+        if(kind==Qt::PanNativeGesture)return navigate(m_view,pivot,pivot+delta,1.,true);
         return false;
     }
     bool eventFilter(QObject *watched, QEvent *event) override {
@@ -2502,6 +2530,7 @@ private:
         const auto tool=isGesture(resolved)?resolved:m_tool;
         if (tool.isEmpty()) return;
         m_zoomPreview=false;m_zoomSettle.stop();
+        m_panPreview=false;m_navigationSettle.stop();
         m_gestureTool = tool;
         m_drawing = true;
         m_samples.clear();
@@ -3353,6 +3382,13 @@ private:
         // Render-thread-owned. Retain offscreen pixel tiles independently
         // of QSG texture lifetime; visible textures stay in scene nodes.
         canvas_tiles::Cache<QImage> tiles{32u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
+        // Only retry a bounded number of times for a particular view.
+        // The complete fallback remains authoritative if resources cannot
+        // fit the cache or a backend allocation fails.
+        QHash<QString,int> refinementAttempts;
+        QString refinementView;
+        uint64_t stripEstimateUs=1500;
+        quint64 refinementSerial=0;
     };
     QSGNode *updateHybridScene(QSGNode *old){
         auto *root=old?static_cast<HybridRoot*>(old):new HybridRoot;
@@ -3382,6 +3418,13 @@ private:
         const QSize pixels(qCeil(width()*dpr),qCeil(height()*dpr));
         const auto viewKey=QString::fromUtf8(json(previewView.isEmpty()?m_view:previewView))+"/"+QString::number(pixels.width())+"x"+QString::number(pixels.height());
         const QRect viewport(QPoint(0,0),pixels);
+        if(root->refinementView!=viewKey||root->refinementSerial!=m_hybridSerial){
+            root->refinementView=viewKey;root->refinementSerial=m_hybridSerial;
+            root->refinementAttempts.clear();
+        }
+        QElapsedTimer frameClock;frameClock.start();
+        size_t refinements=0;
+        bool requestRefinement=false;
         QRect runBounds;
         bool unbounded=false;
         auto extendBounds=[&](const PreparedGroup &g,const QTransform &transform)->QRectF{
@@ -3450,6 +3493,7 @@ private:
                 // QPainter only executes the resulting raster work.
                 std::unique_ptr<CanvasRasterBatches,decltype(&canvas_raster_batches_free)> batches(
                     canvas_raster_batches(plan.get(),cold.data(),cold.size()),canvas_raster_batches_free);
+                canvas_raster_batches_prioritize(plan.get(),batches.get(),pixels.width()*ratio*0.5,pixels.height()*ratio*0.5);
                 const auto batchView=canvas_raster_batches_view(batches.get());
                 auto paintStrip=[&](const CanvasRasterTile &tile,size_t count,const size_t *members,size_t memberCount){
                     QImage image(int(count)*side+2*gutter,side+2*gutter,QImage::Format_ARGB32_Premultiplied);
@@ -3464,14 +3508,57 @@ private:
                     painter.end();
                     return image;
                 };
-                for(size_t i=0;i<batchView.count;++i){
-                    const auto &batch=batchView.work[i];
-                    auto strip=paintStrip(work.work[batch.first].tile,batch.count,batchView.members+batch.member_start,batch.member_count);
-                    if(strip.isNull())continue;
-                    for(size_t n=0;n<batch.count;++n)
-                        generated[batch.first+n]=batch.count==1?strip:strip.copy(int(n)*side,0,side+2*gutter,side+2*gutter);
+                const auto coldCount=size_t(std::count(cold.begin(),cold.end(),uint8_t(1)));
+                const bool hasFallback=previous.contains(key);
+                // Only defer whole-run promotion when missing work is
+                // substantial, and the full exact/approximate fallback can
+                // be presented instead. Never show an incomplete tile set.
+                const bool progressive=m_deadlineRaster&&tiled&&work.count<=64&&
+                    (coldCount>=4||(hasFallback&&coldCount>0));
+                bool promote=true;
+                if(progressive){
+                    auto &attempt=root->refinementAttempts[key];
+                    const bool busy=m_drawing||m_navigating||m_zoomPreview||m_panPreview;
+                    promote=false;
+                    if(hasFallback&&!busy&&attempt<16){
+                        ++attempt;
+                        for(size_t i=0;i<batchView.count;++i){
+                            if(!canvas_render_refinement_allowed(uint64_t(frameClock.nsecsElapsed()/1000),
+                                    root->stripEstimateUs,refinements,m_drawing,m_navigating||m_zoomPreview||m_panPreview))break;
+                            const auto &batch=batchView.work[i];
+                            QElapsedTimer stripClock;stripClock.start();
+                            auto strip=paintStrip(work.work[batch.first].tile,batch.count,batchView.members+batch.member_start,batch.member_count);
+                            if(!strip.isNull())for(size_t n=0;n<batch.count;++n){
+                                const auto &identity=identities[batch.first+n];
+                                auto image=batch.count==1?strip:strip.copy(int(n)*side,0,side+2*gutter,side+2*gutter);
+                                if(!image.isNull()){
+                                    root->tiles.put(identity.key,image,size_t(image.sizeInBytes()),identity.scope);
+                                    ++m_hybridTileRasters;
+                                }
+                            }
+                            root->stripEstimateUs=canvas_render_refinement_estimate(root->stripEstimateUs,uint64_t(stripClock.nsecsElapsed()/1000));
+                            ++refinements;
+                        }
+                        // All tiles must be available at promotion time;
+                        // old scene nodes may be evicted when fallback starts.
+                        promote=std::all_of(identities.begin(),identities.end(),[&](const auto &id){
+                            return root->tiles.contains(id.key,id.scope);
+                        });
+                    }
+                    if(!promote){
+                        tiled=false;
+                        if(!busy&&attempt<16)requestRefinement=true;
+                    }else root->refinementAttempts.remove(key);
+                }else{
+                    for(size_t i=0;i<batchView.count;++i){
+                        const auto &batch=batchView.work[i];
+                        auto strip=paintStrip(work.work[batch.first].tile,batch.count,batchView.members+batch.member_start,batch.member_count);
+                        if(strip.isNull())continue;
+                        for(size_t n=0;n<batch.count;++n)
+                            generated[batch.first+n]=batch.count==1?strip:strip.copy(int(n)*side,0,side+2*gutter,side+2*gutter);
+                    }
                 }
-                for(size_t i=0;i<work.count;++i){
+                if(promote)for(size_t i=0;i<work.count;++i){
                     const auto &w=work.work[i];const auto &tile=w.tile;const auto &identity=identities[i];
                     if(previous.contains(identity.node))++m_hybridTileHits;
                     auto *node=static_cast<QSGSimpleTextureNode*>(retain(identity.node,[&]()->QSGNode*{
@@ -3642,6 +3729,7 @@ private:
         }
         flush();
         for(auto *node:previous){root->removeChildNode(node);delete node;}
+        if(requestRefinement)QMetaObject::invokeMethod(this,[this]{update();},Qt::QueuedConnection);
         return root;
     }
     // The rendering strategy is fixed for the item's lifetime: replacing a
@@ -3654,6 +3742,7 @@ private:
         &&QQuickWindow::graphicsApi()!=QSGRendererInterface::Software;
     quint64 m_hybridSerial=0,m_hybridFrame=0,m_hybridGroupGeneration=0;
     bool m_hybridTiles=true;
+    bool m_deadlineRaster=true;
     std::atomic<quint64> m_hybridTileHits{0},m_hybridTileRasters{0};
     QString m_graphitePath;
     InputAdapter m_input;
@@ -3694,8 +3783,8 @@ private:
     std::vector<CanvasPointerSample> m_samples;
     QJsonObject m_view, m_preview, m_hover;
     QString m_viewPreference;
-    QTimer m_frame, m_save, m_hold,m_zoomSettle;
-    bool m_zoomPreview=false;
+    QTimer m_frame, m_save, m_hold,m_zoomSettle,m_navigationSettle;
+    bool m_zoomPreview=false,m_panPreview=false;
     QPointF m_holdOrigin;
     bool m_holdMoved=false;
     int m_navCount=0;

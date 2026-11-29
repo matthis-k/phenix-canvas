@@ -89,6 +89,9 @@ CanvasRasterPlan *canvas_raster_plan(CanvasDamageRect extent,double x,double y,c
 CanvasRasterPlanView canvas_raster_plan_view(const CanvasRasterPlan *plan);
 void canvas_raster_plan_free(CanvasRasterPlan *plan);
 CanvasRasterBatches *canvas_raster_batches(const CanvasRasterPlan *plan,const uint8_t *cold,size_t count);
+void canvas_raster_batches_prioritize(const CanvasRasterPlan *plan,CanvasRasterBatches *batches,double x,double y);
+bool canvas_render_refinement_allowed(uint64_t elapsed_us,uint64_t estimated_us,size_t completed,bool live_input,bool navigating);
+uint64_t canvas_render_refinement_estimate(uint64_t previous,uint64_t measured);
 CanvasRasterBatchView canvas_raster_batches_view(const CanvasRasterBatches *batches);
 void canvas_raster_batches_free(CanvasRasterBatches *batches);
 enum { CANVAS_RETAINED_TILE_SIDE=128 };
