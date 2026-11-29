@@ -566,10 +566,10 @@ pub unsafe extern "C" fn canvas_raster_prefetch_extent(view:Rect,dx:f64,dy:f64,o
     *out=r;true
 }
 #[no_mangle]
-pub unsafe extern "C" fn canvas_raster_prefetch_candidates(plan:*const RasterPlan,view:Rect,cold:*const u8,count:usize,out:*mut usize,capacity:usize)->usize{
+pub unsafe extern "C" fn canvas_raster_prefetch_candidates(plan:*const RasterPlan,view:Rect,cold:*const u8,count:usize,vx:f64,vy:f64,out:*mut usize,capacity:usize)->usize{
     super::guard(0,||{
         let Some((p,cold))=unsafe{plan.as_ref()}.zip(unsafe{slice(cold,count)})else{return Ok(0);};
-        let ids=tiles::prefetch_candidates(p,view,cold,capacity);
+        let ids=tiles::prefetch_candidates(p,view,cold,vx,vy,capacity);
         if !ids.is_empty()&&!out.is_null()&&out.is_aligned(){
             unsafe{std::ptr::copy_nonoverlapping(ids.as_ptr(),out,ids.len());}
             Ok(ids.len())
@@ -580,3 +580,13 @@ pub unsafe extern "C" fn canvas_raster_prefetch_candidates(plan:*const RasterPla
 pub extern "C" fn canvas_render_prefetch_allowed(elapsed_us:u64,estimated_us:u64,live_input:bool,navigating:bool)->bool{
     canvas_render::scheduling::FrameBudget{elapsed_us,estimated_us,completed:0,live_input,navigating}.allows_prefetch()
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn canvas_render_pan_velocity(vx:f64,vy:f64,dx:f64,dy:f64,seconds:f64,out:*mut f64){
+    if !out.is_null()&&out.is_aligned(){
+        let velocity=tiles::pan_velocity([vx,vy],[dx,dy],seconds);
+        unsafe{std::ptr::copy_nonoverlapping(velocity.as_ptr(),out,2);}
+    }
+}
+#[no_mangle]
+pub extern "C" fn canvas_render_prefetch_margin()->f64{tiles::PREFETCH_MAX_MARGIN}

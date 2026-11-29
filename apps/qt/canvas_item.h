@@ -193,6 +193,12 @@ public:
         m_frame.setSingleShot(true);
         m_frame.setInterval(16);
         connect(&m_frame, &QTimer::timeout, this, &CanvasItem::preview);
+        m_prefetchTimer.setSingleShot(true);
+        connect(&m_prefetchTimer,&QTimer::timeout,this,[this]{
+            if(!m_open||!m_hybrid||!m_predictivePrefetch)return;
+            if(m_drawing||m_navigating||m_panPreview||m_zoomPreview){m_prefetchTimer.start(100);return;}
+            m_prefetchIdleRequested=true;update();
+        });
         m_navigationSettle.setSingleShot(true);
         m_navigationSettle.setInterval(80);
         connect(&m_navigationSettle,&QTimer::timeout,this,[this]{m_panPreview=false;update();});
@@ -2313,12 +2319,18 @@ protected:
     bool navigate(const QJsonObject &base,QPointF from,QPointF to,double factor,bool interactive=false){
         const auto previousScale=viewScale();
         const auto previousTransform=viewTransform(m_view);
+        const double seconds=m_panClock.isValid()?m_panClock.nsecsElapsed()/1e9:0.016;
+        m_panClock.start();
         if(!canvas_navigate(json(base).constData(),from.x(),from.y(),to.x(),to.y(),factor))return false;
         reload();
         if(interactive&&m_hybrid){
             const auto next=viewTransform(m_view);
-            m_prefetchMotion=viewScale()==previousScale?QPointF(next.dx()-previousTransform.dx(),next.dy()-previousTransform.dy()):QPointF{};
-            ++m_prefetchGeneration;
+            if(viewScale()==previousScale){
+                double velocity[2]{};
+                canvas_render_pan_velocity(m_prefetchMotion.x(),m_prefetchMotion.y(),
+                    next.dx()-previousTransform.dx(),next.dy()-previousTransform.dy(),seconds,velocity);
+                m_prefetchMotion={velocity[0],velocity[1]};
+            }else m_prefetchMotion={};
             m_panPreview=true;m_navigationSettle.start();
         }
         else if(!interactive){m_panPreview=false;m_navigationSettle.stop();m_prefetchMotion={};}
@@ -2627,7 +2639,14 @@ private:
             }else{m_cache={};m_cachedCount=0;}
         }
         const double oldScale=viewScale();
+        const auto oldView=m_view;
         m_view = scene.value("view").toObject();
+        // A normal presentation always precedes any speculative idle pass.
+        if(m_hybrid&&m_predictivePrefetch){
+            m_prefetchIdleRequested=false;
+            if(sceneChanged||oldView!=m_view)++m_prefetchGeneration;
+            m_prefetchTimer.start(150);
+        }
         if(viewScale()!=oldScale)emit viewScaleChanged();
         const auto interaction=scene.value("interaction").toObject().toVariantMap();
         if(interaction!=m_interaction){m_interaction=interaction;emit interactionChanged();}
@@ -2642,6 +2661,7 @@ private:
         if (tool.isEmpty()) return;
         m_zoomPreview=false;m_zoomSettle.stop();
         m_panPreview=false;m_navigationSettle.stop();m_prefetchMotion={};
+        m_prefetchIdleRequested=false;m_prefetchTimer.stop();
         m_gestureTool = tool;
         m_drawing = true;
         m_samples.clear();
@@ -2760,6 +2780,8 @@ private:
     }
     void hover(QPointF pos,const QString &resolved={},const CanvasPointerSample *sample=nullptr) {
         if (m_open && !m_drawing && !m_tool.isEmpty()) {
+            m_prefetchIdleRequested=false;
+            if(m_hybrid&&m_predictivePrefetch)m_prefetchTimer.start(150);
             const auto tool=isGesture(resolved)?resolved:m_tool;
             canvas_damage::FrameDamage damage;
             transientDamage(damage,m_hover);
@@ -3506,6 +3528,9 @@ private:
         // cache is scoped to this scene graph/context and render thread.
         canvas_tiles::Cache<QImage> tiles{32u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
         canvas_tiles::Cache<TileTexture> textures{32u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
+        // Speculation can evict only other speculation. A demand hit
+        // promotes the immutable image into the normal cache.
+        canvas_tiles::Cache<QImage> speculative{16u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
         // Only retry a bounded number of times for a particular view.
         // The complete fallback remains authoritative if resources cannot
         // fit the cache or a backend allocation fails.
@@ -3513,6 +3538,8 @@ private:
         QString refinementView;
         uint64_t stripEstimateUs=1500;
         quint64 refinementSerial=0,prefetchGeneration=0;
+        size_t prefetchAttempts=0,prefetchProduced=0;
+        uint64_t prefetchEstimateUs=750;
     };
     QSGNode *updateHybridScene(QSGNode *old){
         auto *root=old?static_cast<HybridRoot*>(old):new HybridRoot;
@@ -3543,22 +3570,32 @@ private:
         const QSize pixels(qCeil(width()*dpr),qCeil(height()*dpr));
         const auto viewKey=QString::fromUtf8(json(previewView.isEmpty()?m_view:previewView))+"/"+QString::number(pixels.width())+"x"+QString::number(pixels.height());
         const QRect viewport(QPoint(0,0),pixels);
-        if(root->refinementView!=viewKey||root->refinementSerial!=m_hybridSerial){
+        const bool settledView=root->refinementView==viewKey&&root->refinementSerial==m_hybridSerial;
+        if(!settledView){
             root->refinementView=viewKey;root->refinementSerial=m_hybridSerial;
             root->refinementAttempts.clear();
         }
         QElapsedTimer frameClock;frameClock.start();
         size_t refinements=0;
-        // Optional speculation is attempted once for the latest pan, never
-        // in a retry loop. Limit it to two tiles across all runs per frame.
-        size_t prefetchRemaining=0;
+        // A separate idle timer requests this pass, after the normal
+        // presentation. Only current-scene work may be queued. No stale
+        // paint closures survive the updatePaintNode call.
         const bool busyFrame=m_drawing||m_navigating||m_zoomPreview||m_panPreview;
-        CanvasDamageRect predicted{};
-        const CanvasDamageRect physicalView{0.,0.,double(pixels.width()),double(pixels.height())};
-        if(m_predictivePrefetch&&!busyFrame&&root->prefetchGeneration!=m_prefetchGeneration){
+        const bool idleRequested=std::exchange(m_prefetchIdleRequested,false);
+        if(root->prefetchGeneration!=m_prefetchGeneration||!settledView){
             root->prefetchGeneration=m_prefetchGeneration;
-            if(canvas_raster_prefetch_extent(physicalView,m_prefetchMotion.x()*dpr,m_prefetchMotion.y()*dpr,&predicted))prefetchRemaining=2;
+            root->prefetchAttempts=0;root->prefetchProduced=0;
         }
+        const CanvasDamageRect physicalView{0.,0.,double(pixels.width()),double(pixels.height())};
+        CanvasDamageRect predicted{};
+        const auto velocity=m_prefetchMotion*dpr;
+        const bool prefetchActive=m_predictivePrefetch&&idleRequested&&!busyFrame&&settledView&&
+            root->prefetchAttempts<32&&root->prefetchProduced<48&&
+            canvas_raster_prefetch_extent(physicalView,velocity.x(),velocity.y(),&predicted);
+        size_t prefetchRemaining=prefetchActive?std::min<size_t>(2,48-root->prefetchProduced):0;
+        if(prefetchActive)++root->prefetchAttempts;
+        bool requestPrefetch=idleRequested&&!busyFrame&&!settledView;
+        std::vector<std::function<void()>> prefetchJobs;
         bool requestRefinement=false;
         QRect runBounds;
         bool unbounded=false;
@@ -3627,7 +3664,7 @@ private:
                     identities.push_back(identityFor(work.work[i],work.members));
                     const auto &identity=identities.back();
                     cold.push_back(!previous.contains(identity.node)&&!root->tiles.contains(identity.key,identity.scope)&&
-                        !root->textures.contains(identity.key,identity.scope));
+                        !root->textures.contains(identity.key,identity.scope)&&!root->speculative.contains(identity.key,identity.scope));
                 }
                 // Paint each cold strip once, then extract guttered tiles.
                 // The core decides membership, batching and ordering;
@@ -3636,7 +3673,7 @@ private:
                     canvas_raster_batches(plan.get(),cold.data(),cold.size()),canvas_raster_batches_free);
                 canvas_raster_batches_prioritize(plan.get(),batches.get(),pixels.width()*ratio*0.5,pixels.height()*ratio*0.5);
                 const auto batchView=canvas_raster_batches_view(batches.get());
-                auto paintStrip=[&](const CanvasRasterTile &tile,size_t count,const size_t *members,size_t memberCount){
+                auto paintStrip=[view,dpr,rasterScale,ratio](const std::vector<Paint> &paints,const CanvasRasterTile &tile,size_t count,const size_t *members,size_t memberCount){
                     QImage image(int(count)*side+2*gutter,side+2*gutter,QImage::Format_ARGB32_Premultiplied);
                     if(image.isNull())return image;
                     image.setDevicePixelRatio(dpr);image.fill(Qt::transparent);
@@ -3645,7 +3682,7 @@ private:
                     const QTransform tileView(rasterScale/dpr,view.m12()*ratio,view.m21()*ratio,view.m22()*ratio,
                         (gutter-double(tile.key_x)*side)/dpr,(gutter-double(tile.key_y)*side)/dpr);
                     painter.setWorldTransform(tileView,true);
-                    for(size_t n=0;n<memberCount;++n)run[members[n]](&painter);
+                    for(size_t n=0;n<memberCount;++n)paints[members?members[n]:n](&painter);
                     painter.end();
                     return image;
                 };
@@ -3668,7 +3705,7 @@ private:
                                     root->stripEstimateUs,refinements,m_drawing,m_navigating||m_zoomPreview||m_panPreview))break;
                             const auto &batch=batchView.work[i];
                             QElapsedTimer stripClock;stripClock.start();
-                            auto strip=paintStrip(work.work[batch.first].tile,batch.count,batchView.members+batch.member_start,batch.member_count);
+                            auto strip=paintStrip(run,work.work[batch.first].tile,batch.count,batchView.members+batch.member_start,batch.member_count);
                             if(!strip.isNull())for(size_t n=0;n<batch.count;++n){
                                 const auto &identity=identities[batch.first+n];
                                 auto image=batch.count==1?strip:strip.copy(int(n)*side,0,side+2*gutter,side+2*gutter);
@@ -3683,7 +3720,7 @@ private:
                         // All tiles must be available at promotion time;
                         // old scene nodes may be evicted when fallback starts.
                         promote=std::all_of(identities.begin(),identities.end(),[&](const auto &id){
-                            return root->tiles.contains(id.key,id.scope)||root->textures.contains(id.key,id.scope);
+                            return root->tiles.contains(id.key,id.scope)||root->textures.contains(id.key,id.scope)||root->speculative.contains(id.key,id.scope);
                         });
                     }
                     if(!promote){
@@ -3694,7 +3731,7 @@ private:
                 }else{
                     for(size_t i=0;i<batchView.count;++i){
                         const auto &batch=batchView.work[i];
-                        auto strip=paintStrip(work.work[batch.first].tile,batch.count,batchView.members+batch.member_start,batch.member_count);
+                        auto strip=paintStrip(run,work.work[batch.first].tile,batch.count,batchView.members+batch.member_start,batch.member_count);
                         if(strip.isNull())continue;
                         for(size_t n=0;n<batch.count;++n)
                             generated[batch.first+n]=batch.count==1?strip:strip.copy(int(n)*side,0,side+2*gutter,side+2*gutter);
@@ -3709,7 +3746,16 @@ private:
                             bool hit=false;
                             const auto image=root->tiles.acquire(identity.key,identity.scope,[&]()->std::optional<std::pair<QImage,size_t>>{
                                 auto image=std::move(generated[i]);
-                                if(image.isNull())image=paintStrip(tile,1,work.members+w.member_start,w.member_count);
+                                if(image.isNull()){
+                                    if(const auto *prefetched=root->speculative.get(identity.key,identity.scope)){
+                                        image=*prefetched;
+                                        root->speculative.remove(identity.key,identity.scope);
+                                        ++m_hybridPrefetchHits;
+                                        const auto bytes=size_t(image.sizeInBytes());
+                                        return std::make_pair(std::move(image),bytes);
+                                    }
+                                    image=paintStrip(run,tile,1,work.members+w.member_start,w.member_count);
+                                }
                                 if(image.isNull())return std::nullopt;
                                 ++m_hybridTileRasters;
                                 const auto bytes=size_t(image.sizeInBytes());
@@ -3746,15 +3792,13 @@ private:
                         node->setFiltering(QSGTexture::Linear);
                     }
                 }
-                // Speculative work is CPU staging only. Never evict warm
-                // tiles to make room for it, and don't prefetch until the
-                // current run is complete. Recompute identities from the
-                // same authoritative ordered membership as normal tiles.
-                if(promote&&prefetchRemaining&&ratio==1.&&
-                    canvas_render_prefetch_allowed(uint64_t(frameClock.nsecsElapsed()/1000),root->stripEstimateUs,m_drawing,busyFrame)){
-                    constexpr size_t tileBytes=size_t(side+2*gutter)*(side+2*gutter)*4;
-                    const size_t freeTiles=(32u*1024u*1024u-std::min<size_t>(root->tiles.bytes(),32u*1024u*1024u))/tileBytes;
-                    if(freeTiles){
+                // Plan optional work only for a settled, complete stable
+                // run. Execute it after all visible scene nodes reconcile.
+                // The dedicated speculative cache cannot evict demand data.
+                if(prefetchActive&&ratio==1.){
+                    if(!promote||!prefetchRemaining){
+                        requestPrefetch=true;
+                    }else if(canvas_render_prefetch_allowed(uint64_t(frameClock.nsecsElapsed()/1000),root->prefetchEstimateUs,m_drawing,busyFrame)){
                         std::unique_ptr<CanvasRasterPlan,decltype(&canvas_raster_plan_free)> future(
                             canvas_raster_plan(predicted,view.dx()*dpr,view.dy()*dpr,objects.data(),objects.size()),canvas_raster_plan_free);
                         const auto futureView=canvas_raster_plan_view(future.get());
@@ -3763,24 +3807,28 @@ private:
                         for(size_t i=0;i<futureView.count;++i){
                             futureIds.push_back(identityFor(futureView.work[i],futureView.members));
                             const auto &id=futureIds.back();
-                            missing.push_back(!root->tiles.contains(id.key,id.scope)&&!root->textures.contains(id.key,id.scope)&&!root->nodes.contains(id.node));
+                            missing.push_back(!root->tiles.contains(id.key,id.scope)&&!root->textures.contains(id.key,id.scope)&&
+                                !root->speculative.contains(id.key,id.scope)&&!root->nodes.contains(id.node));
                         }
-                        size_t chosen[2]{};
+                        size_t chosen[3]{};
                         const auto count=canvas_raster_prefetch_candidates(future.get(),physicalView,missing.data(),missing.size(),
-                            chosen,std::min(prefetchRemaining,freeTiles));
-                        for(size_t n=0;n<count;++n){
-                            if(!canvas_render_prefetch_allowed(uint64_t(frameClock.nsecsElapsed()/1000),root->stripEstimateUs,m_drawing,busyFrame))break;
+                            velocity.x(),velocity.y(),chosen,prefetchRemaining+1);
+                        if(count>prefetchRemaining)requestPrefetch=true;
+                        const auto accepted=std::min(count,prefetchRemaining);
+                        for(size_t n=0;n<accepted;++n){
                             const auto i=chosen[n];const auto &w=futureView.work[i];const auto &id=futureIds[i];
-                            QElapsedTimer cost;cost.start();
-                            auto image=paintStrip(w.tile,1,futureView.members+w.member_start,w.member_count);
-                            if(!image.isNull()){
-                                root->tiles.put(id.key,image,size_t(image.sizeInBytes()),id.scope);
-                                ++m_hybridPrefetchedTiles;
-                            }
-                            root->stripEstimateUs=canvas_render_refinement_estimate(root->stripEstimateUs,uint64_t(cost.nsecsElapsed()/1000));
-                            --prefetchRemaining;
+                            std::vector<Paint> paints;paints.reserve(w.member_count);
+                            for(size_t j=0;j<w.member_count;++j)paints.push_back(run[futureView.members[w.member_start+j]]);
+                            prefetchJobs.push_back([this,root,paintStrip,tile=w.tile,id,paints=std::move(paints)]{
+                                auto image=paintStrip(paints,tile,1,nullptr,paints.size());
+                                if(!image.isNull()){
+                                    root->speculative.put(id.key,image,size_t(image.sizeInBytes()),id.scope);
+                                    ++m_hybridPrefetchedTiles;++root->prefetchProduced;
+                                }
+                            });
                         }
-                    }
+                        prefetchRemaining-=accepted;
+                    }else requestPrefetch=true;
                 }
             }
             if(!tiled&&!extent.isEmpty())retain(key,[&]()->QSGNode*{
@@ -3872,8 +3920,8 @@ private:
             bool invertible=false;
             const auto inverse=(view*QTransform::fromScale(dpr,dpr)).inverted(&invertible);
             if(invertible){
-                const auto query=inverse.mapRect(QRectF(viewport).adjusted(-320.-(prefetchRemaining?256.:0.),-320.-(prefetchRemaining?256.:0.),
-                    320.+(prefetchRemaining?256.:0.),320.+(prefetchRemaining?256.:0.)));
+                const double margin=320.+(prefetchActive?canvas_render_prefetch_margin():0.);
+                const auto query=inverse.mapRect(QRectF(viewport).adjusted(-margin,-margin,margin,margin));
                 std::vector<uint64_t> extra;extra.reserve(size_t(hidden.size()+transforms.size()));
                 for(const auto &id:hidden)extra.push_back(uint64_t(id.toLongLong()));
                 for(auto it=transforms.begin();it!=transforms.end();++it)extra.push_back(uint64_t(it.key().toLongLong()));
@@ -3952,7 +4000,26 @@ private:
         }
         flush();
         for(auto *node:previous){root->removeChildNode(node);delete node;}
+        // All mandatory scene reconciliation and refinement comes
+        // first. An idle request is not a hard real-time background task:
+        // each native painter call is still cooperative.
+        if(!requestRefinement){
+            for(auto &job:prefetchJobs){
+                if(!canvas_render_prefetch_allowed(uint64_t(frameClock.nsecsElapsed()/1000),root->prefetchEstimateUs,m_drawing,busyFrame)){
+                    requestPrefetch=true;break;
+                }
+                QElapsedTimer cost;cost.start();job();
+                root->prefetchEstimateUs=canvas_render_refinement_estimate(root->prefetchEstimateUs,uint64_t(cost.nsecsElapsed()/1000));
+            }
+        }else if(!prefetchJobs.empty())requestPrefetch=true;
         if(requestRefinement)QMetaObject::invokeMethod(this,[this]{update();},Qt::QueuedConnection);
+        if(requestPrefetch&&root->prefetchAttempts<32&&root->prefetchProduced<48){
+            const auto generation=m_prefetchGeneration;
+            QMetaObject::invokeMethod(this,[this,generation]{
+                if(generation==m_prefetchGeneration&&!m_prefetchTimer.isActive()&&!m_drawing&&!m_navigating)
+                    m_prefetchTimer.start(32);
+            },Qt::QueuedConnection);
+        }
         return root;
     }
     // The rendering strategy is fixed for the item's lifetime: replacing a
@@ -3967,8 +4034,11 @@ private:
     bool m_hybridTiles=true;
     bool m_deadlineRaster=true,m_hybridGpuTileResidency=true,m_sceneVisibility=true,m_predictivePrefetch=true;
     QPointF m_prefetchMotion;
+    QElapsedTimer m_panClock;
     quint64 m_prefetchGeneration=0;
-    std::atomic<quint64> m_hybridPrefetchedTiles{0};
+    bool m_prefetchIdleRequested=false;
+    QTimer m_prefetchTimer;
+    std::atomic<quint64> m_hybridPrefetchedTiles{0},m_hybridPrefetchHits{0};
     std::unique_ptr<CanvasVisibilityIndex,decltype(&canvas_visibility_free)> m_visibility{canvas_visibility_new(),canvas_visibility_free};
     std::atomic<quint64> m_hybridCulledGroups{0};
     std::atomic<quint64> m_hybridTileHits{0},m_hybridTileRasters{0},m_hybridFallbackFrames{0},m_hybridTilePromotions{0};

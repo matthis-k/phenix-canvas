@@ -101,7 +101,9 @@ typedef struct CanvasRasterPlanView { const CanvasRasterWork *work; size_t count
 typedef struct CanvasRasterBatchView { const CanvasRasterBatch *work; size_t count; const size_t *members; size_t member_count; } CanvasRasterBatchView;
 CanvasRasterPlan *canvas_raster_plan(CanvasDamageRect extent,double x,double y,const CanvasDamageRect *objects,size_t count);
 bool canvas_raster_prefetch_extent(CanvasDamageRect view,double dx,double dy,CanvasDamageRect *out);
-size_t canvas_raster_prefetch_candidates(const CanvasRasterPlan *plan,CanvasDamageRect view,const uint8_t *cold,size_t count,size_t *out,size_t capacity);
+size_t canvas_raster_prefetch_candidates(const CanvasRasterPlan *plan,CanvasDamageRect view,const uint8_t *cold,size_t count,double vx,double vy,size_t *out,size_t capacity);
+void canvas_render_pan_velocity(double vx,double vy,double dx,double dy,double seconds,double *out);
+double canvas_render_prefetch_margin(void);
 bool canvas_render_prefetch_allowed(uint64_t elapsed_us,uint64_t estimated_us,bool live_input,bool navigating);
 CanvasRasterPlanView canvas_raster_plan_view(const CanvasRasterPlan *plan);
 void canvas_raster_plan_free(CanvasRasterPlan *plan);

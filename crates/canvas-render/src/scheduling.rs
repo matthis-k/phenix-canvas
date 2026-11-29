@@ -10,10 +10,11 @@ pub struct FrameBudget{
 }
 impl FrameBudget{
     pub const REFINEMENT_US:u64=4_000;
+    pub const PREFETCH_US:u64=2_000;
     /// Speculation never gets the guaranteed first-unit exception.
     pub fn allows_prefetch(self)->bool{
         !self.live_input&&!self.navigating&&
-            self.elapsed_us.saturating_add(self.estimated_us)<=Self::REFINEMENT_US
+            self.elapsed_us.saturating_add(self.estimated_us)<=Self::PREFETCH_US
     }
     /// Admission is cooperative at bounded work-unit boundaries, not a
     /// hard deadline for arbitrary backend calls. During input, spend no

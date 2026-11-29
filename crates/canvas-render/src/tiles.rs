@@ -115,26 +115,43 @@ pub fn prioritize_batches(plan:&RasterPlan,batches:&mut RasterBatches,center_x:f
     };
     batches.work.sort_by(|a,b|distance(a).total_cmp(&distance(b)).then(a.first.cmp(&b.first)));
 }
-/// Predict the next exposed strip from the last physical-pixel pan.
-/// Screen motion is opposite the newly exposed document direction.
-/// Limit speculation to one tile width and ignore tiny/noisy movements.
-pub fn prefetch_extent(view:Rect,dx:f64,dy:f64)->Option<Rect>{
-    if !view.valid()||!dx.is_finite()||!dy.is_finite(){return None;}
-    let width=view.right-view.left;let height=view.bottom-view.top;
-    if width<=0.||height<=0.||dx.hypot(dy)<2.{return None;}
-    let distance=f64::from(SIDE);
-    let mut r=view;
-    if dx.abs()>=dy.abs(){
-        if dx>0.{r.left-=distance;}else{r.right+=distance;}
-    }else if dy>0.{r.top-=distance;}else{r.bottom+=distance;}
-    Some(r)
+/// Initial defaults, in physical pixels and seconds. The near ring is
+/// unconditional; only the leading edge expands with measured velocity.
+pub const PREFETCH_HORIZON_SECONDS:f64=0.15;
+pub const PREFETCH_MAX_RINGS:f64=3.;
+pub const PREFETCH_MAX_MARGIN:f64=SIDE as f64*PREFETCH_MAX_RINGS;
+/// Exponential smoothing in physical pixels/second. A paused gesture
+/// starts a new estimate; neither an old sample nor a zoom predicts pan.
+pub fn pan_velocity(previous:[f64;2],delta:[f64;2],seconds:f64)->[f64;2]{
+    if !seconds.is_finite()||seconds<=0.||seconds>0.15||delta.iter().any(|x|!x.is_finite()){return [0.;2];}
+    let dt=seconds.max(0.008);
+    let weight=1.-(-dt/0.04).exp();
+    std::array::from_fn(|i|{
+        let prior=if previous[i].is_finite(){previous[i]}else{0.};
+        let sample=(delta[i]/dt).clamp(-20_000.,20_000.);
+        (prior*(1.-weight)+sample*weight).clamp(-20_000.,20_000.)
+    })
 }
-/// Select cold tiles outside the current viewport only. Their order is
-/// nearest-first, with deterministic lattice tie breaks. Reusing ordinary
-/// tile membership guarantees identical content keys at later presentation.
-pub fn prefetch_candidates(plan:&RasterPlan,view:Rect,cold:&[u8],limit:usize)->Vec<usize>{
+pub fn prefetch_extent(view:Rect,vx:f64,vy:f64)->Option<Rect>{
+    if !view.valid()||view.right<=view.left||view.bottom<=view.top{return None;}
+    let side=f64::from(SIDE);
+    let reach=|v:f64|if v.is_finite(){
+        (v.abs()*PREFETCH_HORIZON_SECONDS/side).ceil().clamp(1.,PREFETCH_MAX_RINGS)*side
+    }else{side};
+    Some(Rect{
+        left:view.left-if vx>0.{reach(vx)}else{side},
+        right:view.right+if vx<0.{reach(vx)}else{side},
+        top:view.top-if vy>0.{reach(vy)}else{side},
+        bottom:view.bottom+if vy<0.{reach(vy)}else{side},
+    })
+}
+/// First fill the near ring, biased towards the predicted direction.
+/// Then fill farther leading tiles. Never select already visible/warm work.
+pub fn prefetch_candidates(plan:&RasterPlan,view:Rect,cold:&[u8],vx:f64,vy:f64,limit:usize)->Vec<usize>{
     if !view.valid()||cold.len()!=plan.work.len(){return vec![];}
     let side=f64::from(SIDE);
+    let speed=vx.hypot(vy);
+    let direction=if speed.is_finite()&&speed>32.{[-vx/speed,-vy/speed]}else{[0.,0.]};
     let mut candidates:Vec<_>=plan.work.iter().enumerate().filter(|(i,w)|{
         let t=w.tile;
         cold[*i]!=0&&(t.screen_x+side<=view.left||t.screen_x>=view.right||
@@ -143,10 +160,15 @@ pub fn prefetch_candidates(plan:&RasterPlan,view:Rect,cold:&[u8],limit:usize)->V
         let t=w.tile;
         let x=(view.left-t.screen_x-side).max(t.screen_x-view.right).max(0.);
         let y=(view.top-t.screen_y-side).max(t.screen_y-view.bottom).max(0.);
-        (i,x.hypot(y))
+        let dx=t.screen_x+side*0.5-(view.left+view.right)*0.5;
+        let dy=t.screen_y+side*0.5-(view.top+view.bottom)*0.5;
+        let ring=(x.max(y)/side).floor();
+        let bias=-(dx*direction[0]+dy*direction[1]);
+        (i,ring,bias,dx.hypot(dy))
     }).collect();
-    candidates.sort_by(|a,b|a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-    candidates.into_iter().take(limit.min(8)).map(|(i,_)|i).collect()
+    candidates.sort_by(|a,b|a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2))
+        .then(a.3.total_cmp(&b.3)).then(a.0.cmp(&b.0)));
+    candidates.into_iter().take(limit.min(8)).map(|(i,_,_,_)|i).collect()
 }
 /// CPU viewport reuse must only capture complete, unclipped tiles.
 pub fn complete(offset_x:i64,offset_y:i64,width:i32,height:i32)->Option<Vec<RasterTile>>{
@@ -263,20 +285,26 @@ mod tests{
             assert_eq!(batches.work.iter().map(|b|b.count).sum::<usize>(),cold.iter().map(|v|*v as usize).sum::<usize>());
         }
     }
-    #[test]fn prefetch_only_exposed_cold_neighbors(){
+    #[test]fn prefetch_local_ring_and_velocity_extension(){
         let view=Rect{left:0.,top:0.,right:512.,bottom:512.};
-        let expanded=prefetch_extent(view,-50.,2.).unwrap();
-        assert_eq!(expanded.right,768.);
-        let plan=raster_plan(expanded,0.,0.,&[expanded]).unwrap();
-        let mut cold=vec![1;plan.work.len()];
-        let ids=prefetch_candidates(&plan,view,&cold,8);
-        assert_eq!(ids.len(),2);
-        assert!(ids.iter().all(|&i|plan.work[i].tile.key_x==2));
-        cold[ids[0]]=0;
-        assert_eq!(prefetch_candidates(&plan,view,&cold,8),vec![ids[1]]);
-        assert!(prefetch_candidates(&plan,view,&cold,0).is_empty());
-        assert_eq!(prefetch_extent(view,0.,100.).unwrap().top,-256.);
-        assert!(prefetch_extent(view,0.5,0.).is_none());
+        let near=prefetch_extent(view,0.,0.).unwrap();
+        assert_eq!([near.left,near.top,near.right,near.bottom],[-256.,-256.,768.,768.]);
+        let fast=prefetch_extent(view,-6000.,0.).unwrap();
+        assert_eq!([fast.left,fast.top,fast.right,fast.bottom],[-256.,-256.,1280.,768.]);
+        let p=raster_plan(fast,0.,0.,&[fast]).unwrap();
+        let mut cold=vec![1;p.work.len()];
+        let ids=prefetch_candidates(&p,view,&cold,-6000.,0.,8);
+        assert!(ids.iter().all(|&i|{let t=p.work[i].tile;t.key_x<0||t.key_x>=2||t.key_y<0||t.key_y>=2}));
+        assert_eq!(p.work[ids[0]].tile.key_x,2);
+        for i in ids{cold[i]=0;}
+        let next=prefetch_candidates(&p,view,&cold,-6000.,0.,8);
+        assert!(next.iter().all(|&i|cold[i]!=0));
+        let stationary=prefetch_candidates(&p,view,&vec![1;p.work.len()],0.,0.,8);
+        assert!(stationary.iter().all(|&i|p.work[i].tile.key_x<3));
+        let diagonal=prefetch_extent(view,6000.,-6000.).unwrap();
+        assert_eq!([diagonal.left,diagonal.bottom],[-768.,1280.]);
+        assert_eq!(pan_velocity([1000.,0.],[0.,0.],0.2),[0.,0.]);
+        assert!(pan_velocity([0.,0.],[-128.,0.],0.016)[0] < -2000.);
     }
     #[test]fn complete_lattice_matches_containment(){
         for tx in (-300..=300).step_by(17){for ty in (-300..=300).step_by(23){
