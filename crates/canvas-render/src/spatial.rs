@@ -40,6 +40,8 @@ pub struct VisibilityIndex{
     base:Option<BoundsTree<u64>>,
     unknown:Vec<u64>,
     delta:BTreeMap<u64,Option<Option<Rect>>>,
+    order:BTreeMap<u64,usize>,
+    anchors:std::collections::BTreeSet<u64>,
 }
 impl VisibilityIndex{
     pub fn clear(&mut self){*self=Self::default();}
@@ -50,11 +52,29 @@ impl VisibilityIndex{
         self.maybe_rebuild();
     }
     pub fn remove(&mut self,id:u64){
+        self.anchors.remove(&id);
         if self.entries.remove(&id).is_some(){self.delta.insert(id,None);self.maybe_rebuild();}
     }
     fn maybe_rebuild(&mut self){
         if self.delta.len()<=128usize.max(self.entries.len()/32).min(2048){return;}
         self.rebuild();
+    }
+    /// The document supplies authoritative order only when it changes.
+    /// Compositing barriers must survive visibility culling.
+    pub fn set_order(&mut self,ids:&[u64]){
+        self.order=ids.iter().enumerate().map(|(i,&id)|(id,i)).collect();
+    }
+    pub fn set_anchor(&mut self,id:u64,anchor:bool){
+        if anchor{self.anchors.insert(id);}else{self.anchors.remove(&id);}
+    }
+    pub fn ordered_query(&self,bounds:Rect,extra:&[u64])->Vec<u64>{
+        let mut ids=self.query(bounds);
+        ids.extend(self.anchors.iter().copied());
+        ids.extend(extra.iter().copied());
+        ids.sort_unstable();ids.dedup();
+        ids.retain(|id|self.order.contains_key(id));
+        ids.sort_unstable_by_key(|id|self.order[id]);
+        ids
     }
     pub fn rebuild(&mut self){
         self.base=BoundsTree::build(self.entries.iter().filter_map(|(&id,&r)|r.map(|r|(r,id))).collect());
@@ -79,6 +99,19 @@ impl VisibilityIndex{
 mod tests{
     use super::*;
     fn rect(x:f64,y:f64)->Rect{Rect{left:x,top:y,right:x+8.,bottom:y+8.}}
+    #[test]fn ordered_visibility_preserves_barriers_and_preview_replacements(){
+        let mut index=VisibilityIndex::default();
+        for id in 0..10000{index.upsert(id,Some(rect(id as f64*10.,0.)));}
+        let order:Vec<_>=(0..10000).rev().collect();
+        index.set_order(&order);
+        index.set_anchor(8000,true);index.set_anchor(5000,true);
+        assert_eq!(index.ordered_query(rect(20.,0.),&[9000,2,9000,10001]),vec![9000,8000,5000,2]);
+        index.remove(8000);
+        index.set_order(&[2,9000,5000]);
+        assert_eq!(index.ordered_query(rect(20.,0.),&[9000]),vec![2,9000,5000]);
+        index.set_anchor(5000,false);
+        assert_eq!(index.ordered_query(rect(20.,0.),&[]),vec![2]);
+    }
     #[test]fn visibility_matches_exhaustive_across_edits_and_navigation(){
         let mut index=VisibilityIndex::default();
         for id in 0..10000{index.upsert(id,Some(rect((id%100) as f64*10.,(id/100) as f64*10.)));}

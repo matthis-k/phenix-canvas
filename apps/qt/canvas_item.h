@@ -2511,6 +2511,11 @@ private:
             m_cache={}; m_cachedCount=0;
         }
         if (reset) {m_groups.clear();m_preparedGroups.clear();canvas_visibility_clear(m_visibility.get());}
+        if(reset||nextOrder!=m_order){
+            std::vector<uint64_t> ids;ids.reserve(size_t(nextOrder.size()));
+            for(const auto &id:nextOrder)ids.push_back(uint64_t(id.toInteger()));
+            canvas_visibility_set_order(m_visibility.get(),ids.data(),ids.size());
+        }
         m_order = nextOrder;
         if(scene.contains("layer_order"))m_layerOrder=scene.value("layer_order").toArray();
         const auto liveIds=scene.contains("live_ids")?scene.value("live_ids").toArray():m_liveIds;
@@ -2541,6 +2546,7 @@ private:
                 canvas_visibility_upsert(m_visibility.get(),uint64_t(id.toLongLong()),
                     {bounds.left(),bounds.top(),bounds.right(),bounds.bottom()},
                     prepared.hasBounds&&prepared.transform.isAffine());
+                canvas_visibility_set_anchor(m_visibility.get(),uint64_t(id.toLongLong()),bool(prepared.contact)||prepared.coverageCount>0);
                 m_preparedGroups.insert(id,std::move(incoming[size_t(i)]));
             }
         }
@@ -3754,15 +3760,20 @@ private:
         // Keep coverage unions and contact boundaries intact for now;
         // transformed previews bypass the committed bounds index.
         std::unique_ptr<CanvasVisibilityIds,decltype(&canvas_visibility_ids_free)> visible(nullptr,canvas_visibility_ids_free);
-        QSet<quint64> visibleIds;
+        size_t visibleCount=0;
+        const uint64_t *visibleIds=nullptr;
         if(m_sceneVisibility&&m_cull&&m_visibility&&view.isAffine()&&dpr>0.){
             bool invertible=false;
             const auto inverse=(view*QTransform::fromScale(dpr,dpr)).inverted(&invertible);
             if(invertible){
                 const auto query=inverse.mapRect(QRectF(viewport).adjusted(-320,-320,320,320));
-                visible.reset(canvas_visibility_query(m_visibility.get(),{query.left(),query.top(),query.right(),query.bottom()}));
-                size_t count=0;const auto *ids=canvas_visibility_ids(visible.get(),&count);
-                for(size_t i=0;i<count;++i)visibleIds.insert(ids[i]);
+                std::vector<uint64_t> extra;extra.reserve(size_t(hidden.size()+transforms.size()));
+                for(const auto &id:hidden)extra.push_back(uint64_t(id.toLongLong()));
+                for(auto it=transforms.begin();it!=transforms.end();++it)extra.push_back(uint64_t(it.key().toLongLong()));
+                visible.reset(canvas_visibility_ordered_query(m_visibility.get(),
+                    {query.left(),query.top(),query.right(),query.bottom()},extra.data(),extra.size()));
+                visibleIds=canvas_visibility_ids(visible.get(),&visibleCount);
+                if(visible&&visibleCount<=size_t(m_order.size()))m_hybridCulledGroups+=size_t(m_order.size())-visibleCount;
             }
         }
         auto drawObject=[&](const QString &k,const PreparedGroup &g){
@@ -3775,18 +3786,18 @@ private:
                 return;
             }
             const auto replacement=transforms.value(k).toArray();
-            if(visible&&replacement.isEmpty()&&!g.contact&&!g.coverageCount&&
-                !visibleIds.contains(uint64_t(k.toLongLong()))){
-                ++m_hybridCulledGroups;return;
-            }
             const auto transform=replacement.isEmpty()?g.transform:canvas_detail::decodeTransform(replacement);
             drawGroupInOrder(k,g,transform,k+"/"+QString::number(g.generation)+QString::fromUtf8(json(replacement)),replacement.isEmpty());
+        };
+        const auto drawCount=visible?qsizetype(visibleCount):m_order.size();
+        auto orderedKey=[&](qsizetype pos){
+            return visible?QString::number(qlonglong(visibleIds[pos])):key(m_order.at(pos));
         };
         qsizetype position=0;
         for(const auto &layerId:m_layerOrder){
             const auto current=key(layerId);
-            while(position<m_order.size()){
-                const auto k=key(m_order.at(position));
+            while(position<drawCount){
+                const auto k=orderedKey(position);
                 const auto it=m_preparedGroups.constFind(k);
                 if(it==m_preparedGroups.cend()){++position;continue;}
                 if(it->layer!=current)break;
@@ -3796,8 +3807,8 @@ private:
         }
         // An older/incomplete packet must not drop document content.
         QString remainingLayer;bool remaining=false;
-        for(;position<m_order.size();++position){
-            const auto k=key(m_order.at(position));const auto it=m_preparedGroups.constFind(k);
+        for(;position<drawCount;++position){
+            const auto k=orderedKey(position);const auto it=m_preparedGroups.constFind(k);
             if(it==m_preparedGroups.cend())continue;
             if(remaining&&remainingLayer!=it->layer)finishLayer(remainingLayer);
             remainingLayer=it->layer;remaining=true;drawObject(k,it.value());

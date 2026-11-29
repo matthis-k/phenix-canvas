@@ -531,3 +531,22 @@ pub unsafe extern "C" fn canvas_visibility_ids(ids:*const Vec<u64>,count:*mut us
 pub unsafe extern "C" fn canvas_visibility_ids_free(ids:*mut Vec<u64>){
     if !ids.is_null(){drop(unsafe{Box::from_raw(ids)});}
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_set_order(index:*mut VisibilityIndex,ids:*const u64,count:usize){
+    super::guard((),||{
+        if let Some((index,ids))=unsafe{index.as_mut()}.zip(unsafe{slice(ids,count)}){index.set_order(ids);}
+        Ok(())
+    });
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_set_anchor(index:*mut VisibilityIndex,id:u64,anchor:bool){
+    if let Some(i)=unsafe{index.as_mut()}{i.set_anchor(id,anchor);}
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_ordered_query(index:*const VisibilityIndex,bounds:Rect,extra:*const u64,count:usize)->*mut Vec<u64>{
+    super::guard(std::ptr::null_mut(),||{
+        let Some((index,extra))=unsafe{index.as_ref()}.zip(unsafe{slice(extra,count)})else{return Ok(std::ptr::null_mut());};
+        Ok(Box::into_raw(Box::new(index.ordered_query(bounds,extra))))
+    })
+}
