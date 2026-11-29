@@ -10,6 +10,11 @@ pub struct FrameBudget{
 }
 impl FrameBudget{
     pub const REFINEMENT_US:u64=4_000;
+    /// Speculation never gets the guaranteed first-unit exception.
+    pub fn allows_prefetch(self)->bool{
+        !self.live_input&&!self.navigating&&
+            self.elapsed_us.saturating_add(self.estimated_us)<=Self::REFINEMENT_US
+    }
     /// Admission is cooperative at bounded work-unit boundaries, not a
     /// hard deadline for arbitrary backend calls. During input, spend no
     /// time on speculative cache work. At idle allow one bounded unit to
@@ -33,7 +38,7 @@ mod tests{
         b.live_input=true;assert!(!b.allows_refinement());b.live_input=false;
         b.navigating=true;assert!(!b.allows_refinement());b.navigating=false;
         b.elapsed_us=3500;b.completed=1;assert!(!b.allows_refinement());
-        b.completed=0;assert!(b.allows_refinement());
+        b.completed=0;assert!(b.allows_refinement());assert!(!b.allows_prefetch());
         b.completed=1;b.elapsed_us=2000;assert!(b.allows_refinement());
         assert!(estimate(1000,9000)-1000>9000-estimate(9000,1000));
         assert_eq!(estimate(1000,1000),1000);

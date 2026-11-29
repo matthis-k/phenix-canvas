@@ -115,6 +115,39 @@ pub fn prioritize_batches(plan:&RasterPlan,batches:&mut RasterBatches,center_x:f
     };
     batches.work.sort_by(|a,b|distance(a).total_cmp(&distance(b)).then(a.first.cmp(&b.first)));
 }
+/// Predict the next exposed strip from the last physical-pixel pan.
+/// Screen motion is opposite the newly exposed document direction.
+/// Limit speculation to one tile width and ignore tiny/noisy movements.
+pub fn prefetch_extent(view:Rect,dx:f64,dy:f64)->Option<Rect>{
+    if !view.valid()||!dx.is_finite()||!dy.is_finite(){return None;}
+    let width=view.right-view.left;let height=view.bottom-view.top;
+    if width<=0.||height<=0.||dx.hypot(dy)<2.{return None;}
+    let distance=f64::from(SIDE);
+    let mut r=view;
+    if dx.abs()>=dy.abs(){
+        if dx>0.{r.left-=distance;}else{r.right+=distance;}
+    }else if dy>0.{r.top-=distance;}else{r.bottom+=distance;}
+    Some(r)
+}
+/// Select cold tiles outside the current viewport only. Their order is
+/// nearest-first, with deterministic lattice tie breaks. Reusing ordinary
+/// tile membership guarantees identical content keys at later presentation.
+pub fn prefetch_candidates(plan:&RasterPlan,view:Rect,cold:&[u8],limit:usize)->Vec<usize>{
+    if !view.valid()||cold.len()!=plan.work.len(){return vec![];}
+    let side=f64::from(SIDE);
+    let mut candidates:Vec<_>=plan.work.iter().enumerate().filter(|(i,w)|{
+        let t=w.tile;
+        cold[*i]!=0&&(t.screen_x+side<=view.left||t.screen_x>=view.right||
+            t.screen_y+side<=view.top||t.screen_y>=view.bottom)
+    }).map(|(i,w)|{
+        let t=w.tile;
+        let x=(view.left-t.screen_x-side).max(t.screen_x-view.right).max(0.);
+        let y=(view.top-t.screen_y-side).max(t.screen_y-view.bottom).max(0.);
+        (i,x.hypot(y))
+    }).collect();
+    candidates.sort_by(|a,b|a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    candidates.into_iter().take(limit.min(8)).map(|(i,_)|i).collect()
+}
 /// CPU viewport reuse must only capture complete, unclipped tiles.
 pub fn complete(offset_x:i64,offset_y:i64,width:i32,height:i32)->Option<Vec<RasterTile>>{
     if offset_x.unsigned_abs()>1_000_000_000||offset_y.unsigned_abs()>1_000_000_000||width<0||height<0{return None;}
@@ -229,6 +262,21 @@ mod tests{
             assert!(batches.work.windows(2).all(|w|distance(&w[0])<=distance(&w[1])));
             assert_eq!(batches.work.iter().map(|b|b.count).sum::<usize>(),cold.iter().map(|v|*v as usize).sum::<usize>());
         }
+    }
+    #[test]fn prefetch_only_exposed_cold_neighbors(){
+        let view=Rect{left:0.,top:0.,right:512.,bottom:512.};
+        let expanded=prefetch_extent(view,-50.,2.).unwrap();
+        assert_eq!(expanded.right,768.);
+        let plan=raster_plan(expanded,0.,0.,&[expanded]).unwrap();
+        let mut cold=vec![1;plan.work.len()];
+        let ids=prefetch_candidates(&plan,view,&cold,8);
+        assert_eq!(ids.len(),2);
+        assert!(ids.iter().all(|&i|plan.work[i].tile.key_x==2));
+        cold[ids[0]]=0;
+        assert_eq!(prefetch_candidates(&plan,view,&cold,8),vec![ids[1]]);
+        assert!(prefetch_candidates(&plan,view,&cold,0).is_empty());
+        assert_eq!(prefetch_extent(view,0.,100.).unwrap().top,-256.);
+        assert!(prefetch_extent(view,0.5,0.).is_none());
     }
     #[test]fn complete_lattice_matches_containment(){
         for tx in (-300..=300).step_by(17){for ty in (-300..=300).step_by(23){

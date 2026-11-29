@@ -558,3 +558,25 @@ pub unsafe extern "C" fn canvas_visibility_maintain(index:*mut VisibilityIndex){
         Ok(())
     });
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn canvas_raster_prefetch_extent(view:Rect,dx:f64,dy:f64,out:*mut Rect)->bool{
+    let Some(r)=tiles::prefetch_extent(view,dx,dy)else{return false;};
+    let Some(out)=(unsafe{out.as_mut()})else{return false;};
+    *out=r;true
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_raster_prefetch_candidates(plan:*const RasterPlan,view:Rect,cold:*const u8,count:usize,out:*mut usize,capacity:usize)->usize{
+    super::guard(0,||{
+        let Some((p,cold))=unsafe{plan.as_ref()}.zip(unsafe{slice(cold,count)})else{return Ok(0);};
+        let ids=tiles::prefetch_candidates(p,view,cold,capacity);
+        if !ids.is_empty()&&!out.is_null()&&out.is_aligned(){
+            unsafe{std::ptr::copy_nonoverlapping(ids.as_ptr(),out,ids.len());}
+            Ok(ids.len())
+        }else{Ok(0)}
+    })
+}
+#[no_mangle]
+pub extern "C" fn canvas_render_prefetch_allowed(elapsed_us:u64,estimated_us:u64,live_input:bool,navigating:bool)->bool{
+    canvas_render::scheduling::FrameBudget{elapsed_us,estimated_us,completed:0,live_input,navigating}.allows_prefetch()
+}
