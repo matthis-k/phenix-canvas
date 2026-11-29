@@ -86,6 +86,7 @@ void canvas_visibility_free(CanvasVisibilityIndex *index);
 void canvas_visibility_clear(CanvasVisibilityIndex *index);
 void canvas_visibility_upsert(CanvasVisibilityIndex *index,uint64_t id,CanvasDamageRect bounds,bool known);
 void canvas_visibility_remove(CanvasVisibilityIndex *index,uint64_t id);
+void canvas_visibility_maintain(CanvasVisibilityIndex *index);
 CanvasVisibilityIds *canvas_visibility_query(const CanvasVisibilityIndex *index,CanvasDamageRect bounds);
 void canvas_visibility_set_order(CanvasVisibilityIndex *index,const uint64_t *ids,size_t count);
 void canvas_visibility_set_anchor(CanvasVisibilityIndex *index,uint64_t id,bool anchor);

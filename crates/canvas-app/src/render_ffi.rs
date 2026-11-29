@@ -505,14 +505,14 @@ pub unsafe extern "C" fn canvas_visibility_clear(index:*mut VisibilityIndex){
 #[no_mangle]
 pub unsafe extern "C" fn canvas_visibility_upsert(index:*mut VisibilityIndex,id:u64,bounds:Rect,known:bool){
     super::guard((),||{
-        if let Some(i)=unsafe{index.as_mut()}{i.upsert(id,known.then_some(bounds));}
+        if let Some(i)=unsafe{index.as_mut()}{i.upsert_deferred(id,known.then_some(bounds));}
         Ok(())
     });
 }
 #[no_mangle]
 pub unsafe extern "C" fn canvas_visibility_remove(index:*mut VisibilityIndex,id:u64){
     super::guard((),||{
-        if let Some(i)=unsafe{index.as_mut()}{i.remove(id);}
+        if let Some(i)=unsafe{index.as_mut()}{i.remove_deferred(id);}
         Ok(())
     });
 }
@@ -549,4 +549,12 @@ pub unsafe extern "C" fn canvas_visibility_ordered_query(index:*const Visibility
         let Some((index,extra))=unsafe{index.as_ref()}.zip(unsafe{slice(extra,count)})else{return Ok(std::ptr::null_mut());};
         Ok(Box::into_raw(Box::new(index.ordered_query(bounds,extra))))
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn canvas_visibility_maintain(index:*mut VisibilityIndex){
+    super::guard((),||{
+        if let Some(i)=unsafe{index.as_mut()}{i.maintain();}
+        Ok(())
+    });
 }

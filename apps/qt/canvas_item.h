@@ -307,7 +307,7 @@ public:
             }
             emit toolChanged();
         }
-        m_groups.clear();m_preparedGroups.clear();
+        m_groups.clear();m_preparedGroups.clear();canvas_visibility_clear(m_visibility.get());
         m_cache = {};
         m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
         m_cachedCount = 0;
@@ -605,7 +605,7 @@ public:
             }
             // Fresh editor and independent presentation cache for every case.
             cancel();m_save.stop();m_open=true;m_tool=tool;m_error.clear();
-            m_groups.clear();m_preparedGroups.clear();m_preparedOverlay.clear();m_overlay={};
+            m_groups.clear();m_preparedGroups.clear();canvas_visibility_clear(m_visibility.get());m_preparedOverlay.clear();m_overlay={};
             m_images.clear();m_cache={};m_cachedCount=0;m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
             m_order={};m_liveIds={};m_view={};
             reload(true);
@@ -1197,6 +1197,55 @@ public:
             if(!check(m_hybridFallbackFrames.load()>beforeFallback&&m_hybridTileRasters.load()>beforeRefinement&&
                 m_hybridTilePromotions.load()>beforePromotion,"deadline refinement populates and promotes tiles"))return false;
             report(48,"hybrid_deadline_first_frame",{firstMs});report(48,"hybrid_deadline_refinement",refinementFrames);
+            // Measure the composition of visibility selection and tile
+            // planning without GPU readback dominating small CPU timings.
+            // Same bounded primitive inputs and exact ordered membership
+            // are used in both paths.
+            constexpr size_t objectCount=100000;
+            std::vector<CanvasDamageRect> scene;scene.reserve(objectCount);
+            std::vector<uint64_t> order;order.reserve(objectCount);
+            std::unique_ptr<CanvasVisibilityIndex,decltype(&canvas_visibility_free)> index(canvas_visibility_new(),canvas_visibility_free);
+            if(!index)return false;
+            for(size_t i=0;i<objectCount;++i){
+                const double x=double(i%320)*16.,y=double(i/320)*16.;
+                const CanvasDamageRect b{x,y,x+8.,y+8.};
+                scene.push_back(b);order.push_back(i);
+                canvas_visibility_upsert(index.get(),i,b,true);
+            }
+            canvas_visibility_set_order(index.get(),order.data(),order.size());
+            canvas_visibility_maintain(index.get());
+            std::vector<double> exhaustivePlan,indexedPlan;
+            for(int i=0;i<21;++i){
+                const double x=double((i*173)%4000),y=double((i*97)%4000);
+                const CanvasDamageRect extent{x,y,x+640.,y+480.};
+                timer.restart();
+                std::unique_ptr<CanvasRasterPlan,decltype(&canvas_raster_plan_free)> reference(
+                    canvas_raster_plan(extent,0,0,scene.data(),scene.size()),canvas_raster_plan_free);
+                const double exhaustiveMs=timer.nsecsElapsed()/1e6;
+                timer.restart();
+                // Include full tile margins and gutters, not just the viewport.
+                const CanvasDamageRect query{x-260.,y-260.,x+900.,y+740.};
+                std::unique_ptr<CanvasVisibilityIds,decltype(&canvas_visibility_ids_free)> ids(
+                    canvas_visibility_ordered_query(index.get(),query,nullptr,0),canvas_visibility_ids_free);
+                size_t count=0;const auto *selected=canvas_visibility_ids(ids.get(),&count);
+                std::vector<CanvasDamageRect> subset;subset.reserve(count);
+                for(size_t n=0;n<count;++n)subset.push_back(scene[size_t(selected[n])]);
+                std::unique_ptr<CanvasRasterPlan,decltype(&canvas_raster_plan_free)> optimized(
+                    canvas_raster_plan(extent,0,0,subset.data(),subset.size()),canvas_raster_plan_free);
+                const double indexedMs=timer.nsecsElapsed()/1e6;
+                if(!reference||!optimized||!ids)return false;
+                const auto a=canvas_raster_plan_view(reference.get()),b=canvas_raster_plan_view(optimized.get());
+                if(a.count!=b.count||a.member_count!=b.member_count)return false;
+                for(size_t n=0;n<a.count;++n){
+                    if(a.work[n].tile.key_x!=b.work[n].tile.key_x||a.work[n].tile.key_y!=b.work[n].tile.key_y||
+                        a.work[n].member_count!=b.work[n].member_count)return false;
+                }
+                for(size_t n=0;n<a.member_count;++n)
+                    if(a.members[n]!=selected[b.members[n]])return false;
+                if(i){exhaustivePlan.push_back(exhaustiveMs);indexedPlan.push_back(indexedMs);}
+            }
+            if(!check(true,"100k-object indexed tile plan matches exhaustive membership"))return false;
+            report(objectCount,"spatial_plan_exhaustive",exhaustivePlan);report(objectCount,"spatial_plan_indexed",indexedPlan);
         }
         return true;
     }
@@ -2550,7 +2599,7 @@ private:
                 m_preparedGroups.insert(id,std::move(incoming[size_t(i)]));
             }
         }
-        if(sceneChanged)m_uniformCoverage=coverageDocument();
+        if(sceneChanged){canvas_visibility_maintain(m_visibility.get());m_uniformCoverage=coverageDocument();}
         if(repair||preserveTiles){
             for(const auto &id:changedIds){
                 if(!newIds.contains(id))continue;

@@ -46,16 +46,23 @@ pub struct VisibilityIndex{
 impl VisibilityIndex{
     pub fn clear(&mut self){*self=Self::default();}
     pub fn upsert(&mut self,id:u64,bounds:Option<Rect>){
+        self.upsert_deferred(id,bounds);self.maintain();
+    }
+    pub fn upsert_deferred(&mut self,id:u64,bounds:Option<Rect>){
         let bounds=bounds.filter(|r|r.valid());
         self.entries.insert(id,bounds);
         self.delta.insert(id,Some(bounds));
-        self.maybe_rebuild();
     }
     pub fn remove(&mut self,id:u64){
-        self.anchors.remove(&id);
-        if self.entries.remove(&id).is_some(){self.delta.insert(id,None);self.maybe_rebuild();}
+        self.remove_deferred(id);self.maintain();
     }
-    fn maybe_rebuild(&mut self){
+    pub fn remove_deferred(&mut self,id:u64){
+        self.anchors.remove(&id);
+        if self.entries.remove(&id).is_some(){self.delta.insert(id,None);}
+    }
+    /// Call once after a complete mutation batch, rather than once per
+    /// object during imports. Queries remain correct before maintenance.
+    pub fn maintain(&mut self){
         if self.delta.len()<=128usize.max(self.entries.len()/32).min(2048){return;}
         self.rebuild();
     }
@@ -99,6 +106,17 @@ impl VisibilityIndex{
 mod tests{
     use super::*;
     fn rect(x:f64,y:f64)->Rect{Rect{left:x,top:y,right:x+8.,bottom:y+8.}}
+    #[test]fn bulk_updates_remain_queryable_before_and_after_maintenance(){
+        let mut index=VisibilityIndex::default();
+        for id in 0..10000{index.upsert_deferred(id,Some(rect(id as f64*10.,0.)));}
+        assert!(index.base.is_none());
+        let before=index.query(rect(30.,0.));
+        index.maintain();assert!(index.base.is_some());assert!(index.delta.is_empty());
+        assert_eq!(index.query(rect(30.,0.)),before);
+        index.remove_deferred(3);
+        index.upsert_deferred(4,Some(rect(30.,0.)));
+        assert_eq!(index.query(rect(30.,0.)),vec![4]);
+    }
     #[test]fn ordered_visibility_preserves_barriers_and_preview_replacements(){
         let mut index=VisibilityIndex::default();
         for id in 0..10000{index.upsert(id,Some(rect(id as f64*10.,0.)));}
