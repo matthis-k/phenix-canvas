@@ -49,10 +49,45 @@ pub struct Vertex{
 }
 // Single canonical topology for both indexed and expanded adapters.
 const QUAD_INDICES:[u16;6]=[0,1,2,2,1,3];
-fn quads(contacts:&[Contact],mut emit:impl FnMut([Vertex;4]))->Option<()>{
+// Finite sweep optical mass is additive along an unchanged straight
+// contact. Collapse only exactly joined, forward collinear sweeps with
+// identical coefficients. Work within the existing immutable chunk
+// boundaries so a new live suffix never invalidates older chunks.
+fn merge_collinear(a:&Contact,b:&Contact)->Option<Contact>{
+    if a.end!=b.start||a.grain[3]!=0.||b.grain[3]!=0.||
+        a.axes!=b.axes||a.transfer!=b.transfer||a.grain!=b.grain||a.material!=b.material{return None;}
+    let dx=f64::from(a.end[0])-f64::from(a.start[0]);
+    let dy=f64::from(a.end[1])-f64::from(a.start[1]);
+    let ex=f64::from(b.end[0])-f64::from(b.start[0]);
+    let ey=f64::from(b.end[1])-f64::from(b.start[1]);
+    // No approximate collinearity and no backwards retracing.
+    if dx*ey!=dy*ex||dx*ex+dy*ey<=0.{return None;}
+    let merged=Contact{end:b.end,..*a};
+    // Avoid changing the shader's tiny-segment rejection and limit
+    // accumulated normalized-coordinate rounding on long runs.
+    let al=SweepFrame::new(a).length;
+    let bl=SweepFrame::new(b).length;
+    let ml=SweepFrame::new(&merged).length;
+    if al<=1e-6||bl<=1e-6||!ml.is_finite()||ml>256.{return None;}
+    merged.bounds()?;
+    Some(merged)
+}
+fn coalesce_chunk(contacts:&[Contact])->Option<Vec<Contact>>{
+    let mut out:Vec<Contact>=Vec::with_capacity(contacts.len());
     for c in contacts{
         c.bounds()?;
         if c.start==c.end&&c.grain[3]==0.{continue;}
+        if let Some(last)=out.last_mut(){
+            if let Some(merged)=merge_collinear(last,c){*last=merged;continue;}
+        }
+        out.push(*c);
+    }
+    Some(out)
+}
+fn quads(contacts:&[Contact],mut emit:impl FnMut([Vertex;4]))->Option<()>{
+    for chunk in contacts.chunks(Contact::CHUNK){
+      let coalesced=coalesce_chunk(chunk)?;
+      for c in &coalesced{
         let frame=SweepFrame::new(c);
         // Inverse-map the support of the shared analytic shader kernel.
         // Use the conservative orthogonal world box for poorly conditioned
@@ -74,6 +109,7 @@ fn quads(contacts:&[Contact],mut emit:impl FnMut([Vertex;4]))->Option<()>{
         });
         if quad.iter().any(|v|v.position.iter().chain(&v.sweep).any(|x|!x.is_finite())){return None;}
         emit(quad);
+      }
     }
     Some(())
 }
@@ -183,6 +219,32 @@ mod tests{
             }
         }
         assert_eq!(integrated_contact(0.,0.,0.),0.);
+    }
+    #[test] fn coalescing_preserves_sweep_dose_and_chunk_boundaries(){
+        let c=Contact{start:[0.,0.],end:[1.,0.],axes:[12.,8.,1.,0.],transfer:[0.5,0.5,1.,0.5],grain:[0.32,0.5,0.,0.],material:[0.,0.,0.,1.]};
+        let segments:Vec<_>=(0..256).map(|i|Contact{start:[i as f32,0.],end:[(i+1) as f32,0.],..c}).collect();
+        let first=coalesce_chunk(&segments[..128]).unwrap();
+        assert_eq!(first,vec![Contact{end:[128.,0.],..c}]);
+        assert_eq!(indexed_chunk(&segments[..128]).unwrap().vertices.len(),4);
+        assert_eq!(mesh(&segments).unwrap().len(),12);
+        let merged=first[0];
+        let dose=|contact:&Contact,p:[f32;2]|{
+            let [x,y,len]=SweepFrame::new(contact).project(p).map(f64::from);
+            integrated_contact(x,y,len)
+        };
+        for x in -12..=140{
+            for y in -8..=8{
+                let p=[x as f32,y as f32];
+                let a: f64=segments[..128].iter().map(|c|dose(c,p)).sum();
+                assert!((a-dose(&merged,p)).abs()<1e-5);
+            }
+        }
+        let next=segments[1];
+        assert!(merge_collinear(&c,&next).is_some());
+        assert!(merge_collinear(&c,&Contact{end:[0.,0.],..next}).is_none());
+        assert!(merge_collinear(&c,&Contact{end:[2.,0.01],..next}).is_none());
+        assert!(merge_collinear(&c,&Contact{transfer:[0.5,0.5,2.,0.5],..next}).is_none());
+        assert!(merge_collinear(&c,&Contact{grain:[0.32,0.5,0.,1.],..next}).is_none());
     }
     #[test] fn diagonal_sweep_mesh_avoids_empty_axis_aligned_area(){
         let c=Contact{start:[0.,0.],end:[1000.,1000.],axes:[2.,1.,1.,0.],transfer:[0.5,0.5,1.,0.5],grain:[0.1,0.5,0.,0.],material:[0.,0.,0.,1.]};
