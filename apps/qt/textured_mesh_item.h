@@ -50,8 +50,9 @@ inline std::shared_ptr<QSGTexture> makeContactPaperTexture(QQuickWindow *window)
         }
         return image;
     }();
-    std::shared_ptr<QSGTexture> texture(window->createTextureFromImage(field,
-        QQuickWindow::TextureHasMipmaps|QQuickWindow::TextureIsOpaque));
+    QQuickWindow::CreateTextureOptions options(QQuickWindow::TextureHasMipmaps);
+    options.setFlag(QQuickWindow::TextureIsOpaque);
+    std::shared_ptr<QSGTexture> texture(window->createTextureFromImage(field,options));
     if(texture){
         texture->setFiltering(QSGTexture::Linear);
         texture->setMipmapFiltering(QSGTexture::Linear);
