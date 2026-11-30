@@ -3508,6 +3508,7 @@ private:
     };
     struct HybridRoot : QSGClipNode {
         QHash<QString,QSGNode*> nodes;
+        std::shared_ptr<QSGTexture> contactPaper;
         // Charge estimated RGBA storage; native driver allocation and
         // currently visible pinned resources can exceed this LRU budget.
         canvas_tiles::Cache<RasterTexture> tiles{32u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
@@ -3760,7 +3761,9 @@ private:
         auto mesh=[&](const QString &key,const PreparedGroup &g,const QTransform &transform){
             flush();
             auto *node=static_cast<TexturedContactNode*>(retain("contact:"+key,[]{return new TexturedContactNode;}));
-            node->sync(g.contact,transform*view);
+            if(!root->contactPaper)root->contactPaper=makeContactPaperTexture(window());
+            if(!root->contactPaper){qCritical("Unable to allocate shared contact paper texture");return;}
+            node->sync(g.contact,transform*view,root->contactPaper);
         };
         QSet<QString> hidden;
         for(const auto &id:m_preview.value("hidden_objects").toArray())hidden.insert(key(id));
