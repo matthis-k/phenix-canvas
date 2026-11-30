@@ -75,13 +75,14 @@ impl VisibilityIndex{
         if anchor{self.anchors.insert(id);}else{self.anchors.remove(&id);}
     }
     pub fn ordered_query(&self,bounds:Rect,extra:&[u64])->Vec<u64>{
-        let mut ids=self.query(bounds);
-        ids.extend(self.anchors.iter().copied());
-        ids.extend(extra.iter().copied());
-        ids.sort_unstable();ids.dedup();
-        ids.retain(|id|self.order.contains_key(id));
-        ids.sort_unstable_by_key(|id|self.order[id]);
-        ids
+        // Resolve rank once per candidate, not once per comparator
+        // invocation. Sorting contiguous rank/ID pairs also subsumes
+        // the previous sort-and-deduplicate by ID.
+        let mut ranked:Vec<_>=self.candidates(bounds).into_iter()
+            .chain(self.anchors.iter().copied()).chain(extra.iter().copied())
+            .filter_map(|id|self.order.get(&id).map(|&rank|(rank,id))).collect();
+        ranked.sort_unstable();ranked.dedup();
+        ranked.into_iter().map(|(_,id)|id).collect()
     }
     pub fn rebuild(&mut self){
         self.base=BoundsTree::build(self.entries.iter().filter_map(|(&id,&r)|r.map(|r|(r,id))).collect());
@@ -89,6 +90,9 @@ impl VisibilityIndex{
         self.delta.clear();
     }
     pub fn query(&self,bounds:Rect)->Vec<u64>{
+        let mut ids=self.candidates(bounds);ids.sort_unstable();ids
+    }
+    fn candidates(&self,bounds:Rect)->Vec<u64>{
         if !bounds.valid(){return self.entries.keys().copied().collect();}
         let mut out=Vec::new();
         if let Some(base)=&self.base{base.query(bounds,&mut out);}
@@ -98,7 +102,6 @@ impl VisibilityIndex{
             Some(Some(r)) if intersects(*r,bounds)=>Some(id),
             Some(None)=>Some(id),_=>None
         }));
-        out.sort_unstable();
         out
     }
 }

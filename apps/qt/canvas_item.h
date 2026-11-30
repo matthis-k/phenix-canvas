@@ -1252,6 +1252,47 @@ public:
             }
             if(!check(true,"100k-object indexed tile plan matches exhaustive membership"))return false;
             report(objectCount,"spatial_plan_exhaustive",exhaustivePlan);report(objectCount,"spatial_plan_indexed",indexedPlan);
+            // Exercise production prefetch admission with a fresh scale,
+            // and measure the actual next-pan hit instead of just planning.
+            m_deadlineRaster=false;
+            m_prefetchTimer.stop();
+            m_prefetchIdleRequested=false;
+            const auto start=base;
+            if(!navigate(start,{0,0},{0,0},3.))return false;
+            const auto local=capture();
+            if(local.isNull())return false;
+            m_prefetchTimer.stop();
+            m_prefetchMotion={-3500.,0.};
+            const auto producedBefore=m_hybridPrefetchedTiles.load();
+            m_panPreview=true;m_prefetchIdleRequested=true;update();capture();
+            if(!check(m_hybridPrefetchedTiles.load()==producedBefore,"prefetch suppressed during interaction"))return false;
+            m_panPreview=false;
+            std::vector<double> idlePass;
+            for(int i=0;i<12;++i){
+                m_prefetchTimer.stop();
+                m_prefetchIdleRequested=true;update();timer.restart();
+                const auto idle=capture();
+                idlePass.push_back(timer.nsecsElapsed()/1e6);
+                if(!check(idle==local,"idle prefetch preserves visible pixels"))return false;
+            }
+            m_prefetchTimer.stop();m_prefetchIdleRequested=false;
+            const auto produced=m_hybridPrefetchedTiles.load()-producedBefore;
+            const auto prefetchHits=m_hybridPrefetchHits.load();
+            // Pan into the predicted direction. Use the same integral
+            // lattice translation for both optimized and direct rendering.
+            if(!navigate(start,{0,0},{-256.,0},3.))return false;
+            timer.restart();const auto prefetched=capture();const double nextPanMs=timer.nsecsElapsed()/1e6;
+            const auto useful=m_hybridPrefetchHits.load()-prefetchHits;
+            m_hybridTiles=false;m_predictivePrefetch=false;update();
+            const auto direct=capture();
+            if(!check(!prefetched.isNull()&&prefetched==direct,"predicted pan matches direct raster"))return false;
+            std::fprintf(stderr,"prefetch workload: generated=%llu consumed=%llu\\n",
+                static_cast<unsigned long long>(produced),static_cast<unsigned long long>(useful));
+            // Admission depends on runner load; correctness and
+            // accounting are assertions, not timing-dependent thresholds.
+            if(!check(useful<=produced,"prefetch demand hits accounted"))return false;
+            report(48,"hybrid_prefetch_idle",idlePass);report(48,"hybrid_prefetch_next_pan",{nextPanMs});
+            m_hybridTiles=true;m_predictivePrefetch=true;m_deadlineRaster=true;
         }
         return true;
     }

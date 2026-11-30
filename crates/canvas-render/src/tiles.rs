@@ -46,7 +46,6 @@ pub fn raster_plan(extent:Rect,offset_x:f64,offset_y:f64,objects:&[Rect])->Optio
     let tiles=visible(extent,offset_x,offset_y)?;
     let mut out=RasterPlan::default();
     if tiles.is_empty(){return Some(out);}
-    if objects.iter().any(|r|!r.valid()){return None;}
     let x0=tiles[0].key_x;let y0=tiles[0].key_y;
     let last=tiles.last()?;
     let cols=(last.key_x-x0+1) as usize;
@@ -57,14 +56,22 @@ pub fn raster_plan(extent:Rect,offset_x:f64,offset_y:f64,objects:&[Rect])->Optio
         let b=((hi-offset+gutter)/side).ceil().min((last+1) as f64);
         (a as i64)..(b as i64)
     };
+    let first=tiles[0];
+    // Reject distant objects before floor/ceil and integer conversions.
+    // Compare against the complete tile lattice, including filter gutters.
+    let left=first.screen_x-gutter;let top=first.screen_y-gutter;
+    let right=last.screen_x+side+gutter;let bottom=last.screen_y+side+gutter;
     let mut assignments=0usize;
     for (i,r) in objects.iter().enumerate(){
-        if r.left==r.right||r.top==r.bottom{continue;}
+        if !r.valid(){return None;}
+        if r.left==r.right||r.top==r.bottom||r.right<=left||r.left>=right||r.bottom<=top||r.top>=bottom{continue;}
         let xs=axis(r.left,r.right,offset_x,x0,last.key_x);
         let ys=axis(r.top,r.bottom,offset_y,y0,last.key_y);
+        if xs.is_empty()||ys.is_empty(){continue;}
+        let count=(xs.end-xs.start) as usize*(ys.end-ys.start) as usize;
+        assignments=assignments.checked_add(count)?;
+        if assignments>2_000_000{return None;}
         for y in ys{for x in xs.clone(){
-            assignments+=1;
-            if assignments>2_000_000{return None;}
             bins[(y-y0) as usize*cols+(x-x0) as usize].push(i);
         }}
     }
@@ -95,12 +102,20 @@ pub fn cold_batches(plan:&RasterPlan,cold:&[u8])->Option<RasterBatches>{
             if a.key_y!=b.key_y||a.key_x+1!=b.key_x{break;}
             i+=1;
         }
-        let mut members=std::collections::BTreeSet::new();
-        for tile in &plan.work[first..i]{
-            members.extend(plan.members[tile.member_start..tile.member_start+tile.member_count].iter().copied());
+        // Membership lists are already ordered. Merge at most four
+        // sorted slices without per-member tree allocations.
+        let mut lists:[&[usize];4]=[&[];4];
+        for (slot,tile) in lists.iter_mut().zip(&plan.work[first..i]){
+            *slot=&plan.members[tile.member_start..tile.member_start+tile.member_count];
         }
-        out.work.push(RasterBatch{first,count:i-first,member_start:out.members.len(),member_count:members.len()});
-        out.members.extend(members);
+        let start=out.members.len();
+        while let Some(next)=lists.iter().filter_map(|l|l.first().copied()).min(){
+            out.members.push(next);
+            for list in &mut lists{
+                if list.first()==Some(&next){*list=&list[1..];}
+            }
+        }
+        out.work.push(RasterBatch{first,count:i-first,member_start:start,member_count:out.members.len()-start});
     }
     Some(out)
 }
@@ -305,6 +320,16 @@ mod tests{
         assert_eq!([diagonal.left,diagonal.bottom],[-768.,1280.]);
         assert_eq!(pan_velocity([1000.,0.],[0.,0.],0.2),[0.,0.]);
         assert!(pan_velocity([0.,0.],[-128.,0.],0.016)[0] < -2000.);
+    }
+    #[test]fn distant_rectangles_do_not_change_membership_or_hide_invalid_bounds(){
+        let extent=Rect{left:0.,top:0.,right:512.,bottom:512.};
+        let inside=Rect{left:10.,top:10.,right:300.,bottom:300.};
+        let objects=[Rect{left:1e30,top:-1e30,right:2e30,bottom:1e30},inside,
+            Rect{left:-1000.,top:-1000.,right:-4.,bottom:1000.}];
+        let plan=raster_plan(extent,0.,0.,&objects).unwrap();
+        assert_eq!(plan.work.len(),4);
+        assert_eq!(plan.members,vec![1;4]);
+        assert!(raster_plan(extent,0.,0.,&[Rect{left:f64::NAN,..inside}]).is_none());
     }
     #[test]fn complete_lattice_matches_containment(){
         for tx in (-300..=300).step_by(17){for ty in (-300..=300).step_by(23){
