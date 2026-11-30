@@ -1,6 +1,11 @@
 #pragma once
 #include "canvas_app.h"
 #include <QQuickItem>
+#include <QQuickWindow>
+#include <QSGTexture>
+#include <QImage>
+#include <cmath>
+#include <cstdint>
 #include <QSGGeometryNode>
 #include <QSGTransformNode>
 #include <QMatrix4x4>
@@ -12,6 +17,50 @@
 #include <cstring>
 #include <limits>
 
+// Shared repeatable paper field. Generate once on the CPU, not per
+// fragment or per stroke. The texture is periodic over 256 grain cells,
+// with two independently seeded, smoothly interpolated lattice scales.
+// No atlas: the paper-coordinate sampling needs repeat and mipmaps.
+inline std::shared_ptr<QSGTexture> makeContactPaperTexture(QQuickWindow *window){
+    static const QImage field=[]{
+        constexpr int size=1024;
+        QImage image(size,size,QImage::Format_RGB32);
+        auto hash=[](int x,int y,int period,uint32_t seed){
+            uint32_t v=uint32_t(x%period)*0x9e3779b9u ^ uint32_t(y%period)*0x85ebca6bu ^ seed;
+            v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;v^=v>>16;
+            return float(v>>8)*(1.f/16777215.f);
+        };
+        auto noise=[&](float x,float y,int period,uint32_t seed){
+            const int ix=int(x),iy=int(y);
+            float u=x-ix,v=y-iy;
+            u=u*u*(3.f-2.f*u);v=v*v*(3.f-2.f*v);
+            const float a=hash(ix,iy,period,seed),b=hash(ix+1,iy,period,seed);
+            const float c=hash(ix,iy+1,period,seed),d=hash(ix+1,iy+1,period,seed);
+            return (a+(b-a)*u)*(1.f-v)+(c+(d-c)*u)*v;
+        };
+        for(int y=0;y<size;++y){
+            auto *row=reinterpret_cast<QRgb*>(image.scanLine(y));
+            for(int x=0;x<size;++x){
+                const float u=(x+.5f)/size,v=(y+.5f)/size;
+                const float relief=.72f*noise(u*187.f,v*187.f,187,0x42a19u)
+                    +.28f*noise(u*427.f,v*427.f,427,0x531deu);
+                const int q=qBound(0,int(relief*255.f+.5f),255);
+                row[x]=qRgb(q,q,q);
+            }
+        }
+        return image;
+    }();
+    std::shared_ptr<QSGTexture> texture(window->createTextureFromImage(field,
+        QQuickWindow::TextureHasMipmaps|QQuickWindow::TextureIsOpaque));
+    if(texture){
+        texture->setFiltering(QSGTexture::Linear);
+        texture->setMipmapFiltering(QSGTexture::Linear);
+        texture->setHorizontalWrapMode(QSGTexture::Repeat);
+        texture->setVerticalWrapMode(QSGTexture::Repeat);
+    }
+    return texture;
+}
+
 // Generic Qt adapter for swept-contact shader geometry. Plugin-specific
 // pressure, tilt, and material policy is evaluated by Rust.
 class TexturedMeshShader final : public QSGMaterialShader {
@@ -20,6 +69,7 @@ public:
         setShaderFileName(VertexStage,QStringLiteral(":/canvas/shaders/contact.vert.qsb"));
         setShaderFileName(FragmentStage,QStringLiteral(":/canvas/shaders/contact.frag.qsb"));
     }
+    void updateSampledImage(RenderState &state,int binding,QSGTexture **texture,QSGMaterial *material,QSGMaterial *) override;
     bool updateUniformData(RenderState &state,QSGMaterial *,QSGMaterial *) override{
         auto *data=state.uniformData();
         if(data->size()<68)return false;
@@ -32,15 +82,26 @@ public:
 };
 class TexturedMeshMaterial final : public QSGMaterial {
 public:
-    TexturedMeshMaterial(){
+    explicit TexturedMeshMaterial(std::shared_ptr<QSGTexture> texture):paper(std::move(texture)){
         setFlag(Blending,true);
         // The grain is anchored in the original paper coordinates.
         // Qt must not pretransform positions before the shader sees them.
         setFlag(RequiresFullMatrix,true);
     }
+    std::shared_ptr<QSGTexture> paper;
+    int compare(const QSGMaterial *other) const override{
+        const auto a=paper->comparisonKey(),b=static_cast<const TexturedMeshMaterial*>(other)->paper->comparisonKey();
+        return a<b?-1:a>b?1:0;
+    }
     QSGMaterialType *type() const override{static QSGMaterialType type;return &type;}
     QSGMaterialShader *createShader(QSGRendererInterface::RenderMode) const override{return new TexturedMeshShader;}
 };
+inline void TexturedMeshShader::updateSampledImage(RenderState &state,int binding,QSGTexture **texture,QSGMaterial *material,QSGMaterial *){
+    if(binding!=1)return;
+    auto *paper=static_cast<TexturedMeshMaterial*>(material)->paper.get();
+    paper->commitTextureOperations(state.rhi(),state.resourceUpdateBatch());
+    *texture=paper;
+}
 // A scene-owned mesh node retains the upload when only its transform changes.
 class TexturedContactNode final : public QSGTransformNode {
 public:
@@ -51,7 +112,7 @@ public:
         size_t contacts=0;
         std::vector<std::shared_ptr<const Mesh>> meshes;
     };
-    void sync(std::shared_ptr<const Chunks> chunks,const QTransform &transform){
+    void sync(std::shared_ptr<const Chunks> chunks,const QTransform &transform,const std::shared_ptr<QSGTexture> &paper){
         setMatrix(QMatrix4x4(transform));
         if(chunks==m_chunks)return;
         static const QSGGeometry::Attribute attributes[]={
@@ -82,7 +143,7 @@ public:
                 node=new QSGGeometryNode;
                 node->setGeometry(new QSGGeometry(layout,int(mesh.vertex_count),int(mesh.index_count),QSGGeometry::UnsignedShortType));
                 node->setFlag(QSGNode::OwnsGeometry);
-                node->setMaterial(new TexturedMeshMaterial);
+                node->setMaterial(new TexturedMeshMaterial(paper));
                 node->setFlag(QSGNode::OwnsMaterial);
                 node->geometry()->setDrawingMode(QSGGeometry::DrawTriangles);
                 node->geometry()->setVertexDataPattern(QSGGeometry::StaticPattern);
@@ -135,10 +196,12 @@ protected:
         static const QSGGeometry::AttributeSet layout={5,sizeof(CanvasTexturedVertex),attributes};
         auto *node=static_cast<QSGGeometryNode *>(old);
         if(!node){
+            auto paper=makeContactPaperTexture(window());
+            if(!paper)return nullptr;
             node=new QSGGeometryNode;
             node->setGeometry(new QSGGeometry(layout,0));
             node->setFlag(QSGNode::OwnsGeometry);
-            node->setMaterial(new TexturedMeshMaterial);
+            node->setMaterial(new TexturedMeshMaterial(std::move(paper)));
             node->setFlag(QSGNode::OwnsMaterial);
             node->geometry()->setDrawingMode(QSGGeometry::DrawTriangles);
         }
