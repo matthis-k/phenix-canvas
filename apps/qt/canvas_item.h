@@ -1129,7 +1129,18 @@ public:
                 report(33,"graphite_dense_zoom_"+tag+"_combined",total);
                 if(!last.save(artifactDir+"/graphite-dense-zoom-"+tag+".png"))return false;
             }
+            // Compare culling against the same exact scene and view with
+            // all contact chunks submitted. Test at a high zoom where
+            // offscreen portions of the same stroke are common.
             m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;
+            if(!navigate(graphiteBase,{320,150},{320,150},8.,false))return false;
+            const auto beforeCulling=m_hiddenContactChunks.load();
+            update();const auto culled=capture();
+            const auto hidden=m_hiddenContactChunks.load()-beforeCulling;
+            m_cull=false;update();const auto exhaustive=capture();
+            m_cull=true;update();
+            if(!check(!culled.isNull()&&culled==exhaustive,"contact chunk culling preserves exact pixels"))return false;
+            std::fprintf(stderr,"contact chunks hidden in high zoom frame: %zu\n",hidden);
             if(!navigate(graphiteBase,{320,150},{320,150},1.,false))return false;
             update();
             if(!check(capture()==denseReference,"dense graphite zoom restores original pixels"))return false;
@@ -3763,7 +3774,7 @@ private:
             auto *node=static_cast<TexturedContactNode*>(retain("contact:"+key,[]{return new TexturedContactNode;}));
             if(!root->contactPaper)root->contactPaper=makeContactPaperTexture(window());
             if(!root->contactPaper){qCritical("Unable to allocate shared contact paper texture");return;}
-            node->sync(g.contact,transform*view,root->contactPaper);
+            m_hiddenContactChunks.fetch_add(node->sync(g.contact,transform*view,root->contactPaper,boundingRect(),m_cull),std::memory_order_relaxed);
         };
         QSet<QString> hidden;
         for(const auto &id:m_preview.value("hidden_objects").toArray())hidden.insert(key(id));
@@ -3948,6 +3959,7 @@ private:
     int m_navCount=0;
     double m_precision=1.;
     bool m_cull=true;
+    std::atomic<size_t> m_hiddenContactChunks{0};
     qint64 m_epoch=0;
     qsizetype m_sent=0;
     QJsonObject m_navBase;
