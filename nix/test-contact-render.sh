@@ -15,14 +15,15 @@ CANVAS_BENCH_SUITE=contact-render bash nix/performance-metadata.sh "$out/environ
 xvfb-run -a -s '-screen 0 1280x800x24' glxinfo -B > "$out/graphics.txt"
 cat "$out/graphics.txt"
 status=0
-for mode in probe cpu gpu; do
+for mode in probe cpu gpu layer-cache; do
     args=(--contact-scene-bench "$mode")
     if [[ "$mode" == probe ]]; then args=(--graphite-gpu-probe); fi
+    if [[ "$mode" == layer-cache ]]; then args=(--contact-layer-cache-probe); fi
     xvfb-run -a -s '-screen 0 1280x800x24' timeout 240 "$exe" "${args[@]}" > "$out/$mode.log" 2>&1 || status=1
     cat "$out/$mode.log"
 done
 # Retain timing rows in ordinary logs as well as artifacts and summaries.
-for file in "$out"/contact-*-performance.tsv; do
+for file in "$out"/contact-*-performance.tsv "$out"/contact-layer-cache.tsv; do
     [[ -f "$file" ]] || continue
     cat "$file"
 done
@@ -30,7 +31,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {
         echo '### Swept-contact scene benchmarks (Mesa software OpenGL)'
         echo 'Frame readback includes synchronous rendering and pixel transfer; not hardware GPU timing.'
-        for file in "$out"/contact-*-performance.tsv; do
+        for file in "$out"/contact-*-performance.tsv "$out"/contact-layer-cache.tsv; do
             [[ -f "$file" ]] || continue
             echo '```'; cat "$file"; echo '```'
         done
