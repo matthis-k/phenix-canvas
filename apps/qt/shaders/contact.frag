@@ -7,19 +7,7 @@ layout(location=4) flat in vec4 vGrain;
 layout(location=5) flat in vec4 vMaterial;
 layout(location=0) out vec4 fragColor;
 layout(std140,binding=0) uniform buf { mat4 qt_Matrix; float qt_Opacity; } ubuf;
-float hash(vec2 p) {
-    vec3 q=fract(vec3(p.xyx)*0.1031);
-    q+=dot(q,q.yzx+33.33);
-    return fract((q.x+q.y)*q.z);
-}
-// Continuous paper tooth, rather than binary circular dabs or hard
-// square cells. Keep the field anchored in paper space across strokes.
-float paperNoise(vec2 p){
-    vec2 i=floor(p), t=fract(p);
-    t=t*t*(3.0-2.0*t);
-    return mix(mix(hash(i),hash(i+vec2(1,0)),t.x),
-               mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),t.x),t.y);
-}
+layout(binding=1) uniform sampler2D paperField;
 void main(){
     float dose=0.0; float edge=0.0;
     if(vGrain.w>0.5){
@@ -40,7 +28,9 @@ void main(){
     }
     vec2 cell=paper/max(vGrain.x,0.0001);
     // Derivatives must be evaluated before non-uniform discard.
-    float lod=smoothstep(0.35,1.5,max(fwidth(cell.x),fwidth(cell.y)));
+    vec2 cellDx=dFdx(cell),cellDy=dFdy(cell);
+    vec2 footprint=abs(cellDx)+abs(cellDy);
+    float lod=smoothstep(0.35,1.5,max(footprint.x,footprint.y));
     if(dose<=0.0){discard;}
     // Subpixel grain takes the inexpensive average path. This is critical
     // on tablets at ordinary zoom: no hash evaluation per tiny grain.
@@ -50,9 +40,9 @@ void main(){
         // Two continuous scales make irregular paper valleys, rather than
         // regularly spaced cells. The small scale shares the paper seed,
         // independent of where an individual stroke started.
-        float tooth=paperNoise(cell*0.73+vec2(13.7,29.1));
-        float fine=paperNoise(cell*1.67+vec2(71.0,19.0));
-        float relief=clamp(tooth*0.72+fine*0.28,0.0,1.0);
+        // One filtered read of the shared composite paper height field.
+        // Explicit gradients are required after the nonuniform discard.
+        float relief=textureGrad(paperField,cell/256.0,cellDx/256.0,cellDy/256.0).r;
         float threshold=1.0-meanCoverage;
         float spread=0.16+0.12*lod;
         float recruited=smoothstep(threshold-spread,threshold+spread,relief);
