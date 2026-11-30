@@ -68,7 +68,15 @@ fn quads(contacts:&[Contact],mut emit:impl FnMut([Vertex;4]))->Option<()>{
         let l=corner(a,b,-1.,-1.);let r=corner(x,y,1.,-1.);
         let bl=corner(a,b,-1.,1.);let br=corner(x,y,1.,1.);
         let frame=SweepFrame::new(c);
-        let quad=[l,r,bl,br].map(|position|Vertex{
+        let conservative=[l,r,bl,br];
+        // The circular kernel's support is a rectangle in normalized
+        // sweep coordinates, not necessarily a rectangle in paper space.
+        // Inverting that affine frame eliminates extra fragments from
+        // tilted elliptical contacts. Retain the older enclosing quad
+        // if precision or projected containment cannot be established.
+        let positions=frame.tight_quad().filter(|q|quad_area(*q)<quad_area(conservative)*0.99)
+            .unwrap_or(conservative);
+        let quad=positions.map(|position|Vertex{
             position,sweep:frame.project(position),transfer:c.transfer,grain:c.grain,material:c.material
         });
         if quad.iter().any(|v|v.position.iter().chain(&v.sweep).any(|x|!x.is_finite())){return None;}
@@ -106,6 +114,13 @@ pub fn indexed_chunk(contacts:&[Contact])->Option<IndexedMesh>{
     let indices=&CHUNK_INDICES[..vertices.len()/4*6];
     Some(IndexedMesh{vertices,indices})
 }
+fn quad_area(q:[[f32;2];4])->f64{
+    let cross=|a:[f32;2],b:[f32;2],c:[f32;2]|{
+        let [x,y]=a.map(f64::from);let [u,v]=b.map(f64::from);let [p,q]=c.map(f64::from);
+        (u-x)*(q-y)-(v-y)*(p-x)
+    };
+    (cross(q[0],q[1],q[2]).abs()+cross(q[2],q[1],q[3]).abs())*0.5
+}
 // This is a backend-independent affine transform. Project at mesh vertices
 // and let the rasterizer interpolate it, rather than evaluating elliptical
 // divisions, segment length and direction for every fragment.
@@ -122,6 +137,38 @@ impl SweepFrame{
         let length=d[0].hypot(d[1]);
         let direction=if length>1e-6{[d[0]/length,d[1]/length]}else{[1.,0.]};
         Self{start:c.start,axes:c.axes,direction,length,tap:c.grain[3]>0.5}
+    }
+    fn unproject(&self,p:[f64;2])->[f32;2]{
+        let [major,minor,ux,uy]=self.axes.map(f64::from);
+        let [dx,dy]=self.direction.map(f64::from);
+        let [x,y]=if self.tap{p}else{
+            let n=dx*dx+dy*dy;
+            [(p[0]*dx-p[1]*dy)/n,(p[0]*dy+p[1]*dx)/n]
+        };
+        let n=ux*ux+uy*uy;
+        [(f64::from(self.start[0])+(x*major*ux-y*minor*uy)/n) as f32,
+         (f64::from(self.start[1])+(x*major*uy+y*minor*ux)/n) as f32]
+    }
+    fn tight_quad(&self)->Option<[[f32;2];4]>{
+        let right=if self.tap{1.}else{f64::from(self.length)+1.};
+        if !right.is_finite(){return None;}
+        let support=[[-1.,-1.],[right,-1.],[-1.,1.],[right,1.]];
+        // A small guard absorbs normal f32 vertex rounding. Verify the
+        // resulting *rounded* vertices still enclose every support corner.
+        let pad=0.002;
+        let q=[[-1.-pad,-1.-pad],[right+pad,-1.-pad],[-1.-pad,1.+pad],[right+pad,1.+pad]].map(|p|self.unproject(p));
+        if q.iter().flatten().any(|v|!v.is_finite()){return None;}
+        let projected=q.map(|p|{let v=self.project(p);[f64::from(v[0]),f64::from(v[1])]});
+        if projected.iter().flatten().any(|v|!v.is_finite()){return None;}
+        let polygon=[projected[0],projected[1],projected[3],projected[2]];
+        for i in 0..4{
+            let a=polygon[i];let b=polygon[(i+1)%4];
+            if support.iter().any(|p|(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])<0.){
+                return None;
+            }
+        }
+        if quad_area(q)<=0.{return None;}
+        Some(q)
     }
     fn project(&self,p:[f32;2])->[f32;3]{
         let [x,y]=Self::ellipse(self.axes,[p[0]-self.start[0],p[1]-self.start[1]]);
@@ -157,6 +204,34 @@ mod tests{
         let area=((b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0])).abs();
         assert!(area<6000.);
         assert!(area>4000.);
+    }
+    #[test] fn tight_sweeps_cover_normalized_kernel_and_reduce_anisotropic_area(){
+        let mut improvement=0.;
+        for angle in [0.0f32,0.2,0.5,0.8,1.2,1.57,2.4]{
+            for axis in [0.0f32,0.3,0.7,1.2,1.57]{
+                for aspect in [1.0f32,2.,5.,12.]{
+                    let c=Contact{start:[10.,20.],end:[10.+100.*angle.cos(),20.+100.*angle.sin()],
+                        axes:[aspect*2.,2.,axis.cos(),axis.sin()],transfer:[0.5,0.5,1.,0.5],
+                        grain:[0.1,0.5,0.,0.],material:[0.,0.,0.,1.]};
+                    let frame=SweepFrame::new(&c);
+                    let q=frame.tight_quad().expect("ordinary finite contact");
+                    let actual=mesh(&[c]).unwrap();
+                    let quad=[actual[0].position,actual[1].position,actual[2].position,actual[5].position];
+                    let u=[angle.cos(),angle.sin()];let v=[-u[1],u[0]];
+                    let support=|n:[f32;2]|(c.axes[0]*(n[0]*c.axes[2]+n[1]*c.axes[3])).hypot(c.axes[1]*(-n[0]*c.axes[3]+n[1]*c.axes[2]));
+                    let old_area=f64::from((100.+2.*support(u))*2.*support(v));
+                    let area=quad_area(quad);
+                    assert!(area<=old_area*1.0001);
+                    improvement=f64::max(improvement,1.-quad_area(q)/old_area);
+                    for p in [[-1.,-1.],[f64::from(frame.length)+1.,1.],[0.,0.]]{
+                        let roundtrip=frame.project(frame.unproject(p));
+                        assert!((f64::from(roundtrip[0])-p[0]).abs()<0.0002);
+                        assert!((f64::from(roundtrip[1])-p[1]).abs()<0.0002);
+                    }
+                }
+            }
+        }
+        assert!(improvement>0.15,"expected significant savings for tilted anisotropic contacts: {improvement}");
     }
     #[test] fn sweep_coordinates_interpolate_and_preserve_reference_dose(){
         let c=Contact{start:[12.,-5.],end:[48.,23.],axes:[5.,2.,0.6,0.8],transfer:[0.5,0.5,1.,0.5],grain:[0.1,0.5,0.,0.],material:[0.,0.,0.,1.]};
