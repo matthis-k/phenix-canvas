@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstdint>
 #include <QSGGeometryNode>
+#include <QSGOpacityNode>
+#include <QRectF>
+#include <algorithm>
 #include <QSGTransformNode>
 #include <QMatrix4x4>
 #include <memory>
@@ -113,9 +116,8 @@ public:
         size_t contacts=0;
         std::vector<std::shared_ptr<const Mesh>> meshes;
     };
-    void sync(std::shared_ptr<const Chunks> chunks,const QTransform &transform,const std::shared_ptr<QSGTexture> &paper){
+    size_t sync(std::shared_ptr<const Chunks> chunks,const QTransform &transform,const std::shared_ptr<QSGTexture> &paper,const QRectF &viewport,bool cull){
         setMatrix(QMatrix4x4(transform));
-        if(chunks==m_chunks)return;
         static const QSGGeometry::Attribute attributes[]={
             QSGGeometry::Attribute::create(0,2,QSGGeometry::FloatType,true),
             QSGGeometry::Attribute::create(1,3,QSGGeometry::FloatType),
@@ -127,7 +129,7 @@ public:
         size_t keep=0;
         if(m_chunks)while(keep<m_chunks->meshes.size()&&keep<chunks->meshes.size()&&m_chunks->meshes[keep]==chunks->meshes[keep])++keep;
         while(m_nodes.size()>chunks->meshes.size()){
-            auto *node=m_nodes.back();removeChildNode(node);delete node;m_nodes.pop_back();
+            auto *node=m_nodes.back().gate;removeChildNode(node);delete node;m_nodes.pop_back();
         }
         for(size_t i=keep;i<chunks->meshes.size();++i){
             const auto mesh=canvas_contact_chunk_view(chunks->meshes[i].get());
@@ -136,7 +138,7 @@ public:
             if(i<m_nodes.size()){
                 // The live suffix usually changes on every input frame;
                 // preserve the node/material and resize only when needed.
-                node=m_nodes[i];
+                node=m_nodes[i].geometry;
                 allocated=node->geometry()->vertexCount()!=int(mesh.vertex_count)||node->geometry()->indexCount()!=int(mesh.index_count);
                 if(allocated)
                     node->geometry()->allocate(int(mesh.vertex_count),int(mesh.index_count));
@@ -149,7 +151,9 @@ public:
                 node->geometry()->setDrawingMode(QSGGeometry::DrawTriangles);
                 node->geometry()->setVertexDataPattern(QSGGeometry::StaticPattern);
                 node->geometry()->setIndexDataPattern(QSGGeometry::StaticPattern);
-                appendChildNode(node);m_nodes.push_back(node);
+                auto *gate=new QSGOpacityNode;
+                gate->appendChildNode(node);appendChildNode(gate);
+                m_nodes.push_back({gate,node,{}});
             }
             if(mesh.vertex_count)std::memcpy(node->geometry()->vertexData(),mesh.vertices,mesh.vertex_count*sizeof(CanvasTexturedVertex));
             node->geometry()->markVertexDataDirty();
@@ -162,11 +166,35 @@ public:
                 node->geometry()->markIndexDataDirty();
             }
             node->markDirty(QSGNode::DirtyGeometry);
+            // Derive conservative paint bounds from the actual mesh, not
+            // from plugin metadata or the sample centerline.
+            QRectF bounds;
+            if(mesh.vertex_count){
+                double x0=mesh.vertices[0].position[0],x1=x0;
+                double y0=mesh.vertices[0].position[1],y1=y0;
+                for(size_t v=1;v<mesh.vertex_count;++v){
+                    const auto &p=mesh.vertices[v].position;
+                    x0=std::min(x0,double(p[0]));x1=std::max(x1,double(p[0]));
+                    y0=std::min(y0,double(p[1]));y1=std::max(y1,double(p[1]));
+                }
+                bounds=QRectF(QPointF(x0,y0),QPointF(x1,y1));
+            }
+            m_nodes[i].bounds=bounds;
         }
         m_chunks=std::move(chunks);
+        size_t hidden=0;
+        for(auto &entry:m_nodes){
+            const auto b=transform.mapRect(entry.bounds).adjusted(-2,-2,2,2);
+            const bool finite=std::isfinite(b.left())&&std::isfinite(b.top())&&std::isfinite(b.right())&&std::isfinite(b.bottom());
+            const bool visible=!cull||!transform.isAffine()||!finite||b.intersects(viewport);
+            entry.gate->setOpacity(visible?1.:0.);
+            if(!visible)++hidden;
+        }
+        return hidden;
     }
 private:
-    std::vector<QSGGeometryNode*> m_nodes;
+    struct Entry{QSGOpacityNode *gate;QSGGeometryNode *geometry;QRectF bounds;};
+    std::vector<Entry> m_nodes;
     std::shared_ptr<const Chunks> m_chunks;
 };
 class TexturedMeshItem final : public QQuickItem {
