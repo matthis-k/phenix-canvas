@@ -1133,6 +1133,9 @@ public:
             // dense fixture alone does not guarantee a culling opportunity.
             // Add a long continuous stroke with multiple chunks, including
             // chunks entirely to the left and right of the zoomed viewport.
+            // Pointer samples are viewport-local; restore the overview
+            // before building a stroke intended to span document space.
+            if(!navigate(graphiteBase,{320,150},{320,150},1.,false))return false;
             begin(sample({30.,150.},.7,0));
             for(int i=1;i<=1024;++i){
                 const double t=double(i)/1024.;
@@ -1144,8 +1147,8 @@ public:
             // all contact chunks submitted. Test at a high zoom where
             // offscreen portions of the same stroke are common.
             m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;
-            if(!navigate(graphiteBase,{320,150},{320,150},8.,false))return false;
             const auto beforeCulling=m_hiddenContactChunks.load();
+            if(!navigate(graphiteBase,{320,150},{320,150},8.,false))return false;
             update();const auto culled=capture();
             const auto hidden=m_hiddenContactChunks.load()-beforeCulling;
             m_cull=false;update();const auto exhaustive=capture();
