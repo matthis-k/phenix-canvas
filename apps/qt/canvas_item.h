@@ -1129,6 +1129,17 @@ public:
                 report(33,"graphite_dense_zoom_"+tag+"_combined",total);
                 if(!last.save(artifactDir+"/graphite-dense-zoom-"+tag+".png"))return false;
             }
+            // A 129-sample stroke is usually one immutable chunk: the
+            // dense fixture alone does not guarantee a culling opportunity.
+            // Add a long continuous stroke with multiple chunks, including
+            // chunks entirely to the left and right of the zoomed viewport.
+            begin(sample({30.,150.},.7,0));
+            for(int i=1;i<=1024;++i){
+                const double t=double(i)/1024.;
+                append(sample({30.+580.*t,150.+4.*std::sin(t*24.)},.7,i*4));
+            }
+            preview();m_frame.stop();finish();
+            if(!check(m_order.size()==34,"multi-chunk graphite culling fixture"))return false;
             // Compare culling against the same exact scene and view with
             // all contact chunks submitted. Test at a high zoom where
             // offscreen portions of the same stroke are common.
@@ -1141,9 +1152,10 @@ public:
             m_cull=true;update();
             if(!check(!culled.isNull()&&culled==exhaustive,"contact chunk culling preserves exact pixels"))return false;
             std::fprintf(stderr,"contact chunks hidden in high zoom frame: %zu\n",hidden);
+            if(!check(hidden>0,"high zoom culls at least one retained contact chunk"))return false;
             if(!navigate(graphiteBase,{320,150},{320,150},1.,false))return false;
-            update();
-            if(!check(capture()==denseReference,"dense graphite zoom restores original pixels"))return false;
+            undo();update();
+            if(!check(m_order.size()==33&&capture()==denseReference,"dense graphite zoom restores original pixels"))return false;
             for(int j=0;j<32;++j)undo();
             if(!check(m_order.size()==1&&capture()==committed,"dense fixture undo restores original scene"))return false;
         }
