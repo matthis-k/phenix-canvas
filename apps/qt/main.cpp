@@ -85,11 +85,9 @@ Item {
     width: 640; height: 480
     property bool cached: false
     property int cacheScale: 1
-    property rect cacheRect: Qt.rect(0, 0, 0, 0)
-    layer.sourceRect: cacheRect
     layer.enabled: cached
     layer.smooth: true
-    layer.textureSize: Qt.size(width * cacheScale, height * cacheScale)
+    layer.textureSize: Qt.size(640 * cacheScale, 480 * cacheScale)
 })qml",QUrl());
         auto *outer=new QQuickItem(window.contentItem());
         outer->setSize(QSizeF(640,480));
@@ -123,12 +121,21 @@ Item {
         QDir().mkpath(output);
         QFile file(output+"/contact-layer-cache.tsv");
         if(!file.open(QIODevice::WriteOnly|QIODevice::Text))return 9;
-        QTextStream out(&file);out<<"cache_mode\tzoom\tn\tp50_ms\tp95_ms\tmax_ms\tfirst_frame_ms\tmae_gray\tmax_gray_error\tchanged_fraction\tink_mae_gray\n";
+        QTextStream out(&file);out<<"cache_mode\tzoom\tn\tp50_ms\tp95_ms\tmax_ms\tfirst_frame_ms\tmae_gray\tmax_gray_error\tchanged_fraction\tink_mae_gray\tink_mask_disagreement\n";
         QElapsedTimer timer;
         auto capture=[&]{QCoreApplication::processEvents();return window.grabWindow();};
         auto zoom=[&](double scale){
             outer->setScale(scale);outer->setX(320.*(1.-scale));outer->setY(150.*(1.-scale));
         };
+        // Place the layer at the document-space rectangle it actually
+        // represents. Qt maps the layer texture onto its item geometry,
+        // so changing only sourceRect on a full-size item stretches ink.
+        auto setRegion=[&](const QRectF &r){
+            source->setPosition(r.topLeft());source->setSize(r.size());
+            mesh->setPosition(-r.topLeft());
+        };
+        const QRectF fullRegion(0.,0.,640.,480.);
+        bool quality=true;
         // Cache quality is compared to direct rendering at the identical
         // final scale. No visual equivalence is assumed during motion.
         std::vector<QImage> direct;
@@ -137,7 +144,7 @@ Item {
         // the current viewport and avoids unbounded full-document layers.
         for(int cachedScale:{0,1,2,3}){
             source->setProperty("cached",false);
-            source->setProperty("cacheRect",QRectF());
+            setRegion(fullRegion);
             source->setProperty("cacheScale",cachedScale==3?2:std::max(1,cachedScale));
             zoom(1.);if(capture().isNull())return 9;
             for(int scale:{1,2,4,8}){
@@ -146,7 +153,7 @@ Item {
                     const double w=640./scale,h=480./scale;
                     // The anchor lies within the region at every later
                     // sampled zoom (1.000–1.048 times this bucket).
-                    source->setProperty("cacheRect",QRectF(320.-.5625*w,150.-150./scale-.0625*h,1.125*w,1.125*h));
+                    setRegion(QRectF(320.-.5625*w,150.-150./scale-.0625*h,1.125*w,1.125*h));
                 }
                 source->setProperty("cached",cachedScale>0);
                 zoom(scale);
@@ -164,7 +171,7 @@ Item {
                 std::sort(times.begin(),times.end());
                 const auto tag=QString::number(cachedScale)+"-"+QString::number(scale);
                 if(!image.save(output+"/contact-layer-"+tag+".png"))return 9;
-                double mae=0.,changed=0.,inkError=0.,inkPixels=0.;int maximum=0;
+                double mae=0.,changed=0.,inkError=0.,inkPixels=0.,maskError=0.,maskUnion=0.;int maximum=0;
                 if(!cachedScale)direct.push_back(image);
                 else{
                     const auto &reference=direct[scale==1?0:scale==2?1:scale==4?2:3];
@@ -174,18 +181,28 @@ Item {
                         const int error=std::abs(a-b);
                         mae+=error;maximum=std::max(maximum,error);changed+=error>2;
                         if(a<250||b<250){inkError+=error;++inkPixels;}
+                        const bool inkA=a<230,inkB=b<230;
+                        if(inkA||inkB){++maskUnion;maskError+=inkA!=inkB;}
                     }
                     const double n=double(image.width())*image.height();mae/=n;changed/=n;
                 }
-                out<<cachedScale<<'\t'<<scale<<'\t'<<times.size()<<'\t'<<times[5]<<'\t'<<times.back()<<'\t'<<times.back()<<'\t'<<firstMs<<'\t'<<mae<<'\t'<<maximum<<'\t'<<changed<<'\t'<<(inkPixels?inkError/inkPixels:0.)<<'\n';out.flush();
+                const double disagreement=maskUnion?maskError/maskUnion:0.;
+                const double inkMae=inkPixels?inkError/inkPixels:0.;
+                // Provisional quality gate: reject stretched/missing content.
+                // Preserve all artifacts even if a particular bucket fails.
+                if(cachedScale==3&&(disagreement>.10||inkMae>15.)){
+                    quality=false;
+                    std::fprintf(stderr,"adaptive cache quality failed at %dx: mask %.4f ink MAE %.3f\n",scale,disagreement,inkMae);
+                }
+                out<<cachedScale<<'\t'<<scale<<'\t'<<times.size()<<'\t'<<times[5]<<'\t'<<times.back()<<'\t'<<times.back()<<'\t'<<firstMs<<'\t'<<mae<<'\t'<<maximum<<'\t'<<changed<<'\t'<<inkMae<<'\t'<<disagreement<<'\n';out.flush();
             }
         }
-        source->setProperty("cached",false);source->setProperty("cacheRect",QRectF());zoom(8.*1.048);
+        source->setProperty("cached",false);setRegion(fullRegion);zoom(8.*1.048);
         const auto settled=capture();
         // Direct rendering after navigation must restore the original
         // high-resolution image, with no permanent loss of grain.
         if(settled.isNull()||settled!=direct.back())return 9;
-        return 0;
+        return quality?0:9;
     }
     if(args.contains("--graphite-gpu-probe")){
         qInstallMessageHandler(diagnostics);
