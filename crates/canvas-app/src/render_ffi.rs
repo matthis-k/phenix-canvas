@@ -221,6 +221,14 @@ pub extern "C" fn canvas_render_interactive_scale(scale:f64,interactive:bool)->f
     canvas_render::lod::resolution(scale,interactive).scale
 }
 #[no_mangle]
+pub extern "C" fn canvas_render_surface_region(view:Rect,overscan:f64)->Rect{
+    canvas_render::lod::surface_region(view,overscan).unwrap_or_default()
+}
+#[no_mangle]
+pub extern "C" fn canvas_render_surface_reusable(cached:Rect,view:Rect,tw:u32,th:u32,pw:u32,ph:u32,min_density:f64)->bool{
+    canvas_render::lod::surface_reusable(cached,view,[tw,th],[pw,ph],min_density)
+}
+#[no_mangle]
 pub extern "C" fn canvas_render_image_level(width:i32,height:i32,projected_x:f64,projected_y:f64)->i32{
     sampling::image_level(width,height,projected_x,projected_y)
 }
