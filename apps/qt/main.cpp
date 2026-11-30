@@ -136,6 +136,15 @@ Item {
         };
         const QRectF fullRegion(0.,0.,640.,480.);
         bool quality=true;
+        auto requestedRegion=[](double scale){
+            const double x=320.-320./scale,y=150.-150./scale;
+            return CanvasDamageRect{x,y,x+640./scale,y+480./scale};
+        };
+        CanvasDamageRect region{};
+        auto refreshRegion=[&](double scale){
+            region=canvas_render_surface_region(requestedRegion(scale),0.0625);
+            setRegion(QRectF(region.left,region.top,region.right-region.left,region.bottom-region.top));
+        };
         // Cache quality is compared to direct rendering at the identical
         // final scale. No visual equivalence is assumed during motion.
         std::vector<QImage> direct;
@@ -150,10 +159,7 @@ Item {
             for(int scale:{1,2,4,8}){
                 timer.restart();
                 if(cachedScale==3){
-                    const double w=640./scale,h=480./scale;
-                    // The anchor lies within the region at every later
-                    // sampled zoom (1.000–1.048 times this bucket).
-                    setRegion(QRectF(320.-.5625*w,150.-150./scale-.0625*h,1.125*w,1.125*h));
+                    refreshRegion(scale);
                 }
                 source->setProperty("cached",cachedScale>0);
                 zoom(scale);
@@ -163,7 +169,12 @@ Item {
                 std::vector<double> times;
                 QImage image;
                 for(int i=0;i<13;++i){
-                    timer.restart();zoom(scale*(1.+.004*i));
+                    timer.restart();
+                    const double next=scale*(1.+.004*i);
+                    if(cachedScale==3&&!canvas_render_surface_reusable(region,requestedRegion(next),1280,960,640,480,1.)){
+                        refreshRegion(next);
+                    }
+                    zoom(next);
                     image=capture();
                     if(image.isNull())return 9;
                     if(i)times.push_back(timer.nsecsElapsed()/1e6);
