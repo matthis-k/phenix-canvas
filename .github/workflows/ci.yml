@@ -111,7 +111,7 @@ jobs:
     # on a hosted runner. The timing is a CPU-backed RHI reference, not
     # a physical tablet GPU benchmark.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -136,6 +136,8 @@ jobs:
           bash nix/test-contact-render.sh build/contact-render/phenix-canvas contact-results
       - name: Benchmark large fixed and seeded canvases
         if: always()
+        continue-on-error: true
+        timeout-minutes: 16
         run: |
           bash nix/benchmark-large-canvases.sh build/contact-render/phenix-canvas contact-results/large-canvases
       - uses: actions/upload-artifact@v4

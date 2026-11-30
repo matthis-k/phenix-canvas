@@ -1306,9 +1306,9 @@ public:
         QFile summary(artifactDir+"/large-canvas-"+QString(expectGpu?"gpu":"cpu")+"-summary.tsv");
         if(!raw.open(QIODevice::WriteOnly|QIODevice::Text)||!summary.open(QIODevice::WriteOnly|QIODevice::Text))return false;
         QTextStream rows(&raw),stats(&summary);
-        const QString fields="backend\\tfixture\\tseed\\tvisible_objects\\tremote_objects\\tsamples_per_stroke\\trandomized\\tmixed_remote\\tstage";
-        rows<<fields<<"\\titeration\\tms\\n";
-        stats<<fields<<"\\titerations\\tp50_ms\\tp95_ms\\tmax_ms\\n";
+        const QString fields="backend\tfixture\tseed\tvisible_objects\tremote_objects\tsamples_per_stroke\trandomized\tmixed_remote\tstage";
+        rows<<fields<<"\titeration\tms\n";
+        stats<<fields<<"\titerations\tp50_ms\tp95_ms\tmax_ms\n";
         struct Case{const char *name;size_t local,remote,detail;uint64_t seed;bool random,mixed;};
         bool seedOk=false;
         const auto rotatingSeed=qEnvironmentVariable("CANVAS_BENCH_SEED").toULongLong(&seedOk);
@@ -1324,7 +1324,7 @@ public:
             {"random-mixed-fixed",128,1000,24,20261130,true,true},
             {"random-mixed-rotating",128,1000,24,seedOk?rotatingSeed:uint64_t(987654321),true,true}
         };
-        const auto mode=expectGpu?"gpu":"cpu";
+        const QString mode=expectGpu?"gpu":"cpu";
         QElapsedTimer clock;
         auto capture=[&]{
             QCoreApplication::processEvents();
@@ -1333,18 +1333,19 @@ public:
         auto rss=[]()->QString{
             QFile status("/proc/self/status");
             if(!status.open(QIODevice::ReadOnly))return "unavailable";
-            for(auto line:status.readAll().split('\\n'))if(line.startsWith("VmRSS:"))return QString::fromUtf8(line.mid(6).trimmed());
+            for(auto line:status.readAll().split('\n'))if(line.startsWith("VmRSS:"))return QString::fromUtf8(line.mid(6).trimmed());
             return "unavailable";
         };
         QImage baseline;
         for(const auto &c:cases){
             const QString name=QString::fromLatin1(c.name);
-            const auto prefix=QString("%1\\t%2\\t%3\\t%4\\t%5\\t%6\\t%7\\t%8\\t").arg(mode).arg(name)
+            const auto prefix=QString("%1\t%2\t%3\t%4\t%5\t%6\t%7\t%8\t").arg(mode).arg(name)
                 .arg(qulonglong(c.seed)).arg(qulonglong(c.local)).arg(qulonglong(c.remote)).arg(qulonglong(c.detail)).arg(int(c.random)).arg(int(c.mixed));
             QMap<QString,std::vector<double>> timings;
             auto record=[&](const QString &stage,double elapsed,int i){
-                rows<<prefix<<stage<<'\\t'<<i<<'\\t'<<elapsed<<'\\n';
+                rows<<prefix<<stage<<'\t'<<i<<'\t'<<elapsed<<'\n';
                 timings[stage].push_back(elapsed);
+                rows.flush(); // retain completed samples even on interruption
             };
             auto timed=[&](const QString &stage,int i,auto work){
                 clock.restart();const bool ok=work();record(stage,clock.nsecsElapsed()/1e6,i);return ok;
@@ -1367,9 +1368,9 @@ public:
             // objects should remain visible despite remote document growth.
             if(name.startsWith("scale-")){
                 const bool same=initial==baseline;
-                std::fprintf(stderr,"large canvas %s visible-prefix parity: %s\\n",qPrintable(name),same?"match":"DIFF");
+                std::fprintf(stderr,"large canvas %s visible-prefix parity: %s\n",qPrintable(name),same?"match":"DIFF");
             }
-            std::fprintf(stderr,"large canvas %s backend=%s seed=%llu objects=%lld RSS=%s\\n",qPrintable(name),mode,
+            std::fprintf(stderr,"large canvas %s backend=%s seed=%llu objects=%lld RSS=%s\n",qPrintable(name),qPrintable(mode),
                 static_cast<unsigned long long>(c.seed),static_cast<long long>(m_order.size()),qPrintable(rss()));
             if(!initial.save(artifactDir+"/large-"+mode+"-"+name+".png"))return false;
             auto viewFrame=[&](const QString &stage,int i,QPointF delta,double scale,bool interactive){
@@ -1420,7 +1421,7 @@ public:
                     if(!timed("prefetch_idle",i,[&]{return !capture().isNull();}))return false;
                 }
                 if(!viewFrame("prefetch_next_pan",0,{-256.,0.},1.25,false))return false;
-                std::fprintf(stderr,"large canvas %s prefetch generated=%llu consumed=%llu\\n",qPrintable(name),
+                std::fprintf(stderr,"large canvas %s prefetch generated=%llu consumed=%llu\n",qPrintable(name),
                     static_cast<unsigned long long>(m_hybridPrefetchedTiles.load()-before),
                     static_cast<unsigned long long>(m_hybridPrefetchHits.load()-hits));
                 m_prefetchTimer.stop();m_prefetchIdleRequested=false;m_predictivePrefetch=false;
@@ -1428,7 +1429,7 @@ public:
             for(auto it=timings.begin();it!=timings.end();++it){
                 auto &values=it.value();std::sort(values.begin(),values.end());
                 const auto at=[&](double p){return values[size_t(std::ceil(p*values.size()))-1];};
-                stats<<prefix<<it.key()<<'\\t'<<values.size()<<'\\t'<<at(.5)<<'\\t'<<at(.95)<<'\\t'<<values.back()<<'\\n';
+                stats<<prefix<<it.key()<<'\t'<<values.size()<<'\t'<<at(.5)<<'\t'<<at(.95)<<'\t'<<values.back()<<'\n';
             }
             rows.flush();stats.flush();
         }
