@@ -3,6 +3,8 @@
 #include "construction_icon_provider.h"
 #include <QQuickStyle>
 #include <QQmlError>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QLibraryInfo>
 #include <cstdio>
 #include <QEventLoop>
@@ -68,6 +70,102 @@ int main(int argc,char **argv) {
         if(window.rendererInterface()->graphicsApi()==QSGRendererInterface::Software)return 9;
         const auto output=qEnvironmentVariable("CANVAS_RENDER_ARTIFACT_DIR",QDir::currentPath());
         return canvas->contactSceneBench(dir.filePath("contact.canvas"),output,mode=="gpu")?0:9;
+    }
+    if(args.contains("--contact-layer-cache-probe")){
+        // Independent native GPU offscreen experiment. The outer item
+        // transforms the whole cached surface without changing its source
+        // geometry. No production scene ordering or cache policy changes.
+        qInstallMessageHandler(diagnostics);
+        QQuickWindow window;
+        window.resize(640,480);window.setColor(Qt::white);
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"qml(import QtQuick
+Item {
+    width: 640; height: 480
+    property bool cached: false
+    property int cacheScale: 1
+    layer.enabled: cached
+    layer.smooth: true
+    layer.textureSize: Qt.size(width * cacheScale, height * cacheScale)
+})qml",QUrl());
+        auto *outer=new QQuickItem(window.contentItem());
+        outer->setSize(QSizeF(640,480));
+        outer->setTransformOrigin(QQuickItem::TopLeft);
+        std::unique_ptr<QObject> owner(component.create());
+        auto *source=qobject_cast<QQuickItem*>(owner.get());
+        if(!source){
+            for(const auto &error:component.errors())std::fprintf(stderr,"%s\n",qPrintable(error.toString()));
+            return 9;
+        }
+        source->setParentItem(outer);
+        source->setParent(outer);owner.release();
+        auto *mesh=new TexturedMeshItem(source);
+        mesh->setSize(QSizeF(640,480));
+        for(int j=0;j<33;++j){
+            QJsonArray samples;
+            const double y=150.+(j%8-3.5)*4.,pressure=.25+.7*double(j%5)/4.;
+            for(int i=0;i<=128;++i){
+                const double t=double(i)/128.;
+                samples.append(QJsonObject{{"position",QJsonObject{{"x",60.+520.*t},{"y",y+8.*std::sin(t*12.+j*.7)}}},{"pressure",pressure}});
+            }
+            const QJsonObject texture{{"strength",1.},{"grain",.32},{"coverage",.92},{"base",0.},{"edge",.25},{"variation",.55},{"seed",0},
+                {"tilt_gain",2.8},{"pressure_width",.15},{"accumulation",1.},{"hardness",.25}};
+            const QJsonObject ink{{"samples",samples},{"width",24.},{"smoothing",.35},{"color",QJsonArray{90,90,90}},{"opacity",.95},{"pressure",false},{"pressure_opacity",1.},{"flow",.9},{"texture",texture}};
+            if(!mesh->appendPayload(QJsonDocument(ink).toJson(QJsonDocument::Compact)))return 9;
+        }
+        window.show();
+        QEventLoop loop;QTimer::singleShot(750,&loop,&QEventLoop::quit);loop.exec();
+        if(window.rendererInterface()->graphicsApi()==QSGRendererInterface::Software)return 9;
+        const auto output=qEnvironmentVariable("CANVAS_RENDER_ARTIFACT_DIR",QDir::currentPath());
+        QDir().mkpath(output);
+        QFile file(output+"/contact-layer-cache.tsv");
+        if(!file.open(QIODevice::WriteOnly|QIODevice::Text))return 9;
+        QTextStream out(&file);out<<"cache_scale\tzoom\tn\tp50_ms\tp95_ms\tmax_ms\tmae_gray\tmax_gray_error\tchanged_fraction\n";
+        QElapsedTimer timer;
+        auto capture=[&]{QCoreApplication::processEvents();return window.grabWindow();};
+        auto zoom=[&](double scale){
+            outer->setScale(scale);outer->setX(320.*(1.-scale));outer->setY(150.*(1.-scale));
+        };
+        // Cache quality is compared to direct rendering at the identical
+        // final scale. No visual equivalence is assumed during motion.
+        std::vector<QImage> direct;
+        for(int cachedScale:{0,1,2}){
+            source->setProperty("cacheScale",std::max(1,cachedScale));
+            source->setProperty("cached",cachedScale>0);
+            zoom(1.);if(capture().isNull())return 9;
+            for(int scale:{1,2,4,8}){
+                std::vector<double> times;
+                QImage image;
+                for(int i=0;i<13;++i){
+                    timer.restart();zoom(scale*(1.+.004*i));
+                    image=capture();
+                    if(image.isNull())return 9;
+                    if(i)times.push_back(timer.nsecsElapsed()/1e6);
+                }
+                std::sort(times.begin(),times.end());
+                const auto tag=QString::number(cachedScale)+"-"+QString::number(scale);
+                if(!image.save(output+"/contact-layer-"+tag+".png"))return 9;
+                double mae=0.,changed=0.;int maximum=0;
+                if(!cachedScale)direct.push_back(image);
+                else{
+                    const auto &reference=direct[scale==1?0:scale==2?1:scale==4?2:3];
+                    if(reference.size()!=image.size())return 9;
+                    for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
+                        const int error=std::abs(qGray(reference.pixel(x,y))-qGray(image.pixel(x,y)));
+                        mae+=error;maximum=std::max(maximum,error);changed+=error>2;
+                    }
+                    const double n=double(image.width())*image.height();mae/=n;changed/=n;
+                }
+                out<<cachedScale<<'\t'<<scale<<'\t'<<times.size()<<'\t'<<times[5]<<'\t'<<times.back()<<'\t'<<times.back()<<'\t'<<mae<<'\t'<<maximum<<'\t'<<changed<<'\n';out.flush();
+            }
+        }
+        source->setProperty("cached",false);zoom(8.*1.048);
+        const auto settled=capture();
+        // Direct rendering after navigation must restore the original
+        // high-resolution image, with no permanent loss of grain.
+        if(settled.isNull()||settled!=direct.back())return 9;
+        return 0;
     }
     if(args.contains("--graphite-gpu-probe")){
         qInstallMessageHandler(diagnostics);
