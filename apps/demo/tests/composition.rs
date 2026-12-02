@@ -1710,7 +1710,7 @@ fn active_multi_method_tools_have_complete_unique_icon_catalogs()->Result<()>{
     let mut e=Editor::new(Document::default(),standard())?;
     for (tool,count) in [
         ("phenix.geometry.circle-tool",3),("phenix.geometry.construct.circle",3),
-        ("phenix.geometry.rectangle-tool",3),("phenix.geometry.construct.rectangle",3),
+        ("phenix.geometry.rectangle-tool",5),("phenix.geometry.construct.rectangle",5),
         ("phenix.geometry.ellipse-tool",4),("phenix.geometry.construct.ellipse",4),
         ("phenix.geometry.oval-tool",4),("phenix.geometry.construct.oval",4),
     ]{
