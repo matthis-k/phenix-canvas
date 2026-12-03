@@ -2086,8 +2086,10 @@ ApplicationWindow {
         property bool navigating:false
         property var lastPosition:null
         property var pendingBack:null
+        property var reopenGuard:null
         property string highlighted:""
         readonly property real boundarySlop:8/wheelScale
+        readonly property real reopenTravel:12/wheelScale
         Timer {
             id:backGrace
             interval:100
@@ -2183,7 +2185,7 @@ ApplicationWindow {
         function currentHit(pos){return hitRing(pos,rings[rings.length-1])}
         function clearBack(){backGrace.stop();pendingBack=null}
         function resetNavigation(){
-            clearBack();rings=[];branch=[];navigating=false;lastPosition=null;highlighted=""
+            clearBack();reopenGuard=null;rings=[];branch=[];navigating=false;lastPosition=null;highlighted=""
         }
         function enterSelection(){
             if(!groups.length)return false
@@ -2193,21 +2195,28 @@ ApplicationWindow {
         function expand(entry){
             const members=children(entry.node)
             if(!members.length)return
-            clearBack()
+            clearBack();reopenGuard=null
             branch=branch.concat([entry])
             rings=rings.concat([layoutRing(members,entry.depth+1,entry)])
         }
-        function popRing(){
+        function insideSector(entry,pos){
+            return pos&&pos.r>=entry.inner&&pos.r<entry.outer&&inAngle(entry,pos.angle)
+        }
+        function sectorInset(entry,pos){
+            const half=(entry.end-entry.start)/2
+            const side=half>=180?Infinity:pos.r*Math.sin(Math.min(90,half-Math.abs(angleDelta(pos.angle,entry.mid)))*Math.PI/180)
+            return Math.min(pos.r-entry.inner,entry.outer-pos.r,side)
+        }
+        function popRing(pos){
+            const entry=branch[branch.length-1]
             clearBack()
-            if(branch.length){
-                branch=branch.slice(0,-1)
-                rings=rings.slice(0,-1)
-            }
+            branch=branch.slice(0,-1)
+            rings=rings.slice(0,-1)
+            reopenGuard={entry,lowRadius:pos.r}
         }
         function confirmBack(){
             if(!pendingBack||!lastPosition||!navigating)return
-            const entry=pendingBack
-            if(lastPosition.r<entry.outer&&inAngle(entry,lastPosition.angle))popRing()
+            if(insideSector(pendingBack,lastPosition))popRing(lastPosition)
             else clearBack()
             updateHighlight(lastPosition)
             wheelPaint.requestPaint()
@@ -2219,20 +2228,41 @@ ApplicationWindow {
         // Process a continuous pointer path, including segments spanning
         // multiple rings between coalesced move events.
         function navigateTo(pos,previous,pressedHere){
-            const inward=previous&&pos.r<previous.r
+            const outward=previous&&pos.r>previous.r
             if(branch.length){
-                const entry=branch[branch.length-1],boundary=entry.outer
-                if(pendingBack&&(!inAngle(entry,pos.angle)||pos.r>=boundary))clearBack()
-                if(inward&&previous.r>=boundary&&pos.r<boundary&&inAngle(entry,pos.angle)){
-                    pendingBack=entry
-                    backGrace.restart()
+                const entry=branch[branch.length-1]
+                if(!insideSector(entry,pos))clearBack()
+                else {
+                    if(!pendingBack&&(pressedHere||!insideSector(entry,previous))){
+                        pendingBack=entry
+                        backGrace.restart()
+                    }
+                    if(pendingBack&&sectorInset(entry,pos)>=boundarySlop){
+                        popRing(pos)
+                        updateHighlight(pos)
+                        return
+                    }
                 }
-                if(pendingBack&&pos.r<boundary-boundarySlop)popRing()
+            }
+            if(reopenGuard){
+                // Start inside the same parent; keep counting through its
+                // outer rim, but discard travel through the hub or a sibling.
+                const {entry,lowRadius}=reopenGuard
+                let low=null
+                if(inAngle(entry,pos.angle)&&pos.r>=entry.inner){
+                    if(lowRadius!==null)low=Math.min(lowRadius,pos.r)
+                    else if(insideSector(entry,pos))low=pos.r
+                }
+                if(!pressedHere&&low!==null&&outward&&pos.r-low>=reopenTravel){
+                    expand(entry)
+                    updateHighlight(pos)
+                    return
+                }
+                reopenGuard={entry,lowRadius:low}
             }
             const hit=currentHit(pos)
-            // Backtracking must not immediately re-enter the folder just
-            // popped. A fresh press or outward progress can enter a folder.
-            if(hit&&children(hit.node).length&&(pressedHere||!inward))expand(hit)
+            if(hit&&children(hit.node).length&&
+               (pressedHere||((!reopenGuard||hit.key!==reopenGuard.entry.key)&&(!previous||pos.r>=previous.r))))expand(hit)
             updateHighlight(pos)
         }
         function moveNavigation(pos){
@@ -2302,7 +2332,7 @@ ApplicationWindow {
             // A stationary pointer-down in the hub switches modes before
             // any motion or release. The MouseArea retains the same grab.
             if(page!==0||(pos.r<innerRadius&&enterSelection())){
-                navigating=true;lastPosition=pos;clearBack()
+                navigating=true;lastPosition=pos;clearBack();reopenGuard=null
                 navigateTo(pos,null,true)
                 wheelPaint.requestPaint();return
             }
@@ -2348,12 +2378,12 @@ ApplicationWindow {
                     Qt.callLater(()=>canvas.activate(id))
                 }
             }
-            clearBack();activeSector=-1;navigating=false;lastPosition=null;highlighted=""
+            clearBack();reopenGuard=null;activeSector=-1;navigating=false;lastPosition=null;highlighted=""
             wheelPaint.requestPaint()
         }
         function cancelAt(){
             if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key)
-            clearBack();activeSector=-1;navigating=false;lastPosition=null;highlighted=""
+            clearBack();reopenGuard=null;activeSector=-1;navigating=false;lastPosition=null;highlighted=""
             wheelPaint.requestPaint()
         }
         onClosed:{

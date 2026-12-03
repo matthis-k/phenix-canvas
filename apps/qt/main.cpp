@@ -1051,16 +1051,73 @@ int main(int argc,char **argv) {
                 if(!state(2))return 8;
                 move(childCenter);
                 if(!state(2))return 8;
+                // A shallow return that settles can pop via the grace
+                // timer. It still needs meaningful outward travel to reopen,
+                // even when that travel has to continue past the old rim.
+                move(radialPoint(groupAngle,boundary-2.));
+                {
+                    QEventLoop grace;
+                    QTimer::singleShot(130,&grace,&QEventLoop::quit);
+                    grace.exec();
+                }
+                if(!state(1))return 8;
+                move(radialPoint(groupAngle,boundary+2.));
+                if(!state(1))return 8;
+                move(childCenter);
+                if(!state(2))return 8;
                 // Travel tangentially in the outer ring, then cross inward
                 // through a different root sector: no sibling switch/pop.
                 for(int i=1;i<=12;++i)move(radialPoint(groupAngle+15.*i,childRadius));
                 move(radialPoint(groupAngle+180.,rootRadius));
                 if(!state(2))return 8;
-                release(radialPoint(groupAngle+180.,rootRadius));
-                if(!state(2))return 8;
-                press(childCenter);
+                // Sweep sideways at the parent radius. Entering the
+                // original parent from either side must close the child.
+                for(double angle=165.;angle>0.;angle-=15.)
+                    move(radialPoint(groupAngle+angle,rootRadius));
+                move(groupTap);
+                if(!state(1)){
+                    std::fprintf(stderr,"Radial backtracking through a side of the parent failed\n");return 8;
+                }
+                // A tiny outward turn at the middle of the parent must not
+                // reopen the child, even if it is made across several events.
+                for(int i=1;i<=4;++i){
+                    move(radialPoint(groupAngle+.15*i,rootRadius+i));
+                    if(!state(1)){
+                        std::fprintf(stderr,"Radial child reopened on outward jitter\n");return 8;
+                    }
+                }
+                move(radialPoint(groupAngle,boundary-2.));
+                if(!state(2)){
+                    std::fprintf(stderr,"Radial child did not reopen on deliberate outward travel\n");return 8;
+                }
+                move(childCenter);
                 move(groupTap);
                 if(!state(1))return 8;
+                release(groupTap);
+                if(!state(1))return 8;
+                // A new press is deliberate and need not travel first.
+                press(groupTap);
+                if(!state(2))return 8;
+                move(childCenter);
+                move(radialPoint(groupAngle+180./groups.size()+8.,childRadius));
+                move(radialPoint(groupAngle+180./groups.size()+8.,rootRadius));
+                if(!state(2))return 8;
+                move(groupTap);
+                if(!state(1))return 8;
+                release(centerTap);
+                if(!state(1))return 8;
+                // The inner edge is a valid route too, but the hub
+                // itself and a different sector do not close this child.
+                press(groupTap);
+                if(!state(2))return 8;
+                move(childCenter);
+                for(int i=1;i<=12;++i)move(radialPoint(groupAngle+15.*i,childRadius));
+                move(centerTap);
+                if(!state(2))return 8;
+                move(radialPoint(groupAngle,radialInner+radialPopup->property("boundarySlop").toDouble()+3.));
+                if(!state(1)){
+                    std::fprintf(stderr,"Radial backtracking through the inner edge of the parent failed\n");return 8;
+                }
                 release(centerTap);
                 if(!state(1))return 8;
                 // Select a leaf by the original contact across both rings,
