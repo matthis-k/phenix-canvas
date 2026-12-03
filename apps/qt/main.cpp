@@ -2,7 +2,9 @@
 #include "textured_mesh_item.h"
 #include "construction_icon_provider.h"
 #include <QQuickStyle>
+#include <QQmlEngine>
 #include <QQmlError>
+#include <QQmlExpression>
 #include <QLibraryInfo>
 #include <cstdio>
 #include <QEventLoop>
@@ -910,6 +912,17 @@ int main(int argc,char **argv) {
                 const auto pencilTap=radialPoint(groupAngle+(pencilIndex-(members.size()-1)/2.)*childStep,childRadius);
                 auto *radialPopup=findUi("radialQuickSettings");
                 if(!radialPopup)return 8;
+                // The built-in catalog is two levels deep. A synthetic
+                // third-ring sector still exercises the live popup's layout
+                // and guards against making the whole label block invisible.
+                QQmlExpression deepRadialLabel(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "[0, 90, 180, 270].every(angle => {"
+                    "const box = navigationTextBox({ start: angle-15, end: angle+15, inner:124, outer:162 });"
+                    "return box.scale >= 0.25 && box.halfWidth >= 13 * box.scale;"
+                    "})"));
+                if(!deepRadialLabel.evaluate().toBool()||deepRadialLabel.hasError()){
+                    std::fprintf(stderr,"Deep radial sectors lost their glyph and label\n");return 8;
+                }
                 auto state=[&](int depth){
                     const auto centerNow=radialPoint(0.,0.);
                     return visible("radialQuickSettings")&&radialPopup->property("page").toInt()==depth&&

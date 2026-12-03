@@ -2005,7 +2005,17 @@ ApplicationWindow {
             }))
         }
         function navigationTextBox(entry){
-            return sectorTextBox(entry.start,entry.end,20,entry.inner,entry.outer)
+            // A third ring is only 38 canonical units thick. A fixed
+            // 40-unit block makes its glyph and label disappear entirely.
+            // Fit both as one scaled block; never change the hit geometry.
+            let scale=Math.min(1,(entry.outer-entry.inner-6)/42)
+            let box={x:center,y:center,halfWidth:0}
+            while(scale>=0.25){
+                box=sectorTextBox(entry.start,entry.end,21*scale,entry.inner,entry.outer)
+                if(box.halfWidth>=13*scale)break
+                scale*=0.85
+            }
+            return {x:box.x,y:box.y,halfWidth:box.halfWidth,scale}
         }
         function containsTool(node){
             const members=children(node)
@@ -2237,7 +2247,8 @@ ApplicationWindow {
                     function sectorLabel(a,b,title,value,withIcon,entry){
                         const hasValue=value!==undefined
                         const box=entry?radialWheel.navigationTextBox(entry):radialWheel.sectorTextBox(a,b,hasValue?18:12)
-                        if(box.halfWidth<3)return
+                        const scale=entry?box.scale:1
+                        if(box.halfWidth<3||scale<0.25)return
                         const x=box.x,y=box.y,maxWidth=2*box.halfWidth-2
                         ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="white"
                         function elide(s){
@@ -2245,7 +2256,7 @@ ApplicationWindow {
                             while(s.length&&ctx.measureText(s+"…").width>maxWidth)s=s.slice(0,-1)
                             return ctx.measureText(s+"…").width<=maxWidth?s+"…":""
                         }
-                        ctx.font="10px sans-serif"
+                        ctx.font=10*scale+"px sans-serif"
                         title=String(title)
                         let lines=[title]
                         if(ctx.measureText(title).width>maxWidth){
@@ -2257,8 +2268,8 @@ ApplicationWindow {
                                 if(width<score){score=width;lines=[first,second]}
                             }
                         }
-                        const startY=withIcon?y+4:y-(lines.length-1)*6-(hasValue?6:0)
-                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*12)
+                        const startY=withIcon?y+4*scale:y-(lines.length-1)*6-(hasValue?6:0)
+                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*12*scale)
                         if(hasValue){
                             ctx.font="11px sans-serif"
                             ctx.fillText(elide(String(value)),x,y+(lines.length===2?12:7))
@@ -2335,10 +2346,10 @@ ApplicationWindow {
                 delegate:ToolGlyph{
                     required property var modelData
                     readonly property var labelBox:radialWheel.navigationTextBox(modelData)
-                    visible:labelBox.halfWidth>=10
-                    width:parent.width*20/360;height:width
+                    visible:labelBox.scale>=0.25&&labelBox.halfWidth>=10*labelBox.scale
+                    width:parent.width*20/360*labelBox.scale;height:width
                     x:labelBox.x*parent.width/360-width/2
-                    y:(labelBox.y-11)*parent.height/360-height/2
+                    y:(labelBox.y-11*labelBox.scale)*parent.height/360-height/2
                     svg:modelData.node.icon||""
                     ink:"white"
                 }
