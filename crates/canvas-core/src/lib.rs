@@ -403,6 +403,8 @@ mod interaction;
 pub use interaction::*;
 mod scenario;
 pub use scenario::*;
+mod diagnostic;
+pub use diagnostic::*;
 mod geometry;
 pub use geometry::*;
 mod curve_primitives;
