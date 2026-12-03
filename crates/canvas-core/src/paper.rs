@@ -1,7 +1,8 @@
-//! Ephemeral canvas paper geometry. It has no document identity.
+//! Canvas paper geometry. The lattice itself has no document identity.
 use crate::{Point, SnapHit, SnapKind, Viewport};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PaperPattern {
     #[default]
     Plain,
@@ -11,7 +12,8 @@ pub enum PaperPattern {
     Dots,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PaperSnap {
     #[default]
     Off,
@@ -91,11 +93,19 @@ impl PaperGrid {
             4 => PaperPattern::Dots,
             _ => return None,
         };
+        Self::from_pattern(pattern, x, y)
+    }
+
+    pub fn from_pattern(pattern: PaperPattern, x: f64, y: f64) -> Option<Self> {
         (x.is_finite() && y.is_finite()).then(|| Self {
             pattern,
             x: x.clamp(8., 512.),
             y: y.clamp(8., 512.),
         })
+    }
+
+    pub fn spacing(self) -> [f64; 2] {
+        [self.x, self.y]
     }
 
     fn hex_geometry(self) -> (f64, f64, f64) {

@@ -398,6 +398,7 @@ pub trait ObjectType: Send + Sync {
 }
 mod changes;
 pub mod paper;
+pub mod notebook;
 pub use changes::*;
 mod spatial;
 mod interaction;
@@ -1228,6 +1229,11 @@ pub fn save(path: impl AsRef<Path>, document: &Document) -> Result<()> {
     let mut db = rusqlite::Connection::open(path)?;
     let tx = db.transaction()?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS document (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, payload BLOB NOT NULL); CREATE TABLE IF NOT EXISTS assets (id INTEGER PRIMARY KEY,mime TEXT NOT NULL,data BLOB NOT NULL);")?;
+    save_legacy_document(&tx, document)?;
+    tx.commit()?; Ok(())
+}
+
+fn save_legacy_document(tx: &rusqlite::Transaction<'_>, document: &Document) -> Result<()> {
     let previous: Option<i64> = { use rusqlite::OptionalExtension; tx.query_row("SELECT version FROM document WHERE id=1", [], |r| r.get(0)).optional()? };
     if previous.is_some_and(|v| v != 1 && v != 2) { return Err("unsupported container version".into()); }
     // Asset IDs are local to a document. Avoid rewriting unchanged bytes,
@@ -1244,10 +1250,14 @@ pub fn save(path: impl AsRef<Path>, document: &Document) -> Result<()> {
         tx.execute("INSERT INTO assets(id,mime,data) VALUES (?1,?2,?3) ON CONFLICT(id) DO UPDATE SET mime=excluded.mime,data=excluded.data WHERE assets.mime<>excluded.mime OR assets.data<>excluded.data",rusqlite::params![id,asset.mime,asset.bytes.as_ref()])?;
     }
     tx.execute("INSERT INTO document (id,version,payload) VALUES (1,2,?1) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload", [serde_json::to_vec(document)?])?;
-    tx.commit()?; Ok(())
+    Ok(())
 }
 pub fn load(path: impl AsRef<Path>) -> Result<Document> {
     let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    load_legacy_document(&db)
+}
+
+fn load_legacy_document(db: &rusqlite::Connection) -> Result<Document> {
     let payload_len:i64=db.query_row("SELECT length(payload) FROM document WHERE id=1",[],|r|r.get(0))?;
     if !(1..=64*1024*1024).contains(&payload_len){return Err("document payload exceeds limit".into());}
     let (version, payload): (i64, Vec<u8>) = db.query_row("SELECT version,payload FROM document WHERE id=1", [], |r| Ok((r.get(0)?,r.get(1)?)))?;
