@@ -126,7 +126,7 @@ impl Tool for Select {
     fn selection_reference_overlay(&self)->bool{true}
     fn id(&self)-> &'static str { SELECT }
     fn label(&self)-> &'static str { "Normal" }
-    fn icon(&self)->Option<&'static str>{Some("M 4 2 L 4 20 L 9 15 L 14 22 L 17 20 L 13 13 L 21 13 Z")}
+    fn icon(&self)->Option<&'static str>{Some("M 5 3.5 V 19 L 9 15.5 L 13 21 L 16 19 L 12.5 13.5 H 19.5 Z")}
     fn gesture(&self)->Option<&dyn GestureTool> { Some(self) }
     fn scenario_methods(&self)->Result<Vec<ScenarioMethod>>{
         let mut methods=selection_methods(false);
@@ -370,23 +370,23 @@ fn context_action(ctx:&mut ToolContext<'_>,op:&str,input:&Value)->Result<()>{
 fn selection_parameters(lasso:bool,profile:canvas_core::InteractionProfile)->Vec<canvas_core::Parameter>{
     use canvas_core::{ChoiceIcon,Parameter};
     let icon=|path,accent|ChoiceIcon{path,accent};
-    let rectangle="M 3 4 L 18 4 L 18 19 L 3 19 Z";
+    let rectangle="M 5.5 5 H 15.5 Q 17 5 17 6.5 V 16.5 Q 17 18 15.5 18 H 5.5 Q 4 18 4 16.5 V 6.5 Q 4 5 5.5 5 Z";
     let mut parameters=vec![
         Parameter::icon_choices("strategy","Selection strategy",json!(if lasso{"lasso"}else{"rectangle"}),vec![
-            ("Rectangle",json!("rectangle"),icon("M 3 4 L 21 4 L 21 20 L 3 20 Z",None)),
-            ("Lasso",json!("lasso"),icon("M 5 16 C 1 10 5 3 13 3 C 20 3 23 8 21 13 C 19 17 12 17 7 17 M 7 17 C 3 21 9 23 10 17",None))]),
+            ("Rectangle",json!("rectangle"),icon("M 5.5 5 H 18.5 Q 20 5 20 6.5 V 17.5 Q 20 19 18.5 19 H 5.5 Q 4 19 4 17.5 V 6.5 Q 4 5 5.5 5 Z",None)),
+            ("Lasso",json!("lasso"),icon("M 7 16 C 3 15 2.5 10 6 6 C 9.5 2 16.5 3.5 19.5 7 C 24 12.5 17 18 9 17 C 6 16.5 5 20.5 7.5 21 C 9.5 21.5 10.5 19 10 17",None))]),
         Parameter::icon_choices("operation","Selection operation",json!("new"),vec![
             ("New",json!("new"),icon(rectangle,None)),
-            ("Add",json!("add"),icon(rectangle,Some("M 15 19 L 23 19 M 19 15 L 19 23"))),
-            ("Subtract",json!("subtract"),icon(rectangle,Some("M 15 19 L 23 19")))]),
+            ("Add",json!("add"),icon(rectangle,Some("M 16 18.5 H 22 M 19 15.5 V 21.5"))),
+            ("Subtract",json!("subtract"),icon(rectangle,Some("M 16 18.5 H 22")))]),
         Parameter::icon_choices("contained","Object inclusion",json!(false),vec![
-            ("Touching",json!(false),icon("M 2 3 L 16 3 L 16 17 L 2 17 Z",Some("M 10 10 L 22 10 L 22 22 L 10 22 Z"))),
-            ("Contained",json!(true),icon("M 2 2 L 22 2 L 22 22 L 2 22 Z",Some("M 7 7 L 17 7 L 17 17 L 7 17 Z")))])
+            ("Touching",json!(false),icon("M 5 4 H 13 Q 15 4 15 6 V 14 Q 15 16 13 16 H 5 Q 3 16 3 14 V 6 Q 3 4 5 4 Z",Some("M 12 10 H 19 Q 21 10 21 12 V 19 Q 21 21 19 21 H 12 Q 10 21 10 19 V 12 Q 10 10 12 10 Z"))),
+            ("Contained",json!(true),icon("M 5 3 H 19 Q 21 3 21 5 V 19 Q 21 21 19 21 H 5 Q 3 21 3 19 V 5 Q 3 3 5 3 Z",Some("M 8.5 7.5 H 15.5 Q 16.5 7.5 16.5 8.5 V 15.5 Q 16.5 16.5 15.5 16.5 H 8.5 Q 7.5 16.5 7.5 15.5 V 8.5 Q 7.5 7.5 8.5 7.5 Z")))])
     ];
     parameters.push(Parameter::icon_choices("scope","Selection scope",json!("artwork"),vec![
-        ("Artwork",json!("artwork"),icon("M 4 20 L 20 4",None)),
-        ("Construction",json!("construction"),icon("M 3 12 H 21 M 12 3 V 21",None)),
-        ("Both",json!("both"),icon("M 4 20 L 20 4 M 3 12 H 21 M 12 3 V 21",None))]));
+        ("Artwork",json!("artwork"),icon("M 4.5 19.5 L 19.5 4.5",None)),
+        ("Construction",json!("construction"),icon("M 4 12 H 20 M 12 4 V 20",None)),
+        ("Both",json!("both"),icon("M 4.5 19.5 L 19.5 4.5 M 4 12 H 20 M 12 4 V 20",None))]));
     parameters.push(canvas_core::selection_frame_parameter());
     parameters.push(canvas_core::alignment_parameter(profile));
     parameters.extend(canvas_core::rotation_parameters_for(profile).into_iter().map(|p|p.advanced()));
@@ -524,7 +524,7 @@ impl Tool for Delete {
     fn id(&self)-> &'static str { DELETE }
     fn scenarios(&self)->Result<Vec<ToolScenario>>{Ok(ACTION_DEVICES.iter().map(|device|ToolScenario{method:"action".into(),device:(*device).into(),steps:vec![seed_stroke("mouse",40.),select_first("mouse"),ScenarioStep::Action{tool:None,input:Value::Null},expectation(0,0)]}).collect())}
     fn label(&self)-> &'static str { "Delete" }
-    fn icon(&self)->Option<&'static str>{Some("M 3 6 L 21 6 M 8 6 L 8 3 L 16 3 L 16 6 M 5 6 L 7 21 L 17 21 L 19 6 M 10 9 L 10 17 M 14 9 L 14 17")}
+    fn icon(&self)->Option<&'static str>{Some("M 4 6 H 20 M 9 6 V 4 H 15 V 6 M 6 6 L 7 18 Q 7 20 9 20 H 15 Q 17 20 17 18 L 18 6 M 10 9.5 V 16.5 M 14 9.5 V 16.5")}
     fn apply(&self,ctx:&mut ToolContext<'_>,_:Value)->Result<()> {
         ctx.document.remove_many(ctx.selection)?;
         ctx.selection.clear(); Ok(())

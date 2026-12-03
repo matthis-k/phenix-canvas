@@ -228,19 +228,19 @@ impl Construction for CircleType{
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{TOOL}
     fn label(&self)->&'static str{"Circle"}
-    fn icon(&self)->Option<&'static str>{Some("M 12 3 C 17 3 21 7 21 12 C 21 17 17 21 12 21 C 7 21 3 17 3 12 C 3 7 7 3 12 3 Z")}
+    fn icon(&self)->Option<&'static str>{Some("M 20 12 A 8 8 0 1 1 4 12 A 8 8 0 1 1 20 12 Z")}
     fn group(&self)->Option<canvas_core::ToolGroup>{Some(canvas_core::ToolGroup{id:"phenix.geometry.shapes",label:"Shapes"})}
     fn outline_color(&self)->Option<[u8;3]>{Some([36,107,93])}
     fn representations(&self)->Vec<(&'static str,Value)>{
         ["radius","diameter","three_points","square_diagonal","square_bounds"].into_iter().zip(["Radius","Diameter","Three points","Quick diagonal","Boundaries"]).map(|(id,label)|(label,serde_json::json!({"circle_method":id}))).collect()
     }
     fn representation_icons(&self)->Vec<canvas_core::ChoiceIcon>{
-        const C:&str="M 21 12 A 9 9 0 1 0 3 12 A 9 9 0 1 0 21 12 Z";
-        [ "M 12 12 H 21 M 12 12 h .01 M 21 12 h .01",
-          "M 3 12 H 21 M 3 12 h .01 M 21 12 h .01",
-          "M 12 3 h .01 M 4.2 16.5 h .01 M 19.8 16.5 h .01",
-          "M 3 3 L 21 21 M 3 3 h .01 M 21 21 h .01",
-          "M 3 3 H 21 V 21 H 3 Z M 1 10 V 14 M 23 10 V 14 M 10 1 H 14 M 10 23 H 14"
+        const C:&str="M 20 12 A 8 8 0 1 1 4 12 A 8 8 0 1 1 20 12 Z";
+        [ "M 12 12 H 20 M 12 12 h .01 M 20 12 h .01",
+          "M 4 12 H 20 M 4 12 h .01 M 20 12 h .01",
+          "M 12 4 h .01 M 5.1 16 h .01 M 18.9 16 h .01",
+          "M 4 4 L 20 20 M 4 4 h .01 M 20 20 h .01",
+          "M 6 4 H 18 Q 20 4 20 6 V 18 Q 20 20 18 20 H 6 Q 4 20 4 18 V 6 Q 4 4 6 4 Z M 2 10 V 14 M 22 10 V 14 M 10 2 H 14 M 10 22 H 14"
         ].into_iter().map(|accent|canvas_core::ChoiceIcon{path:C,accent:Some(accent)}).collect()
     }
     fn construction_parameters(&self)->Vec<canvas_core::Parameter>{
