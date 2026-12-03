@@ -76,6 +76,15 @@ impl<B:Brush> BrushTool<B>{
         p
     }
 }
+fn brush_settings_patch(parameters:&[Parameter],patch:&Value)->Value{
+    let mut patch=patch.clone();
+    if let Some(fields)=patch.as_object_mut(){
+        if fields.contains_key("color")&&parameters.iter().any(|p|matches!(p.kind,ParameterKind::NamedColorSlot)){
+            fields.entry("color_slot").or_insert_with(||Value::String(String::new()));
+        }
+    }
+    patch
+}
 impl<B:Brush> Tool for BrushTool<B>{
     fn id(&self)->&'static str{self.0.tool_id()}
     fn label(&self)->&'static str{self.0.label()}
@@ -117,7 +126,7 @@ impl<B:Brush> Tool for BrushTool<B>{
     fn parameter_settings_edit(&self,ctx:&ToolRead<'_>,patch:&Value)->Result<Option<ParameterSettingsEdit>>{
         let parameters=self.parameters(ctx.profile);
         let before=resolve_parameters(&parameters,ctx.settings)?;
-        let settings=update_parameter_overrides(&parameters,ctx.settings,patch)?;
+        let settings=update_parameter_overrides(&parameters,ctx.settings,&brush_settings_patch(&parameters,patch))?;
         let after=resolve_parameters(&parameters,&settings)?;
         // The adapter's committed overlay depends only on guide visibility;
         // the transient hover footprint is invalidated by the host.
@@ -125,7 +134,8 @@ impl<B:Brush> Tool for BrushTool<B>{
     }
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()>{
         if let Some(settings)=input.get("settings"){
-            *ctx.settings=update_parameter_overrides(&self.parameters(ctx.profile),ctx.settings,settings)?;return Ok(());
+            let parameters=self.parameters(ctx.profile);
+            *ctx.settings=update_parameter_overrides(&parameters,ctx.settings,&brush_settings_patch(&parameters,settings))?;return Ok(());
         }
         let provider=self.0.object_type();
         provider.validate(1,&input)?;ctx.document.insert(ctx.layer,provider.id(),1,input)?;Ok(())

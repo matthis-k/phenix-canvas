@@ -55,19 +55,20 @@ pub struct Document {
     next_id: u64, layers: Arc<Vec<Layer>>, objects: Arc<Vec<Object>>,
     #[serde(default)] measurement:MeasurementSettings,
     #[serde(default,skip_serializing_if="NamedPalette::is_empty")] named_palette:NamedPalette,
+    #[serde(default,skip_serializing_if="PaintCatalog::is_empty")] paint_catalog:PaintCatalog,
     #[serde(skip)] assets: Arc<BTreeMap<u64, Asset>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asset { pub mime: String, pub bytes: std::sync::Arc<[u8]> }
 impl Default for Document {
     fn default() -> Self {
-        Self { next_id: 1, layers: Arc::new(vec![Layer { id: 0, name: "Layer 1".into(), visible: true, locked: false }]), objects: Default::default(), measurement:MeasurementSettings::default(), named_palette:NamedPalette::default(), assets:Default::default() }
+        Self { next_id: 1, layers: Arc::new(vec![Layer { id: 0, name: "Layer 1".into(), visible: true, locked: false }]), objects: Default::default(), measurement:MeasurementSettings::default(), named_palette:NamedPalette::default(), paint_catalog:PaintCatalog::default(), assets:Default::default() }
     }
 }
 impl Document {
     pub fn objects(&self) -> &[Object] { &self.objects }
     fn same_snapshot(&self,other:&Self)->bool{
-        self.next_id==other.next_id&&self.measurement==other.measurement&&self.named_palette.same_slots(&other.named_palette)
+        self.next_id==other.next_id&&self.measurement==other.measurement&&self.named_palette.same_slots(&other.named_palette)&&self.paint_catalog==other.paint_catalog
             &&(Arc::ptr_eq(&self.layers,&other.layers)||self.layers==other.layers)
             &&(Arc::ptr_eq(&self.objects,&other.objects)||(self.objects.len()==other.objects.len()&&self.objects.iter().zip(other.objects.iter()).all(|(a,b)|a.same_content(b))))
             &&(Arc::ptr_eq(&self.assets,&other.assets)||(self.assets.len()==other.assets.len()&&self.assets.iter().zip(other.assets.iter()).all(|((id,a),(other,b))|id==other&&a.mime==b.mime&&(Arc::ptr_eq(&a.bytes,&b.bytes)||a.bytes==b.bytes))))
@@ -91,8 +92,22 @@ impl Document {
         Ok(i)
     }
     pub fn named_palette(&self)->&NamedPalette{&self.named_palette}
+    pub fn paint_catalog(&self)->&PaintCatalog{&self.paint_catalog}
+    pub fn set_paint_catalog(&mut self,catalog:PaintCatalog)->Result<()>{
+        catalog.validate()?;
+        if let Some(active)=catalog.active.as_ref(){
+            self.named_palette=catalog.presets[active].clone();
+        }else if self.paint_catalog.active.is_some(){
+            self.named_palette=NamedPalette::default();
+        }
+        self.paint_catalog=catalog;
+        Ok(())
+    }
     pub fn set_named_palette(&mut self,palette:NamedPalette)->Result<()>{
         palette.validate()?;
+        if let Some(active)=self.paint_catalog.active.as_ref(){
+            Arc::make_mut(&mut self.paint_catalog.presets).insert(active.clone(),palette.clone());
+        }
         self.named_palette=palette;
         Ok(())
     }
@@ -276,6 +291,10 @@ impl Document {
     pub fn validate(&self) -> Result<()> {
         self.measurement.validate()?;
         self.named_palette.validate()?;
+        self.paint_catalog.validate()?;
+        if self.paint_catalog.active.as_ref().is_some_and(|key|!self.named_palette.same_slots(&self.paint_catalog.presets[key])){
+            return Err("active document palette does not match preset".into());
+        }
         let ordered=self.objects.windows(2).all(|p|p[0].id<p[1].id);
         // In allocation order, adjacency proves uniqueness. Only metadata
         // IDs need a set; noncanonical imports retain the full check.
@@ -743,6 +762,13 @@ impl Editor {
         Ok(Self { paper_grid:paper::PaperGrid::default(), last_changes:None,spatial:spatial::SpatialCaches::default(),document_revision:0, profile:InteractionProfile::default(), input_precision:1., screen_extent:[1280.,800.], document, contributions, undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),selection_pivot:None,requested_tool:None,clipboard:None })
     }
     pub fn document(&self) -> &Document { &self.document }
+    pub fn set_paint_catalog(&mut self,catalog:PaintCatalog)->Result<bool>{
+        if *self.document.paint_catalog()==catalog{return Ok(false);}
+        let mut next=self.document.clone();
+        next.set_paint_catalog(catalog)?;
+        self.commit_document(next);
+        Ok(true)
+    }
     pub fn set_named_palette(&mut self,palette:NamedPalette)->Result<bool>{
         if self.document.named_palette.same_slots(&palette){return Ok(false);}
         let mut next=self.document.clone();

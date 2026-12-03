@@ -35,6 +35,7 @@ pub enum ParameterKind {
     /// Editable collection of numeric reference values, not a choice menu.
     NumberList{min:f64,max:f64,max_count:usize},
     Color{choices:Vec<(&'static str,[u8;3])>},
+    NamedColorSlot,
     Choice{choices:Vec<(&'static str,Value)>},
     /// The same choice semantics, with contributed compact presentation.
     /// Older clients can still consume the ordinary label/value pairs.
@@ -95,6 +96,11 @@ impl Parameter{
     pub fn toggle(key:&'static str,label:&'static str,default:bool)->Self{
         Self{key,label,description:None,default:json!(default),kind:ParameterKind::Choice{choices:vec![("Off",json!(false)),("On",json!(true))]},quick:false,icon:None,logarithmic:false,percentage:false,integer:false,slider_style:None,marks:vec![],advanced:false,visible_when:None}
     }
+    pub fn named_color_slot()->Self{
+        let mut parameter=Self::choice("color_slot","Document swatch",json!(""),vec![]);
+        parameter.kind=ParameterKind::NamedColorSlot;
+        parameter
+    }
     pub fn number(key:&'static str,label:&'static str,default:f64,min:f64,max:f64,choices:&[f64])->Self{
         Self{key,label,description:None,default:json!(default),kind:ParameterKind::Number{min,max,choices:choices.to_vec()},quick:false,icon:None,logarithmic:false,percentage:false,integer:false,slider_style:None,marks:vec![],advanced:false,visible_when:None}
     }
@@ -130,6 +136,7 @@ impl Parameter{
             ParameterKind::Number{min,max,..}=>v.as_f64().is_some_and(|n|n.is_finite()&&n>=*min&&n<=*max&&(!self.integer||n.fract()==0.)),
             ParameterKind::Range{min,max}=>serde_json::from_value::<[f64;2]>(v.clone()).is_ok_and(|[a,b]|a.is_finite()&&b.is_finite()&&a>=*min&&b<=*max&&a<=b),
             ParameterKind::NumberList{min,max,max_count}=>v.as_array().is_some_and(|values|values.len()<=*max_count&&values.iter().all(|v|v.as_f64().is_some_and(|n|n.is_finite()&&n>=*min&&n<=*max))),
+            ParameterKind::NamedColorSlot=>v.as_str().is_some_and(|key|key.is_empty()||validate_named_color_key(key).is_ok()),
             ParameterKind::Color{..}=>serde_json::from_value::<[u8;3]>(v.clone()).is_ok(),
             ParameterKind::Choice{choices}|ParameterKind::IconChoice{choices,..}=>choices.iter().any(|(_,x)|x==v),
         }
@@ -137,7 +144,7 @@ impl Parameter{
     fn choices(&self)->Vec<(String,Value)>{
         match &self.kind{
             ParameterKind::Number{choices,..}=>choices.iter().map(|n|(n.to_string(),json!(n))).collect(),
-            ParameterKind::Range{..}|ParameterKind::NumberList{..}=>vec![],
+            ParameterKind::Range{..}|ParameterKind::NumberList{..}|ParameterKind::NamedColorSlot=>vec![],
             ParameterKind::Color{choices}=>choices.iter().map(|(l,c)|(l.to_string(),json!(c))).collect(),
             ParameterKind::Choice{choices}|ParameterKind::IconChoice{choices,..}=>choices.iter().map(|(l,v)|(l.to_string(),v.clone())).collect(),
         }
@@ -186,9 +193,10 @@ pub struct ConstructionMode{
     pub label:&'static str,pub settings:Value,pub icon:ChoiceIcon,pub selected:bool,
 }
 impl ParameterPanel{
-    pub fn new(parameters:Vec<Parameter>,current:&Value)->Result<Option<Self>>{
+    pub fn new(mut parameters:Vec<Parameter>,current:&Value)->Result<Option<Self>>{
         if parameters.is_empty(){return Ok(None);}
         let values=resolve_parameters(&parameters,current)?;
+        parameters.retain(|p|!matches!(p.kind,ParameterKind::NamedColorSlot));
         Ok(Some(Self{parameters,values,construction_modes:vec![]}))
     }
 }

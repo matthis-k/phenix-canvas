@@ -70,3 +70,30 @@ impl ResolvedNamedColor {
         for contact in contacts{contact.material[..3].copy_from_slice(&rgb);}
     }
 }
+
+/// The selected preset projects to renderer-neutral document lookup.
+#[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
+pub struct PaintCatalog {
+    pub presets:Arc<BTreeMap<String,NamedPalette>>,
+    pub active:Option<String>,
+    pub paper:Option<PaperPaint>,
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
+pub struct PaperPaint{pub slot:Option<String>,pub fallback:[u8;3]}
+impl PaintCatalog{
+    pub(crate) fn validate(&self)->Result<()>{
+        if self.presets.len()>32{return Err("document palette preset limit exceeded".into());}
+        if self.active.as_ref().is_some_and(|key|!self.presets.contains_key(key)){return Err("unknown active palette".into());}
+        for (key,preset) in self.presets.iter(){validate_named_color_key(key)?;preset.validate()?;}
+        if let Some(key)=self.paper.as_ref().and_then(|p|p.slot.as_deref()){validate_named_color_key(key)?;}
+        Ok(())
+    }
+    pub(crate) fn is_empty(&self)->bool{self.presets.is_empty()&&self.active.is_none()&&self.paper.is_none()}
+}
+impl PaperPaint{
+    pub fn resolve(&self,palette:&NamedPalette)->[u8;3]{
+        let Some(key)=self.slot.as_deref()else{return self.fallback;};
+        let Color(r,g,b)=palette.resolve(NamedColorBinding{key,fallback:self.fallback}).color;
+        [r,g,b]
+    }
+}

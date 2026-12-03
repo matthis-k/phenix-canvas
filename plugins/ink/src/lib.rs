@@ -430,6 +430,7 @@ impl Brush for InkBrush{
             },
             Parameter::number("pressure_opacity","Pressure → opacity",self.pressure_opacity,0.,1.,&[0.,0.5,1.]).percent().advanced().describe("How strongly effective stylus pressure changes mark opacity, independently of width and lead hardness."),
         ];
+        values.push(Parameter::named_color_slot());
         values.push(Parameter::number("smoothing","Smoothing",self.smoothing,0.,1.,&[0.,0.35,0.6,0.75,1.]).percent().quick("M 3 16 Q 8 4 12 12 T 21 8").describe("Filters input jitter and smooths the centerline. Higher values reduce small irregularities."));
         if self.id==HIGHLIGHT{
             // Highlighters have constant coverage, independently of stylus force.
@@ -481,8 +482,8 @@ impl Brush for InkBrush{
         out.push(Primitive::Path{commands,fill:None,stroke:Some(Stroke{color:Color(90,90,90),width:1./ctx.view.scale,opacity:0.85})});
         Ok(())
     }
-    fn render_samples(&self,samples:&[PointerSample],settings:&Value,_ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
-        render_ink(self.ink(samples,settings)?,out)
+    fn render_samples(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
+        render_ink(self.preview_ink(samples,settings,ctx)?,out)
     }
     fn settings_preview(&self,settings:&Value,viewport:SweepViewport,ctx:&ToolRead<'_>)->Result<Option<ParameterSweep>>{
         let width=settings["width"].as_f64().ok_or("missing preview width")?;
@@ -506,7 +507,7 @@ impl Brush for InkBrush{
         // input beginning outside the snap radius.
         let mut settings=settings.clone();
         settings["follow_guides"]=Value::Bool(false);
-        let ink=self.ink(&samples,&settings)?;
+        let ink=self.preview_ink(&samples,&settings,ctx)?;
         if let Some(contacts)=contacts_for_ink(&ink)?{
             return Ok(Some(ParameterSweep{scale,paths,contacts}));
         }
@@ -539,7 +540,7 @@ impl Brush for InkBrush{
             if tilt>0.{s.tilt=Some(PenTilt{inclination:tilt,azimuth:Some(0.6)});}
             s
         }).collect::<Vec<_>>();
-        let ink=self.ink(&samples,&sample_settings)?;
+        let ink=self.preview_ink(&samples,&sample_settings,ctx)?;
         let profile=ParameterProfile{parameter,start:0.,end:length};
         let mut geometry=InkGeometry::update_profile(&ink,None,Some(&profile));
         let mut paths=vec![];
@@ -554,22 +555,30 @@ impl Brush for InkBrush{
         render_profile(&ink,&mut geometry,Some(&profile),false,&mut paths)?;
         Ok(Some(ParameterSweep{scale,paths,contacts:vec![]}))
     }
-    fn contact_samples(&self,samples:&[PointerSample],settings:&Value,_ctx:&ToolRead<'_>,previous:Option<&canvas_core::PreviewState>)->Result<Option<(Vec<canvas_render::textured::Contact>,Option<canvas_core::PreviewState>)>>{
+    fn contact_samples(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>,previous:Option<&canvas_core::PreviewState>)->Result<Option<(Vec<canvas_render::textured::Contact>,Option<canvas_core::PreviewState>)>>{
         if self.texture.is_none(){return Ok(None);}
-        let ink=self.ink(samples,settings)?;
+        let ink=self.preview_ink(samples,settings,ctx)?;
         if !ink.texture.is_some_and(analytic_contact_material){return Ok(None);}
         let mut geometry=InkGeometry::update(&ink,previous.and_then(|p|p.get::<InkGeometry>()));
         let contacts=contacts_for_geometry(&ink,&mut geometry,true)?;
         Ok(contacts.map(|contacts|(contacts,Some(canvas_core::PreviewState::new(geometry)))))
     }
-    fn render_samples_incremental(&self,samples:&[PointerSample],settings:&Value,_ctx:&ToolRead<'_>,previous:Option<&canvas_core::PreviewState>,out:&mut Vec<Primitive>)->Result<Option<canvas_core::PreviewState>>{
-        let ink=self.ink(samples,settings)?;
+    fn render_samples_incremental(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>,previous:Option<&canvas_core::PreviewState>,out:&mut Vec<Primitive>)->Result<Option<canvas_core::PreviewState>>{
+        let ink=self.preview_ink(samples,settings,ctx)?;
         let mut geometry=InkGeometry::update(&ink,previous.and_then(|p|p.get::<InkGeometry>()));
         render_geometry(&ink,&mut geometry,true,out)?;
         Ok(Some(canvas_core::PreviewState::new(geometry)))
     }
 }
 impl InkBrush{
+    fn preview_ink(&self,samples:&[PointerSample],settings:&Value,ctx:&ToolRead<'_>)->Result<Ink>{
+        let mut ink=self.ink(samples,settings)?;
+        if let Some(key)=ink.color_slot.as_deref(){
+            let Color(r,g,b)=ctx.document.named_palette().resolve(canvas_core::NamedColorBinding{key,fallback:ink.color}).color;
+            ink.color=[r,g,b];
+        }
+        Ok(ink)
+    }
     fn ink(&self,samples:&[PointerSample],settings:&Value)->Result<Ink>{
         let samples=samples.to_vec();
         let number=|key:&str|->Result<f64>{settings[key].as_f64().ok_or_else(||format!("missing parameter {key}").into())};
@@ -581,7 +590,8 @@ impl InkBrush{
                 tilt_gain:number("tilt_gain")?,pressure_width:number("pressure_width")?,accumulation:number("accumulation")?,
                 hardness:self.texture.and_then(|t|t.hardness).map(|_|number("hardness")).transpose()?})
         }else{None};
-        let ink=Ink{samples,texture,width:number("width")?,color:serde_json::from_value(settings["color"].clone())?,color_slot:None,
+        let ink=Ink{samples,texture,width:number("width")?,color:serde_json::from_value(settings["color"].clone())?,
+            color_slot:settings["color_slot"].as_str().filter(|key|!key.is_empty()).map(str::to_owned),
             opacity:number("opacity")?,flow:1.,pressure:self.pressure,
             pressure_range:settings.get("pressure_range").map(|v|serde_json::from_value(v.clone())).transpose()?.unwrap_or_else(full_pressure_range),
             uniform_coverage:self.uniform_coverage(settings),
