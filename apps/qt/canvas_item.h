@@ -959,7 +959,8 @@ public:
         const auto parsed=QJsonDocument::fromJson(bytes);
         if(!parsed.isObject())return fail("Invalid diagnostic JSON");
         const auto bundle=parsed.object(),native=bundle.value("native").toObject();
-        const auto meta=native.value("metadata").toObject(),events=native.value("events").toArray();
+        const auto meta=native.value("metadata").toObject();
+        const auto events=native.value("events").toArray();
         if(native.value("truncated").toBool()||events.isEmpty()||events.size()>40000)
             return fail("Empty or truncated native trace");
         if(meta.value("bindings").toArray()!=InputAdapter::defaults())
