@@ -43,6 +43,7 @@
 #include <cstdio>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QTextStream>
 #include <vector>
@@ -224,6 +225,8 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(bool gpuTexturesActive READ gpuTexturesActive CONSTANT)
     Q_PROPERTY(QString graphitePath READ graphitePath NOTIFY graphitePathChanged)
     Q_PROPERTY(QString rendererVersion READ rendererVersion CONSTANT)
+    Q_PROPERTY(bool diagnosticRecording READ diagnosticRecording NOTIFY diagnosticChanged)
+    Q_PROPERTY(bool diagnosticAvailable READ diagnosticAvailable NOTIFY diagnosticChanged)
 public:
     explicit CanvasItem(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {
         setAcceptedMouseButtons(Qt::LeftButton|Qt::MiddleButton|Qt::RightButton|Qt::BackButton|Qt::ForwardButton);
@@ -294,6 +297,47 @@ public:
     QString tool() const { return m_tool; }
     QVariantMap interaction() const { return m_interaction; }
     QString error() const { return m_error; }
+    bool diagnosticRecording()const{return m_diagnosticRecording;}
+    bool diagnosticAvailable()const{return !m_diagnosticBytes.isEmpty();}
+    Q_INVOKABLE bool startDiagnostic(){
+        if(!m_open||m_drawing||m_navigating||m_diagnosticRecording||diagnosticAvailable())
+            return fail("Finish the gesture or save/discard the previous diagnostic first");
+        if(!canvas_diagnostic_start(CANVAS_BUILD_REVISION))
+            return fail(nativeGestureError("Cannot start diagnostic","native capture refused"));
+        m_error.clear();emit errorChanged();
+        m_diagnosticRecording=true;emit diagnosticChanged();return true;
+    }
+    Q_INVOKABLE bool stopDiagnostic(){
+        if(!m_diagnosticRecording)return false;
+        if(m_drawing||m_navigating)return fail("Finish the gesture before stopping the diagnostic");
+        auto *raw=canvas_diagnostic_stop();
+        m_diagnosticRecording=false;
+        if(raw){m_diagnosticBytes=QByteArray(raw);canvas_free_string(raw);}
+        emit diagnosticChanged();
+        if(!raw)return fail(nativeGestureError("Cannot finish diagnostic","native export failed"));
+        return true;
+    }
+    Q_INVOKABLE bool saveDiagnostic(const QUrl &url){
+        if(!diagnosticAvailable()||url.isEmpty())return false;
+        // Atomic local writes. Android document-provider URIs use the
+        // existing Qt content-file adapter, not QSaveFile rename.
+        if(url.isLocalFile()){
+            QSaveFile file(url.toLocalFile());
+            if(!file.open(QIODevice::WriteOnly)||file.write(m_diagnosticBytes)!=m_diagnosticBytes.size()||!file.commit())
+                return fail("Cannot save diagnostic");
+        }else if(url.scheme()=="content"){
+            QFile file(url.toString());
+            if(!file.open(QIODevice::WriteOnly|QIODevice::Truncate)||file.write(m_diagnosticBytes)!=m_diagnosticBytes.size()||!file.flush())
+                return fail("Cannot save diagnostic to document provider");
+            file.close();
+            if(file.error()!=QFileDevice::NoError)return fail("Cannot close diagnostic file");
+        }else return fail("Choose a local diagnostic destination");
+        m_diagnosticBytes.clear();m_error.clear();emit errorChanged();emit diagnosticChanged();return true;
+    }
+    Q_INVOKABLE void discardDiagnostic(){
+        if(m_diagnosticRecording)return;
+        m_diagnosticBytes.clear();emit diagnosticChanged();
+    }
     QVariantList bindings() const { return m_profile.toVariantList(); }
     Q_INVOKABLE QVariantList defaultBindings() const { return InputAdapter::defaults().toVariantList(); }
     Q_INVOKABLE bool setBindings(const QVariantList &bindings) {
@@ -313,6 +357,7 @@ public:
         reload();
     }
     Q_INVOKABLE bool open(const QUrl &url) {
+        if(m_diagnosticRecording)return fail("Stop diagnostic recording before switching notebooks");
         if (!url.isLocalFile()) return fail("A local notebook path is required");
         cancel();
         if(m_open && !save()) return false;
@@ -3304,6 +3349,7 @@ signals:
     void toolSettingsChanged();
     void parameterPreviewsReady(const QVariantList &results,bool valid);
     void errorChanged();
+    void diagnosticChanged();
     void fingerDrawChanged();
     void bindingsChanged();
     void viewScaleChanged();
@@ -5784,6 +5830,8 @@ private:
     std::shared_ptr<std::atomic_bool> m_previewCancel;
     canvas_tiles::Cache<QVariantMap> m_parameterPreviews{parameterPreviewBudget,int(canvas_tiles::side),64};
     QString m_tool, m_gestureTool, m_error;
+    bool m_diagnosticRecording=false;
+    QByteArray m_diagnosticBytes;
     QJsonObject m_gestureInvocation;
     QVariantMap m_interaction;
     QHash<QString,QJsonObject> m_groups;

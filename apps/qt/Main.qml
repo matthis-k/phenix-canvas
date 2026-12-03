@@ -1048,7 +1048,7 @@ ApplicationWindow {
         auxiliaryInputExclusion:interactionStrip
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
-        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
+        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
         focus: true
         onRadialRequested:(tool,position)=>radialWheel.openFor(tool,position)
         onContextRequested: (sections, position) => { contextDialog.sections = sections; contextDialog.open() }
@@ -1059,6 +1059,35 @@ ApplicationWindow {
         nameFilters: ["Canvas documents (*.canvas)"]
         onAccepted: { canvas.open(selectedFile); canvas.forceActiveFocus() }
         onRejected: canvas.forceActiveFocus()
+    }
+    FileDialog {
+        id: diagnosticSave
+        title:"Save diagnostic recording"
+        fileMode:FileDialog.SaveFile
+        defaultSuffix:"json"
+        nameFilters:["Diagnostic recording (*.json)"]
+        onAccepted:{canvas.saveDiagnostic(selectedFile);canvas.forceActiveFocus()}
+        onRejected:canvas.forceActiveFocus()
+    }
+    Dialog {
+        id:diagnosticConsent
+        title:"Record a diagnostic?"
+        modal:true;anchors.centerIn:parent
+        width:Math.min(420,root.width-32)
+        standardButtons:Dialog.Ok|Dialog.Cancel
+        Label {
+            width:parent.width
+            wrapMode:Text.WordWrap
+            text:"Records your document, tool settings and drawing commands for debugging. The recording stays on this device until you choose to share it. Avoid confidential drawings. Raw input and timing capture are not complete yet."
+        }
+        onAccepted:{canvas.startDiagnostic();canvas.forceActiveFocus()}
+    }
+    Dialog {
+        id:diagnosticDiscard
+        title:"Discard unsaved recording?"
+        modal:true;anchors.centerIn:parent
+        standardButtons:Dialog.Discard|Dialog.Cancel
+        onDiscarded:canvas.discardDiagnostic()
     }
     FileDialog {
         id: mediaDialog
@@ -1616,7 +1645,7 @@ ApplicationWindow {
         id:interactionStrip
         objectName:"interactionStatusStrip"
         z:6
-        visible:(!!canvas.interaction.pending || (!!root.activeToolDescriptor.id && root.activeToolDescriptor.readiness!=="approved"))
+        visible:(canvas.diagnosticRecording || !!canvas.interaction.pending || (!!root.activeToolDescriptor.id && root.activeToolDescriptor.readiness!=="approved"))
         width:Math.max(1,Math.min(statusBody.implicitWidth+12,root.guidanceRight-root.guidanceLeft-16))
         height:statusBody.implicitHeight+6+root.guidanceContentInset
         x:(root.guidanceLeft+root.guidanceRight-width)/2
@@ -1631,6 +1660,17 @@ ApplicationWindow {
             anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top
             anchors.leftMargin:6;anchors.rightMargin:6;anchors.topMargin:3+root.guidanceContentInset
             spacing:4
+            Label {
+                visible:canvas.diagnosticRecording
+                text:"● REC";color:"#a32020";font.pixelSize:11;font.bold:true
+                Accessible.name:"Diagnostic recording active"
+                Layout.alignment:Qt.AlignVCenter
+            }
+            ToolButton {
+                objectName:"stopDiagnosticRecording"
+                visible:canvas.diagnosticRecording;text:"Stop";font.pixelSize:11;padding:3;implicitHeight:28
+                onClicked:if(canvas.stopDiagnostic())diagnosticSave.open()
+            }
             Label {
                 id:statusText
                 objectName:"interactionStatusText"
@@ -1685,7 +1725,25 @@ ApplicationWindow {
         y:root.popupY(root.anchorRect(dock),width,height,root.sideDock)
         width:240;modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         ColumnLayout {
-            Button{text:"Open notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();openDialog.open()}}
+            Button{text:"Open notebook";enabled:!canvas.diagnosticRecording;Layout.fillWidth:true;onClicked:{fileMenu.close();openDialog.open()}}
+            Button{
+                objectName:"diagnosticRecordButton"
+                text:canvas.diagnosticRecording?"Stop diagnostic recording":"Record diagnostic"
+                enabled:!canvas.diagnosticAvailable;Layout.fillWidth:true
+                onClicked:{
+                    fileMenu.close()
+                    if(canvas.diagnosticRecording){if(canvas.stopDiagnostic())diagnosticSave.open()}
+                    else diagnosticConsent.open()
+                }
+            }
+            Button{
+                text:"Save pending diagnostic";visible:canvas.diagnosticAvailable;Layout.fillWidth:true
+                onClicked:{fileMenu.close();diagnosticSave.open()}
+            }
+            Button{
+                text:"Discard pending diagnostic";visible:canvas.diagnosticAvailable;Layout.fillWidth:true
+                onClicked:{fileMenu.close();diagnosticDiscard.open()}
+            }
             Button{text:"Save notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.save()}}
             Repeater {
                 model:canvas.tools.filter(t=>t.file_input && t.file_input.length)
