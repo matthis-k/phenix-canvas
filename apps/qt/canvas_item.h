@@ -1,4 +1,5 @@
 #pragma once
+#include "canvas_paper.h"
 #include "canvas_app.h"
 #include <array>
 #include "ribbon_raster.h"
@@ -318,6 +319,8 @@ public:
         if(m_open && !save()) return false;
         const auto path=QFileInfo(url.toLocalFile()).absoluteFilePath();
         if (!canvas_open(path.toUtf8().constData())) return fail("Could not open notebook");
+        if(!canvas_set_paper_grid(uint32_t(m_paper.pattern),m_paper.x,m_paper.y))
+            return fail("Could not configure paper grid");
         // Compact analytic contacts are shared by both native backends.
         if(!canvas_contact_rendering(true))return fail("Could not configure renderer");
         qInfo("Canvas contact renderer: %s",m_hybrid?"GPU":"CPU");
@@ -494,6 +497,19 @@ public:
 #else
         Q_UNUSED(right);
 #endif
+    }
+    Q_INVOKABLE void setPaperStyle(const QVariantMap &values) {
+        const auto next=canvas_paper::Style::fromPreferences(values);
+        if(next==m_paper)return;
+        const bool changedGrid=next.pattern!=m_paper.pattern||next.x!=m_paper.x||next.y!=m_paper.y;
+        if(m_open&&changedGrid&&!canvas_set_paper_grid(uint32_t(next.pattern),next.x,next.y)) {
+            fail("Could not configure paper grid");
+            return;
+        }
+        m_paper=next;
+        setFillColor(next.color);
+        if(m_open&&changedGrid){m_hover={};emit toolSettingsChanged();}
+        update();
     }
     Q_INVOKABLE QVariant uiPreference(const QString &key,const QVariant &fallback) const {
         return QSettings().value("ui/"+key,fallback);
@@ -3235,7 +3251,10 @@ public:
         p->setRenderHint(QPainter::Antialiasing);
         p->setRenderHint(QPainter::SmoothPixmapTransform);
         const auto previewView = m_preview.value("view").toObject();
-        p->setWorldTransform(viewTransform(previewView.isEmpty() ? m_view : previewView), true);
+        const auto view=viewTransform(previewView.isEmpty() ? m_view : previewView);
+        if(m_paper.pattern!=canvas_paper::Pattern::Plain && !m_hybrid)
+            canvas_paper::paint(p,m_paper,view,boundingRect());
+        p->setWorldTransform(view, true);
         QSet<QString> hidden;
         for (const auto &id : m_preview.value("hidden_objects").toArray()) hidden.insert(key(id));
         const auto transforms = m_preview.value("object_transforms").toObject();
@@ -5241,6 +5260,10 @@ private:
         };
         auto *paper=static_cast<QSGSimpleRectNode*>(retain("paper",[&]{return new QSGSimpleRectNode;}));
         paper->setRect(boundingRect());paper->setColor(fillColor());
+        if(m_paper.pattern!=canvas_paper::Pattern::Plain) {
+            auto *marks=static_cast<canvas_paper::SceneMarks*>(retain("paper-marks",[]{return new canvas_paper::SceneMarks;}));
+            marks->sync(m_paper,view,boundingRect());
+        }
         using Paint=std::function<void(QPainter*)>;
         std::vector<Paint> run;
         // Stable paint entries carry conservative bounds and individual
@@ -5743,6 +5766,7 @@ private:
     }
     // Select the native backend from Qt's graphics capabilities, once per
     // item lifetime. There is no persisted renderer selection or feature flag.
+    canvas_paper::Style m_paper;
     const bool m_hybrid=qEnvironmentVariable("QT_QUICK_BACKEND")!="software"
         &&QQuickWindow::sceneGraphBackend()!="software"
         &&QQuickWindow::graphicsApi()!=QSGRendererInterface::Software;
