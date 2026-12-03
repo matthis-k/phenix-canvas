@@ -137,10 +137,10 @@ impl Tool for RegionTool{
     fn id(&self)->&'static str{self.0.tool()}
     fn label(&self)->&'static str{self.0.label()}
     fn icon(&self)->Option<&'static str>{Some(match self.0{
-        Kind::Segment=>"M 2 19 L 22 5 M 6 16 L 6 16 M 18 8 L 18 8",
-        Kind::Area=>"M 3 3 H 21 V 21 H 3 Z M 12 3 V 21 M 3 12 H 21 M 5 5 H 10 V 10 H 5 Z",
-        Kind::Fill=>"M 3 13 L 12 4 L 21 13 L 12 22 Z M 3 13 H 21",
-        Kind::Outline=>"M 3 4 H 21 V 20 H 3 Z M 6 7 H 18 V 17 H 6 Z",
+        Kind::Segment=>"M 4 19 L 20 5 M 8 15.5 L 8.01 15.5 M 16 8.5 L 16.01 8.5",
+        Kind::Area=>"M 5.5 4 H 18.5 Q 20 4 20 5.5 V 18.5 Q 20 20 18.5 20 H 5.5 Q 4 20 4 18.5 V 5.5 Q 4 4 5.5 4 Z M 12 4 V 20 M 4 12 H 20 M 7 8 L 8.5 9.5 L 10 7",
+        Kind::Fill=>"M 4.5 12.5 L 11.5 5.5 L 18.5 12.5 L 12.8 18.2 Q 11.5 19.5 10.2 18.2 Z M 4.5 12.5 H 18.5 M 10 4 L 15 9 M 21 15 Q 17.5 19.5 21 19.5 Q 24.5 19.5 21 15",
+        Kind::Outline=>"M 6 4.5 H 18 Q 20 4.5 20 6.5 V 17.5 Q 20 19.5 18 19.5 H 6 Q 4 19.5 4 17.5 V 6.5 Q 4 4.5 6 4.5 Z M 8 8 H 16 V 16 H 8 Z",
     })}
     fn group(&self)->Option<ToolGroup>{Some(if self.0.reference(){ToolGroup{id:"canvas.construction.references",label:"Construction guides"}}else{ToolGroup{id:"phenix.geometry.shapes",label:"Shapes"}})}
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}

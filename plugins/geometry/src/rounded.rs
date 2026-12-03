@@ -12,14 +12,14 @@ fn free(s:&Value)->bool{s["free_orientation"].as_bool().unwrap_or(false)}
 fn diameter(s:&Value)->bool{s["diameter"].as_bool().unwrap_or(false)}
 fn representations()->Vec<(&'static str,Value)>{vec![("Quick diagonal",serde_json::json!({"free_orientation":false,"diameter":false,"boundaries":false})),("Boundaries",serde_json::json!({"free_orientation":false,"diameter":false,"boundaries":true})),("Center + extent",serde_json::json!({"free_orientation":true,"diameter":false,"boundaries":true})),("End to end + width",serde_json::json!({"free_orientation":true,"diameter":true,"boundaries":true}))]}
 fn representation_icons(path:&'static str)->Vec<canvas_core::ChoiceIcon>{
-    ["M 2 5 L 22 19 M 2 5 h .01 M 22 19 h .01",
-     "M 2 5 L 22 19 M 2 5 h .01 M 22 19 h .01 M 7 2 H 17 M 7 22 H 17 M 1 9 V 15 M 23 9 V 15",
-     "M 12 12 H 22 M 12 12 V 5 M 12 12 h .01 M 22 12 h .01 M 12 5 h .01",
-     "M 2 12 H 22 M 12 12 V 5 M 2 12 h .01 M 22 12 h .01 M 12 5 h .01"
+    ["M 3.5 6 L 20.5 18 M 3.5 6 h .01 M 20.5 18 h .01",
+     "M 3.5 6 L 20.5 18 M 3.5 6 h .01 M 20.5 18 h .01 M 8 3 H 16 M 8 21 H 16 M 2 9 V 15 M 22 9 V 15",
+     "M 12 12 H 20.5 M 12 12 V 6 M 12 12 h .01 M 20.5 12 h .01 M 12 6 h .01",
+     "M 3.5 12 H 20.5 M 12 12 V 6 M 3.5 12 h .01 M 20.5 12 h .01 M 12 6 h .01"
     ].into_iter().map(|accent|canvas_core::ChoiceIcon{path,accent:Some(accent)}).collect()
 }
 fn orientation_parameters()->Vec<canvas_core::Parameter>{vec![
-    canvas_core::Parameter::toggle("free_orientation","Free orientation",false).quick("M 3 3 L 21 3 L 21 21 L 3 21 Z M 3 21 L 21 3"),
+    canvas_core::Parameter::toggle("free_orientation","Free orientation",false).quick("M 6 4 H 18 Q 20 4 20 6 V 18 Q 20 20 18 20 H 6 Q 4 20 4 18 V 6 Q 4 4 6 4 Z M 5 19 L 19 5"),
     canvas_core::Parameter::toggle("diameter","First axis uses diameter",false),
     canvas_core::Parameter::toggle("boundaries","Adjust four boundaries",true),
 ]}
@@ -161,7 +161,7 @@ impl Construction for EllipseType{
 
     fn tool_id(&self)->&'static str{ELLIPSE_TOOL}
     fn label(&self)->&'static str{"Ellipse"}
-    fn icon(&self)->Option<&'static str>{Some("M 22 12 C 22 8 17 5 12 5 C 6 5 2 8 2 12 C 2 16 6 19 12 19 C 17 19 22 16 22 12 Z")}
+    fn icon(&self)->Option<&'static str>{Some("M 21 12 A 9 6 0 1 1 3 12 A 9 6 0 1 1 21 12 Z")}
     fn group(&self)->Option<canvas_core::ToolGroup>{Some(canvas_core::ToolGroup{id:"phenix.geometry.shapes",label:"Shapes"})}
     fn outline_color(&self)->Option<[u8;3]>{Some([36,107,93])}
     fn scenario_points(&self,s:&Value)->Option<Vec<Point>>{let mut p=vec![Point::new(40.,40.),Point::new(120.,if self.captures(s).len()>1{40.}else{65.})];if self.captures(s).len()>1{p.push(Point::new(65.,115.));}Some(p)}
@@ -349,7 +349,7 @@ impl Construction for OvalType{
 
     fn tool_id(&self)->&'static str{OVAL_TOOL}
     fn label(&self)->&'static str{"Oval"}
-    fn icon(&self)->Option<&'static str>{Some("M 8 5 L 16 5 C 24 5 24 19 16 19 L 8 19 C 0 19 0 5 8 5 Z")}
+    fn icon(&self)->Option<&'static str>{Some("M 9 6 H 15 A 6 6 0 0 1 15 18 H 9 A 6 6 0 0 1 9 6 Z")}
     fn group(&self)->Option<canvas_core::ToolGroup>{Some(canvas_core::ToolGroup{id:"phenix.geometry.shapes",label:"Shapes"})}
     fn outline_color(&self)->Option<[u8;3]>{Some([36,107,93])}
     fn scenario_points(&self,s:&Value)->Option<Vec<Point>>{let mut p=vec![Point::new(40.,40.),Point::new(120.,if self.captures(s).len()>1{40.}else{65.})];if self.captures(s).len()>1{p.push(Point::new(65.,115.));}Some(p)}

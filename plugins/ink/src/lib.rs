@@ -299,10 +299,10 @@ pub struct InkBrush{
     texture:Option<Texture>,
 }
 const PEN:InkBrush=InkBrush{id:TOOL,label:"Ink pen",icon:"M 8 17 Q 8.9 14.7 8.6 11.2 L 12 6.4 L 18 2.6 L 22.5 7.1 L 18.7 13.1 L 13.9 16.5 Q 10.6 16.2 8 17 Z M 12 6.4 L 18.7 13.1 M 8 17 L 11.9 13.1 M 12 11.3 Q 13 10.3 14 11.3 Q 15 12.3 14 13.3 Q 13 14.3 12 13.3 Q 11 12.3 12 11.3 Z",color_sample:"M 8.2 16.7 C 7.8 18 6.7 16.8 5.6 18.4 C 4.3 20.2 6.1 21.3 8 20.1 C 9.2 19.4 10.1 19 11.6 19.4 C 10.1 19.5 9.7 20 8.7 20.8 C 5.4 23.3 1.8 21.8 3.5 19 C 4.6 17.1 6.9 17.8 8.2 16.7 Z",width:4.,color:[39,72,108],opacity:1.,smoothing:0.75,pressure:true,pressure_opacity:0.,flow:1.,texture:None};
-const FINE:InkBrush=InkBrush{id:FINELINER,label:"Fineliner",icon:"M 12 13 L 10 11 L 17.5 3.5 Q 18.3 2.7 19.1 3.5 L 21 5.4 Q 21.8 6.2 21 7 L 13.5 14.5 L 12 13 Z M 10 11 L 9.5 14 L 10.5 15 L 13.5 14.5 M 10.2 14.7 L 8.35 16.55",color_sample:"M 8.8 16.7 Q 6.5 19.3 3.4 21.9 Q 2.8 22.45 2.3 21.85 Q 1.85 21.3 2.45 20.8 Q 5.4 18.35 7.7 15.8 Z",width:1.5,pressure:false,..PEN};
-const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 7.8 17.1 L 9.2 11.5 L 17.9 2.8 L 22.1 7 L 13.4 15.7 L 7.8 17.1 Z M 9.2 11.5 L 13.4 15.7 M 10.9 13.2 L 19.6 4.5 M 8.35 14.8 L 10.1 16.55",color_sample:"M 8.2 16.4 L 8.9 17.2 L 3.2 22 L 2.3 21.1 Z M 6.3 17.35 L 6.9 17.95 L 2.15 21.25 L 1.75 20.6 Z M 8.8 18.1 L 9.35 18.75 L 5.05 22.2 L 4.45 21.55 Z M 6.3 21.05 L 6.8 21.6 L 5.95 22.2 L 5.45 21.68 Z",width:3.5,color:[90,90,90],opacity:0.95,smoothing:0.35,pressure:false,pressure_opacity:1.,flow:0.9,
+const FINE:InkBrush=InkBrush{id:FINELINER,label:"Fineliner",icon:"M 11 11 L 17.2 4.4 Q 18 3.5 18.9 4.3 L 20.4 5.8 Q 21.2 6.6 20.4 7.5 L 13.7 14.2 L 11 11 Z M 11 11 L 9.2 14.1 L 10.4 15.3 L 13.7 14.2 M 9.8 14.7 L 8.35 16.55",color_sample:"M 8.8 16.7 Q 6.5 19.3 3.4 21.9 Q 2.8 22.45 2.3 21.85 Q 1.85 21.3 2.45 20.8 Q 5.4 18.35 7.7 15.8 Z",width:1.5,pressure:false,..PEN};
+const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 7.8 17.1 L 9.1 11.7 L 17.1 3.7 Q 18.1 2.7 19 3.7 L 21 5.7 Q 22 6.7 21 7.7 L 13.1 15.7 Z M 9.1 11.7 L 13.1 15.7 M 11.1 13.7 L 19.7 5.1 M 8.4 14.7 L 10.2 16.5",color_sample:"M 8.2 16.4 L 8.9 17.2 L 3.2 22 L 2.3 21.1 Z M 6.3 17.35 L 6.9 17.95 L 2.15 21.25 L 1.75 20.6 Z M 8.8 18.1 L 9.35 18.75 L 5.05 22.2 L 4.45 21.55 Z M 6.3 21.05 L 6.8 21.6 L 5.95 22.2 L 5.45 21.68 Z",width:3.5,color:[90,90,90],opacity:0.95,smoothing:0.35,pressure:false,pressure_opacity:1.,flow:0.9,
     texture:Some(Texture{strength:1.,grain:0.32,coverage:0.92,base:0.,edge:0.25,variation:0.55,seed:0,tilt_gain:2.8,pressure_width:0.15,accumulation:1.,hardness:Some(0.25)}),..PEN};
-const MARKER:InkBrush=InkBrush{id:HIGHLIGHT,label:"Highlight",icon:"M 10 18 L 6 14 L 8.9 10.5 L 15.8 3.7 Q 17.1 2.4 18.35 3.65 L 21.4 6.7 Q 22.65 7.95 21.35 9.25 L 14.55 16.05 L 10 18 Z M 8.9 10.5 L 14.55 16.05 M 6 14 L 10 18",color_sample:"M 6.3 14.35 L 9.6 17.65 L 6.15 22 L 1.45 22 L 1.45 19.35 Z",width:16.,color:[244,207,45],opacity:0.32,smoothing:0.35,pressure:false,..PEN};
+const MARKER:InkBrush=InkBrush{id:HIGHLIGHT,label:"Highlight",icon:"M 10 18 L 6 14 L 8.6 10.6 L 15.8 3.8 Q 17 2.6 18.2 3.8 L 21 6.6 Q 22.2 7.8 21 9 L 14.6 16.1 L 10 18 Z M 8.6 10.6 L 14.6 16.1 M 6 14 L 10 18",color_sample:"M 6.3 14.35 L 9.6 17.65 L 6.15 22 L 1.45 22 L 1.45 19.35 Z",width:16.,color:[244,207,45],opacity:0.32,smoothing:0.35,pressure:false,..PEN};
 static INK_TYPE:InkType=InkType;
 impl Brush for InkBrush{
     fn tool_id(&self)->&'static str{self.id}
@@ -399,16 +399,16 @@ impl Brush for InkBrush{
     }
     fn parameters(&self)->Vec<Parameter>{
         let mut values=vec![
-            Parameter::number("width","Size",self.width,0.1,100.,&[0.5,1.,1.5,2.5,4.,7.,12.,16.,24.,40.]).logarithmic().slider_style("width").describe("Stroke width in document units before pressure or tilt effects.").quick("M 3 5 L 21 5 M 3 12 L 21 12 M 3 19 L 21 19"),
-            Parameter::color("color","Color",self.color).describe("Pigment color of new strokes.").quick("M 12 3 C 17 3 21 7 21 12 C 21 17 17 21 12 21 C 7 21 3 17 3 12 C 3 7 7 3 12 3 Z"),
-            Parameter::number("opacity","Opacity",self.opacity*self.flow,0.01,1.,&[0.1,0.25,0.5,0.75,1.]).percent().slider_style("opacity").describe("Controls overall mark intensity. Hardness and pressure still affect graphite deposition.").quick("M 12 2 C 9 7 4 12 4 16 C 4 24 20 24 20 16 C 20 12 15 7 12 2 Z"),
+            Parameter::number("width","Size",self.width,0.1,100.,&[0.5,1.,1.5,2.5,4.,7.,12.,16.,24.,40.]).logarithmic().slider_style("width").describe("Stroke width in document units before pressure or tilt effects.").quick("M 4 6 H 20 M 6 12 H 18 M 8 18 H 16"),
+            Parameter::color("color","Color",self.color).describe("Pigment color of new strokes.").quick("M 20 12 A 8 8 0 1 1 4 12 A 8 8 0 1 1 20 12 Z"),
+            Parameter::number("opacity","Opacity",self.opacity*self.flow,0.01,1.,&[0.1,0.25,0.5,0.75,1.]).percent().slider_style("opacity").describe("Controls overall mark intensity. Hardness and pressure still affect graphite deposition.").quick("M 12 3.5 C 15 8.1 18.5 11.4 18.5 15 C 18.5 18.6 15.6 21 12 21 C 8.4 21 5.5 18.6 5.5 15 C 5.5 11.4 9 8.1 12 3.5 Z M 8.5 15 C 8.5 16.8 9.6 18 11 18.3"),
             {
                 let range=Parameter::range("pressure_range","Pressure effect range",[0.,1.],0.,1.).percent().describe("Map physical pressure into these effective endpoints. Equal endpoints give constant pressure. Affects only pressure-driven brush properties.");
                 if self.pressure||self.pressure_opacity>0.||self.texture.is_some(){range}else{range.advanced()}
             },
             Parameter::number("pressure_opacity","Pressure → opacity",self.pressure_opacity,0.,1.,&[0.,0.5,1.]).percent().advanced().describe("How strongly effective stylus pressure changes mark opacity, independently of width and lead hardness."),
         ];
-        values.push(Parameter::number("smoothing","Smoothing",self.smoothing,0.,1.,&[0.,0.35,0.6,0.75,1.]).percent().quick("M 3 16 Q 8 4 12 12 T 21 8").describe("Filters input jitter and smooths the centerline. Higher values reduce small irregularities."));
+        values.push(Parameter::number("smoothing","Smoothing",self.smoothing,0.,1.,&[0.,0.35,0.6,0.75,1.]).percent().quick("M 4 16 C 7 16 7.5 8 11 8 C 14.5 8 15.5 16 19.5 11 L 20 10.5").describe("Filters input jitter and smooths the centerline. Higher values reduce small irregularities."));
         if self.id==HIGHLIGHT{
             // Highlighters have constant coverage, independently of stylus force.
             values.retain(|p|!matches!(p.key,"pressure_range"|"pressure_opacity"));
@@ -692,11 +692,11 @@ fn eraser_parameters()->Vec<Parameter>{
     use canvas_core::ChoiceIcon;
     vec![
         Parameter::icon_choices("mode","Erase mode",serde_json::json!("stroke"),vec![
-            ("Whole stroke",serde_json::json!("stroke"),ChoiceIcon{path:"M 2 17 C 8 4 15 5 22 15",accent:Some("M 8 5 L 16 19 M 16 5 L 8 19")}),
-            ("Partial stroke",serde_json::json!("partial"),ChoiceIcon{path:"M 2 17 Q 5 9 9 9 M 16 9 Q 20 11 22 15",accent:Some("M 9 7 L 16 7 M 9 12 L 16 12 M 12 5 V 14")}),
+            ("Whole stroke",serde_json::json!("stroke"),ChoiceIcon{path:"M 3.5 17 C 8 6 15.5 6 20.5 15",accent:Some("M 9 8 L 15 16 M 15 8 L 9 16")}),
+            ("Partial stroke",serde_json::json!("partial"),ChoiceIcon{path:"M 3.5 17 Q 6 10 9 10 M 15.5 10 Q 18 11 20.5 15",accent:Some("M 9.5 7.5 H 15 M 9.5 12.5 H 15 M 12.25 6 V 14")}),
         ]),
-        Parameter::number("radius","Size",10.,1.,100.,&[2.,5.,10.,20.,40.]).logarithmic().slider_style("width").quick("M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3").describe("Eraser radius in screen pixels, independent of zoom."),
-        Parameter::toggle("selection_only","Selected objects only",false).quick("M 3 8 V 3 H 8 M 16 3 H 21 V 8 M 21 16 V 21 H 16 M 8 21 H 3 V 16").describe("Do not erase objects outside the current selection. An empty selection erases nothing."),
+        Parameter::number("radius","Size",10.,1.,100.,&[2.,5.,10.,20.,40.]).logarithmic().slider_style("width").quick("M 20 12 A 8 8 0 1 1 4 12 A 8 8 0 1 1 20 12 Z M 12 12 H 18").describe("Eraser radius in screen pixels, independent of zoom."),
+        Parameter::toggle("selection_only","Selected objects only",false).quick("M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16").describe("Do not erase objects outside the current selection. An empty selection erases nothing."),
     ]
 }
 fn erase_settings(ctx:&ToolRead<'_>)->Result<Value>{canvas_core::resolve_parameters(&eraser_parameters(),ctx.settings)}
@@ -817,7 +817,7 @@ impl Tool for Eraser {
         Ok(out)
     }
     fn label(&self)-> &'static str { "Erase" }
-    fn icon(&self)->Option<&'static str>{Some("M 4 13 L 13 4 Q 15 2 17 4 L 21 8 Q 23 10 21 12 L 12 21 H 9 L 4 16 Q 2.5 14.5 4 13 Z M 8 9 L 17 18 M 12 21 H 22")}
+    fn icon(&self)->Option<&'static str>{Some("M 4.5 13.2 L 13.5 4.2 Q 14.8 2.9 16.1 4.2 L 20 8.1 Q 21.3 9.4 20 10.7 L 11.8 19 H 8.3 L 4.5 15.8 Q 3.2 14.5 4.5 13.2 Z M 8.5 9.2 L 16.5 14.3 M 8.3 19 H 20.5")}
     fn gesture(&self)->Option<&dyn canvas_core::GestureTool> { Some(self) }
     fn has_menu(&self)->bool{true}
     fn parameter_panel(&self,ctx:&ToolRead<'_>)->Result<Option<canvas_core::ParameterPanel>>{

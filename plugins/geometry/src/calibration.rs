@@ -34,7 +34,7 @@ impl Construction for FrameType{
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{FRAME_TOOL}
     fn label(&self)->&'static str{"Measurement frame"}
-    fn icon(&self)->Option<&'static str>{Some("M 3 3 L 21 3 L 21 21 L 3 21 Z M 3 8 L 7 8 M 3 13 L 7 13 M 3 18 L 7 18")}
+    fn icon(&self)->Option<&'static str>{Some("M 6 3.5 H 18 Q 20 3.5 20 5.5 V 18.5 Q 20 20.5 18 20.5 H 6 Q 4 20.5 4 18.5 V 5.5 Q 4 3.5 6 3.5 Z M 4 8 H 9 M 4 12 H 7 M 4 16 H 9")}
     fn captures(&self,_:&Value)->&'static [Capture]{&[Capture::Endpoints]}
     fn scenario_points(&self,_:&Value)->Option<Vec<Point>>{Some(vec![Point::new(30.,30.),Point::new(120.,90.)])}
     fn capture_hint(&self,_:usize,_:&Value)->Option<&'static str>{Some("Drag the frame bounds; set scale in Calibration")}
@@ -45,11 +45,11 @@ struct Calibration;
 struct Reference{start:Point,end:Point,frame:Option<u64>}
 impl Reference{fn length(self)->f64{(self.end.x-self.start.x).hypot(self.end.y-self.start.y)}}
 fn reference(ctx:&ToolRead<'_>)->Result<Option<Reference>>{Ok(serde_json::from_value(ctx.settings.get("reference").cloned().unwrap_or(Value::Null))?)}
-fn action(label:&str,input:Value,selected:bool)->RowAction{RowAction{label:label.into(),icon:"M 3 12 L 21 12 M 5 8 L 5 16 M 12 8 L 12 16 M 19 8 L 19 16".into(),input,enabled:true,selected,text:None,confirm:None}}
+fn action(label:&str,input:Value,selected:bool)->RowAction{RowAction{label:label.into(),icon:"M 4 12 H 20 M 5 8.5 V 15.5 M 12 9.5 V 14.5 M 19 8.5 V 15.5".into(),input,enabled:true,selected,text:None,confirm:None}}
 impl Tool for Calibration{
     fn id(&self)->&'static str{CALIBRATE}
     fn label(&self)->&'static str{"Calibration"}
-    fn icon(&self)->Option<&'static str>{Some("M 3 6 L 21 6 L 21 18 L 3 18 Z M 7 6 L 7 12 M 12 6 L 12 10 M 17 6 L 17 12")}
+    fn icon(&self)->Option<&'static str>{Some("M 5 6 H 19 Q 21 6 21 8 V 16 Q 21 18 19 18 H 5 Q 3 18 3 16 V 8 Q 3 6 5 6 Z M 7 6 V 11 M 12 6 V 9 M 17 6 V 11")}
     fn has_menu(&self)->bool{true}
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}
     fn scenario_methods(&self)->Result<Vec<ScenarioMethod>>{

@@ -93,8 +93,8 @@ impl Construction for CubicType{
             .map(|(label,id)|(label,serde_json::json!({"cubic_method":id}))).collect()
     }
     fn representation_icons(&self)->Vec<canvas_core::ChoiceIcon>{
-        const CURVE:&str="M 3 19 C 5 3 19 3 21 19";
-        ["M 3 19 L 5 3 M 21 19 L 19 3","M 3 19 L 5 3 L 19 3 L 21 19","M 3 19 h .01 M 8 8.3 h .01 M 16 8.3 h .01 M 21 19 h .01"]
+        const CURVE:&str="M 4 18 C 6.5 5 17.5 5 20 18";
+        ["M 4 18 L 6.5 5 M 20 18 L 17.5 5","M 4 18 L 6.5 5 H 17.5 L 20 18","M 4 18 h .01 M 8 9 h .01 M 16 9 h .01 M 20 18 h .01"]
             .into_iter().map(|accent|canvas_core::ChoiceIcon{path:CURVE,accent:Some(accent)}).collect()
     }
     fn construction_parameters(&self)->Vec<canvas_core::Parameter>{
@@ -104,13 +104,13 @@ impl Construction for CubicType{
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{TOOL}
     fn label(&self)->&'static str{"Bézier"}
-    fn icon(&self)->Option<&'static str>{Some("M 3 20 C 5 3 17 3 21 17 M 3 20 L 5 3 M 17 3 L 21 17 M 3 20 L 3 20 M 21 17 L 21 17")}
+    fn icon(&self)->Option<&'static str>{Some("M 4 18.5 C 5.5 6 17 4 20 16.5 M 4 18.5 L 5.5 7 M 20 16.5 L 17 5 M 5.5 7 h .01 M 17 5 h .01")}
     fn group(&self)->Option<canvas_core::ToolGroup>{Some(canvas_core::ToolGroup{id:"phenix.geometry.shapes",label:"Shapes"})}
     fn outline_color(&self)->Option<[u8;3]>{Some([100,72,160])}
     fn capture_parameters(&self)->Vec<canvas_core::Parameter>{
         use canvas_core::Parameter;
         vec![
-            Parameter::toggle("tangent_snap","Snap connected tangents",true).quick("M 2 18 Q 8 18 12 12 Q 16 6 22 6 M 6 18 L 18 6"),
+            Parameter::toggle("tangent_snap","Snap connected tangents",true).quick("M 4 17 C 7.5 17 10 14.5 12 12 C 14 9.5 16.5 7 20 7 M 7 16 L 17 8"),
             Parameter::number("tangent_acquire","Tangent capture angle (°)",5.,0.,90.,&[1.,3.,5.,10.,15.,20.]).advanced()
                 .visible_when("tangent_snap",serde_json::json!(true)).describe("Acquire exact continuation when the measured angle is within this tolerance."),
             Parameter::number("tangent_release","Tangent release angle (°)",20.,1.,180.,&[10.,15.,20.,30.,45.,90.]).advanced()

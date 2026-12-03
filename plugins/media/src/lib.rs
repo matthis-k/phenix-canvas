@@ -62,7 +62,7 @@ pub struct ImportTool{pdf:bool}
 impl Tool for ImportTool {
     fn id(&self)-> &'static str {if self.pdf{PDF_IMPORT}else{IMPORT}}
     fn label(&self)-> &'static str {if self.pdf{"Import PDF"}else{"Import image"}}
-    fn icon(&self)->Option<&'static str>{Some("M 3 3 L 21 3 L 21 21 L 3 21 Z M 3 17 L 9 11 L 13 15 L 16 12 L 21 17 M 15 6 L 18 6 L 18 9 L 15 9 Z")}
+    fn icon(&self)->Option<&'static str>{Some("M 5 4 H 19 Q 21 4 21 6 V 18 Q 21 20 19 20 H 5 Q 3 20 3 18 V 6 Q 3 4 5 4 Z M 4 16 L 9 11 L 13 15 L 16 12 L 20 16 M 16 8 h .01")}
     fn file_input(&self)->Option<&'static [&'static str]>{Some(if self.pdf{&["application/pdf"]}else{&["image/*"]})}
     fn edit_selection_after_action(&self)->bool{true}
     fn scenario_methods(&self)->Result<Vec<canvas_core::ScenarioMethod>>{Ok(vec![canvas_core::ScenarioMethod::action(if self.pdf{"pdf-import"}else{"image-import"})])}
