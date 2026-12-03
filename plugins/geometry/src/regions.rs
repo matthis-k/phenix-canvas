@@ -137,7 +137,7 @@ impl Tool for RegionTool{
     fn id(&self)->&'static str{self.0.tool()}
     fn label(&self)->&'static str{self.0.label()}
     fn icon(&self)->Option<&'static str>{Some(match self.0{
-        Kind::Segment=>"M 4 19 L 20 5 M 8 15.5 L 8.01 15.5 M 16 8.5 L 16.01 8.5",
+        Kind::Segment=>"M 7.5 16.5 L 16.5 7.5 M 7.4 18 A 1.4 1.4 0 1 1 4.6 18 A 1.4 1.4 0 1 1 7.4 18 Z M 19.4 6 A 1.4 1.4 0 1 1 16.6 6 A 1.4 1.4 0 1 1 19.4 6 Z",
         Kind::Area=>"M 5.5 4 H 18.5 Q 20 4 20 5.5 V 18.5 Q 20 20 18.5 20 H 5.5 Q 4 20 4 18.5 V 5.5 Q 4 4 5.5 4 Z M 12 4 V 20 M 4 12 H 20 M 7 8 L 8.5 9.5 L 10 7",
         Kind::Fill=>"M 4.5 12.5 L 11.5 5.5 L 18.5 12.5 L 12.8 18.2 Q 11.5 19.5 10.2 18.2 Z M 4.5 12.5 H 18.5 M 10 4 L 15 9 M 21 15 Q 17.5 19.5 21 19.5 Q 24.5 19.5 21 15",
         Kind::Outline=>"M 6 4.5 H 18 Q 20 4.5 20 6.5 V 17.5 Q 20 19.5 18 19.5 H 6 Q 4 19.5 4 17.5 V 6.5 Q 4 4.5 6 4.5 Z M 8 8 H 16 V 16 H 8 Z",

@@ -2824,8 +2824,22 @@ ApplicationWindow {
                 RowLayout {
                     visible:!!paletteManager.selected
                     Layout.fillWidth:true
-                    Button {contentItem:ToolGlyph{svg:glyphs.arrowRight;rotation:180};Layout.minimumWidth:48;Layout.preferredWidth:48;leftPadding:4;rightPadding:4;Accessible.name:"Move swatch earlier";enabled:paletteManager.selectedSwatch>0;onClicked:paletteManager.moveSwatch(-1)}
-                    Button {contentItem:ToolGlyph{svg:glyphs.arrowRight};Layout.minimumWidth:48;Layout.preferredWidth:48;leftPadding:4;rightPadding:4;Accessible.name:"Move swatch later";enabled:!!paletteManager.selected && paletteManager.selectedSwatch>=0 && paletteManager.selectedSwatch<paletteManager.selected.colors.length-1;onClicked:paletteManager.moveSwatch(1)}
+                    Button {
+                        Layout.minimumWidth:48;Layout.preferredWidth:48
+                        leftPadding:4;rightPadding:4
+                        contentItem:ToolGlyph{svg:glyphs.arrowRight;rotation:180}
+                        Accessible.name:"Move swatch earlier"
+                        enabled:paletteManager.selectedSwatch>0
+                        onClicked:paletteManager.moveSwatch(-1)
+                    }
+                    Button {
+                        Layout.minimumWidth:48;Layout.preferredWidth:48
+                        leftPadding:4;rightPadding:4
+                        contentItem:ToolGlyph{svg:glyphs.arrowRight}
+                        Accessible.name:"Move swatch later"
+                        enabled:!!paletteManager.selected && paletteManager.selectedSwatch>=0 && paletteManager.selectedSwatch<paletteManager.selected.colors.length-1
+                        onClicked:paletteManager.moveSwatch(1)
+                    }
                     Button {
                         objectName:"paletteRemoveSwatch"
                         Layout.fillWidth:true;Layout.minimumWidth:0;leftPadding:6;rightPadding:6

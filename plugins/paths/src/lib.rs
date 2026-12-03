@@ -104,7 +104,7 @@ impl Construction for CubicType{
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{TOOL}
     fn label(&self)->&'static str{"Bézier"}
-    fn icon(&self)->Option<&'static str>{Some("M 4 18.5 C 5.5 6 17 4 20 16.5 M 4 18.5 L 5.5 7 M 20 16.5 L 17 5 M 5.5 7 h .01 M 17 5 h .01")}
+    fn icon(&self)->Option<&'static str>{Some("M 4.5 18 C 7 6 16.5 6 19.5 17 M 4.5 18 L 5.5 9 M 19.5 17 L 17.5 8 M 4.5 7 H 6.5 V 9 H 4.5 Z M 16.5 6 H 18.5 V 8 H 16.5 Z")}
     fn group(&self)->Option<canvas_core::ToolGroup>{Some(canvas_core::ToolGroup{id:"phenix.geometry.shapes",label:"Shapes"})}
     fn outline_color(&self)->Option<[u8;3]>{Some([100,72,160])}
     fn capture_parameters(&self)->Vec<canvas_core::Parameter>{
