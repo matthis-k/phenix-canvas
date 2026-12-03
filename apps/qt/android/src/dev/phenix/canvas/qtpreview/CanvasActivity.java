@@ -13,10 +13,10 @@ import java.util.Iterator;
 public class CanvasActivity extends QtActivity {
     private static final int CAPACITY = 256;
     private static final long MISSING = -1L;
-    private static final ArrayDeque<TiltRecord> pending = new ArrayDeque<>();
-    private static final class TiltRecord {
+    private static final ArrayDeque<StylusRecord> pending = new ArrayDeque<>();
+    private static final class StylusRecord {
         final long device, time, packed;
-        TiltRecord(long device, long time, long packed) {
+        StylusRecord(long device, long time, long packed) {
             this.device = device; this.time = time; this.packed = packed;
         }
     }
@@ -41,12 +41,12 @@ public class CanvasActivity extends QtActivity {
         // timestamp. Keep only the newest record for an exact key.
         pending.removeIf(r -> r.device == event.getDeviceId() && r.time == event.getEventTime());
         while (pending.size() >= CAPACITY) pending.removeFirst();
-        pending.addLast(new TiltRecord(event.getDeviceId(), event.getEventTime(), packed));
+        pending.addLast(new StylusRecord(event.getDeviceId(), event.getEventTime(), packed));
     }
     public static synchronized long takeTilt(long device, long time) {
-        Iterator<TiltRecord> iter = pending.iterator();
+        Iterator<StylusRecord> iter = pending.iterator();
         while (iter.hasNext()) {
-            TiltRecord r = iter.next();
+            StylusRecord r = iter.next();
             if (r.device == device && r.time == time) { iter.remove(); return r.packed; }
         }
         return MISSING;
@@ -60,11 +60,38 @@ public class CanvasActivity extends QtActivity {
     private static native void nativeBarrelState(float rawX, float rawY, boolean down, boolean contact, boolean reset);
     private static final int BARREL_MASK = MotionEvent.BUTTON_STYLUS_PRIMARY |
         MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_SECONDARY;
+    // Qt forwards the raw Android button mask as Qt buttons on contact;
+    // BUTTON_STYLUS_PRIMARY is not Qt::RightButton. Button changes may
+    // also look like tablet press/release despite continuous tip contact.
+    private static final ArrayDeque<StylusRecord> penContacts = new ArrayDeque<>();
+    private static synchronized void rememberPenContact(MotionEvent event) {
+        int action = event.getActionMasked();
+        int flags = barrelDown(event) ? 1 : 0;
+        if (action == MotionEvent.ACTION_DOWN) flags |= 2;
+        if (action == MotionEvent.ACTION_UP) flags |= 4;
+        if (action == MotionEvent.ACTION_CANCEL) flags |= 8;
+        while (penContacts.size() >= CAPACITY) penContacts.removeFirst();
+        penContacts.addLast(new StylusRecord(event.getDeviceId(), event.getEventTime(), flags));
+    }
+    public static synchronized int takePenContact(long device, long time) {
+        Iterator<StylusRecord> iter = penContacts.iterator();
+        while (iter.hasNext()) {
+            StylusRecord r = iter.next();
+            if (r.device == device && r.time == time) { iter.remove(); return (int) r.packed; }
+        }
+        return -1;
+    }
     private int contactDevice = Integer.MIN_VALUE;
     private int reportedDevice = Integer.MIN_VALUE;
     private boolean reportedDown = false, reportedContact = false;
     private static boolean stylus(MotionEvent event) {
         return event.getPointerCount() > 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
+    }
+    private static boolean barrelDown(MotionEvent event) {
+        int action = event.getActionMasked(), buttons = event.getButtonState();
+        if (action == MotionEvent.ACTION_BUTTON_PRESS) buttons |= event.getActionButton();
+        if (action == MotionEvent.ACTION_BUTTON_RELEASE) buttons &= ~event.getActionButton();
+        return (buttons & BARREL_MASK) != 0;
     }
     private void reportBarrel(MotionEvent event, boolean contact) {
         if (!hoverBridgeReady) return;
@@ -77,10 +104,7 @@ public class CanvasActivity extends QtActivity {
             reportedDown = false;
             reportedContact = false;
         }
-        int buttons = event.getButtonState();
-        if (action == MotionEvent.ACTION_BUTTON_PRESS) buttons |= event.getActionButton();
-        if (action == MotionEvent.ACTION_BUTTON_RELEASE) buttons &= ~event.getActionButton();
-        boolean down = (buttons & BARREL_MASK) != 0;
+        boolean down = barrelDown(event);
         if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_HOVER_EXIT) {
             // Leaving proximity is not a button release. Suppress the
             // pending click; keep its lifetime until a real state change.
@@ -98,6 +122,7 @@ public class CanvasActivity extends QtActivity {
         int action = event.getActionMasked();
         if (stylus(event) && action == MotionEvent.ACTION_DOWN) contactDevice = event.getDeviceId();
         if (event.getDeviceId() == contactDevice) {
+            if (hoverBridgeReady && stylus(event)) rememberPenContact(event);
             // The final contact event is still part of the stroke, even if
             // the platform reports all buttons released at that instant.
             reportBarrel(event, true);
@@ -130,7 +155,7 @@ public class CanvasActivity extends QtActivity {
         super.onWindowFocusChanged(hasFocus);
     }
     @Override protected void onDestroy() {
-        synchronized (CanvasActivity.class) { pending.clear(); }
+        synchronized (CanvasActivity.class) { pending.clear(); penContacts.clear(); }
         super.onDestroy();
     }
 }

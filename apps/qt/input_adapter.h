@@ -31,6 +31,17 @@ private:
     bool pressed_=false,used_=false;
 };
 
+// Bit layout of CanvasActivity.takePenContact, correlated to the Qt event
+// by Android device and timestamp. Missing metadata stays on the Qt path.
+struct NativePenContact {
+    int flags=-1;
+    bool valid()const{return flags>=0;}
+    bool barrel()const{return flags&1;}
+    bool start()const{return flags&2;}
+    bool end()const{return flags&4;}
+    bool cancelled()const{return flags&8;}
+};
+
 // Qt only translates physical input into namespaced activeSignals. The Rust
 // router owns precedence, chord matching, edge detection and modes.
 class InputAdapter {
@@ -73,12 +84,17 @@ public:
         if(e->buttons()&Qt::BackButton) pointer.insert("mouse.back");
         if(e->buttons()&Qt::ForwardButton) pointer.insert("mouse.forward");
     }
-    void pen(QTabletEvent *e){
+    void pen(QTabletEvent *e,NativePenContact native={}){
         device="pen"; modifiers=e->modifiers(); pointer.clear();
         if(e->pointingDevice()->pointerType()==QPointingDevice::PointerType::Eraser) pointer.insert("stylus.inverted");
-        if(e->buttons()&Qt::RightButton) pointer.insert("stylus.primary");
-        if(e->buttons()&Qt::MiddleButton) pointer.insert("stylus.secondary");
-        if(e->buttons()&Qt::LeftButton) pointer.insert("stylus.tip");
+        if(native.valid()){
+            if(native.barrel())pointer.insert("stylus.primary");
+            if(!native.end()&&!native.cancelled())pointer.insert("stylus.tip");
+        }else{
+            if(e->buttons()&Qt::RightButton) pointer.insert("stylus.primary");
+            if(e->buttons()&Qt::MiddleButton) pointer.insert("stylus.secondary");
+            if(e->buttons()&Qt::LeftButton) pointer.insert("stylus.tip");
+        }
     }
     void penHover(bool primary,Qt::KeyboardModifiers mods){
         device="pen";modifiers=mods;pointer.clear();

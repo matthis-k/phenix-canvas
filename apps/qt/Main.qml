@@ -507,6 +507,19 @@ ApplicationWindow {
         id: glyphShape
         property string svg: ""
         property color ink: root.uiOnSurface
+        property string colorSample: ""
+        property string sampleColorHex: ""
+        readonly property bool colorSampleVisible:colorSample.length>0&&sampleColorHex.length>0
+        property color sampleBackdrop:root.uiSurface
+        readonly property color sampleInk:colorSampleVisible?sampleColorHex:"transparent"
+        function luminance(c) {
+            function linear(v){return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)}
+            return 0.2126*linear(c.r)+0.7152*linear(c.g)+0.0722*linear(c.b)
+        }
+        readonly property real sampleLuminance:luminance(sampleInk)
+        readonly property real backdropLuminance:luminance(sampleBackdrop)
+        readonly property bool sampleOutline:colorSampleVisible&&
+            (Math.max(sampleLuminance,backdropLuminance)+0.05)/(Math.min(sampleLuminance,backdropLuminance)+0.05)<2.2
         implicitWidth: 24; implicitHeight: 24
         width:24; height:24
         // CurveRenderer provides analytic antialiasing on the GPU, with
@@ -514,6 +527,21 @@ ApplicationWindow {
         // No low-DPI texture or full-window multisampling is needed.
         preferredRendererType:Shape.CurveRenderer
         antialiasing:true
+        // Layered glyphs share the same 24-unit viewbox, including in
+        // small radial sectors. Leave legacy outline placement unchanged.
+        transform:Scale {
+            xScale:glyphShape.colorSample.length>0?glyphShape.width/24:1
+            yScale:glyphShape.colorSample.length>0?glyphShape.height/24:1
+        }
+        ShapePath {
+            // Keep the fill equal to the selected color; add only a fine
+            // neutral keyline when it would disappear into the backdrop.
+            strokeWidth:glyphShape.sampleOutline?0.8:0
+            strokeColor:glyphShape.sampleOutline?(glyphShape.backdropLuminance>0.18?"#526173":"#f2f4f7"):"transparent"
+            joinStyle:ShapePath.RoundJoin
+            fillColor:glyphShape.sampleInk
+            PathSvg{path:glyphShape.colorSample}
+        }
         ShapePath {
             strokeColor:glyphShape.ink
             strokeWidth:2
@@ -870,6 +898,7 @@ ApplicationWindow {
         property bool stackedVariantLabel:false
         property bool compactRootLabel:false
         property var toolColor:null
+        property string glyphColorSample:""
         readonly property string toolColorHex:root.hex(toolColor)
         implicitWidth:root.touchTarget;implicitHeight:root.touchTarget
         hoverEnabled:true
@@ -883,12 +912,26 @@ ApplicationWindow {
             anchors.top:parent.top
             width:iconButton.stackedVariantLabel?Math.min(root.touchTarget,parent.width):iconButton.showVariantLabel?Math.min(root.touchTarget,parent.width):parent.width
             height:iconButton.compactRootLabel?32:iconButton.stackedVariantLabel?width:iconButton.showVariantLabel?36:parent.height
-            ToolGlyph {anchors.centerIn:parent;svg:iconButton.glyph;visible:svg.length>0;ink:iconButton.checked?root.uiPrimary:root.uiOnSurface}
+            ToolGlyph {
+                id:buttonGlyph
+                objectName:"glyph-"+iconButton.objectName
+                anchors.centerIn:parent
+                svg:iconButton.glyph
+                colorSample:iconButton.glyphColorSample
+                // The expanded family tile has room for a legible brush
+                // silhouette; don't grow the compact root or other icons.
+                width:iconButton.stackedVariantLabel&&!iconButton.compactRootLabel&&colorSample.length>0?30:24
+                height:width
+                sampleColorHex:iconButton.toolColorHex
+                sampleBackdrop:iconButton.checked?root.uiSelected:root.uiSurface
+                visible:svg.length>0
+                ink:colorSample.length>0?root.uiOnSurface:(iconButton.checked?root.uiPrimary:root.uiOnSurface)
+            }
             Label {anchors.centerIn:parent;text:iconButton.label.slice(0,2);visible:!iconButton.glyph;color:root.uiOnSurface}
             // Independent corner overlays, with no hit targets or layout width.
             Rectangle {
                 objectName:"toolColorIndicator"
-                visible:iconButton.toolColor!==null && iconButton.toolColor!==undefined
+                visible:!buttonGlyph.colorSampleVisible&&iconButton.toolColor!==null&&iconButton.toolColor!==undefined
                 anchors.left:parent.left;anchors.bottom:parent.bottom
                 anchors.leftMargin:2;anchors.bottomMargin:2
                 width:12;height:8;radius:1
@@ -957,6 +1000,29 @@ ApplicationWindow {
         quickMenu=canvas.tool ? canvas.menu(canvas.tool) : ({})
         let descriptors=quickMenu.panel?quickMenu.panel.parameters.filter(p=>p.quick && (!activeColorParameter || p.key!==activeColorParameter.key)):[]
         if(JSON.stringify(descriptors)!==JSON.stringify(quickParameters))quickParameters=descriptors
+    }
+    // Numeric controls share one mapping. Presets are drag stops, not
+    // validators: exact text entry and existing document values stay valid.
+    function sliderFraction(p, value) {
+        const kind=p.kind||{},lo=Number(kind.min ?? 0),hi=Number(kind.max ?? 1)
+        if(hi<=lo)return 0
+        const n=Number(value)
+        const v=Number.isFinite(n)?Math.max(lo,Math.min(hi,n)):lo
+        return p.logarithmic&&lo>0?Math.log(v/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)
+    }
+    function sliderValue(p, fraction) {
+        const kind=p.kind||{},lo=Number(kind.min ?? 0),hi=Number(kind.max ?? 1)
+        const t=Math.max(0,Math.min(1,fraction))
+        const v=t===0?lo:t===1?hi:p.logarithmic&&lo>0?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
+        if(p.integer)return Math.max(Math.ceil(lo),Math.min(Math.floor(hi),Math.round(v)))
+        let closest=v,distance=Infinity
+        for(const candidate of kind.choices||[]){
+            const stop=Number(candidate)
+            if(!Number.isFinite(stop)||stop<lo||stop>hi)continue
+            const d=Math.abs(sliderFraction(p,stop)-t)
+            if(d<distance||(d===distance&&stop<closest)){closest=stop;distance=d}
+        }
+        return closest
     }
     function parameterLabel(p,v) {
         if (p.kind.type==="choice") {
@@ -1183,7 +1249,9 @@ ApplicationWindow {
                                     // The root uses the remembered tool's sharp vector
                                     // glyph just like the child rail; the corner cue
                                     // and group caption distinguish expandable families.
-                                    glyph: root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData))).icon || ""
+                                    readonly property var remembered:root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData)))
+                                    glyph:remembered.icon||""
+                                    glyphColorSample:remembered.icon_color_sample||""
                                     label: root.dockMembers(toolSlot.modelData).length>1
                                         ? (toolSlot.modelData.group.id==="canvas.construction.references"?"Guides":toolSlot.modelData.group.label)
                                         : toolSlot.modelData.label
@@ -1193,7 +1261,7 @@ ApplicationWindow {
                                     implicitHeight:56
                                     checked: root.dockKey(root.activeToolDescriptor)===root.dockKey(toolSlot.modelData)
                                     hasVariants:root.dockMembers(toolSlot.modelData).length>1
-                                    toolColor:root.toolColor(root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData))).id,root.colorRevision)
+                                    toolColor:root.toolColor(remembered.id,root.colorRevision)
                                     Accessible.description:"Tap to activate"+(hasVariants?"; swipe inward for variants":"")+(root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData))).menu?"; hold for settings":"")+(toolColor?"; color "+root.hex(toolColor):"")
                                     onClicked: root.selectDockRoot(toolSlot.modelData)
                                     onPressAndHold: root.toggleDockSettings(toolSlot.modelData,true,true)
@@ -1267,6 +1335,7 @@ ApplicationWindow {
                             stackedVariantLabel:true
                             previewed:root.dockPreviewTarget===modelData.id
                             glyph:modelData.icon||""
+                            glyphColorSample:modelData.icon_color_sample||""
                             label:modelData.label
                             checked:canvas.tool===modelData.id
                             toolColor:root.toolColor(modelData.id,root.colorRevision)
@@ -1462,28 +1531,21 @@ ApplicationWindow {
                                     x:(directSlider.width-width)/2;y:10
                                     width:30;height:directSlider.height-20
                                     descriptor:quickEntry.descriptor
-                                    vertical:true;fraction:directSlider.position
+                                    vertical:true;fraction:directSlider.displayPosition
                                 }
                                 handle:Rectangle {
                                     x:(directSlider.width-width)/2
-                                    y:6+directSlider.visualPosition*(directSlider.height-12-height)
+                                    y:6+(1-directSlider.displayPosition)*(directSlider.height-12-height)
                                     width:38;height:8;radius:3
                                     color:"transparent";border.color:root.uiPrimary;border.width:2
                                     Rectangle{anchors.fill:parent;anchors.margins:2;radius:1;border.color:"white";color:"transparent"}
                                 }
                                 from:0;to:1
                                 Accessible.name:quickEntry.descriptor.label
-                                property real lo:Number(quickEntry.descriptor.kind.min ?? 0)
-                                property real hi:Number(quickEntry.descriptor.kind.max ?? 1)
-                                property bool logarithmic:!!quickEntry.descriptor.logarithmic && lo>0
                                 property real current:Number(root.quickMenu.panel.values[quickEntry.descriptor.key])||0
-                                function actual(t) {
-                                    let v=logarithmic?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
-                                    return quickEntry.descriptor.integer?Math.round(v):v
-                                }
-                                function normalized(v) {
-                                    return hi===lo?0:logarithmic?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)
-                                }
+                                readonly property real displayPosition:pressed?normalized(actual(value)):position
+                                function actual(t){return root.sliderValue(quickEntry.descriptor,t)}
+                                function normalized(v){return root.sliderFraction(quickEntry.descriptor,v)}
                                 value:normalized(current)
                                 function commitValue(){root.applyParameter(canvas.tool,quickEntry.descriptor.key,actual(value))}
                                 onMoved:root.queueParameter(canvas.tool,quickEntry.descriptor.key,actual(value))
@@ -1932,7 +1994,9 @@ ApplicationWindow {
                                         ToolGlyph {
                                             anchors.horizontalCenter:parent.horizontalCenter
                                             svg:toolTile.modelData.icon||""
-                                            ink:toolTile.selected?root.uiPrimary:root.uiOnSurface
+                                            colorSample:toolTile.modelData.icon_color_sample||""
+                                            sampleColorHex:colorSample?root.hex(root.toolColor(toolTile.modelData.id,root.colorRevision)):""
+                                            ink:colorSample?root.uiOnSurface:(toolTile.selected?root.uiPrimary:root.uiOnSurface)
                                         }
                                         Label {width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:toolTile.modelData.label;font.pixelSize:13;font.weight:toolTile.selected?Font.Medium:Font.Normal;color:root.uiOnSurface}
                                     }
@@ -1974,7 +2038,7 @@ ApplicationWindow {
         id:radialWheel
         objectName:"radialQuickSettings"
         parent:root.contentItem
-        width:Math.max(1,Math.min(Math.max(360,96+144*navigationDepth),root.width-16,root.safeHeight-16))
+        width:Math.max(1,Math.min(designDiameter,root.width-16,root.safeHeight-16))
         height:width
         padding:0
         modal:true;dim:false;focus:true;z:45
@@ -1999,7 +2063,7 @@ ApplicationWindow {
         property var lastPosition:null
         property var pendingBack:null
         property string highlighted:""
-        readonly property real boundarySlop:8*360/width
+        readonly property real boundarySlop:8/wheelScale
         Timer {
             id:backGrace
             interval:100
@@ -2007,11 +2071,17 @@ ApplicationWindow {
             onTriggered:radialWheel.confirmBack()
         }
         property real paletteStart:0
-        property real outerRadius:162
-        property real innerRadius:48
-        property real center:180
-        // One layout for the navigation glyph and its painted label.
-        // Coordinates are in the canonical 360-unit wheel.
+        readonly property real outerRadius:180
+        readonly property real innerRadius:48
+        readonly property real ringThickness:66
+        readonly property real navigationTarget:66
+        // Reserve stable space for the deepest ring before the gesture.
+        // Fit the whole wheel on compact displays, not individual rings.
+        readonly property real designDiameter:2*(Math.max(outerRadius,ringBoundary(navigationDepth))+8)
+        readonly property real wheelScale:width/designDiameter
+        readonly property real center:designDiameter/2
+        // One layout for the navigation glyph and its painted label, in
+        // logical design units shared by rendering and hit testing.
         function sectorTextBox(a,b,halfHeight,r1,r2){
             const ri=r1===undefined?innerRadius:r1,ro=r2===undefined?outerRadius:r2
             const t=((a+b)/2-90)*Math.PI/180,ux=Math.cos(t),uy=Math.sin(t)
@@ -2047,14 +2117,13 @@ ApplicationWindow {
             return depth
         }
         function angleDelta(a,b){return ((a-b+540)%360+360)%360-180}
-        function ringBoundary(depth){return innerRadius+(outerRadius-innerRadius)*depth/Math.max(1,navigationDepth)}
+        function ringBoundary(depth){return innerRadius+ringThickness*depth}
         function layoutRing(items,depth,parent){
             const ri=ringBoundary(depth),ro=ringBoundary(depth+1)
             const radius=(ri+ro)/2
             // Reserve enough tangential space for a comfortable target and
             // label; spread only the root over the whole circle by default.
-            const target=48*360/width
-            const step=parent?Math.min(360/items.length,Math.max(24,2*Math.asin(Math.min(1,target/(2*radius)))*180/Math.PI)):360/items.length
+            const step=parent?Math.min(360/items.length,Math.max(24,2*Math.asin(Math.min(1,navigationTarget/(2*radius)))*180/Math.PI)):360/items.length
             const origin=parent?parent.mid-items.length*step/2:0
             return items.map((node,index)=>({
                 node,index,depth,inner:ri,outer:ro,
@@ -2065,17 +2134,15 @@ ApplicationWindow {
         function navigationTextBox(entry){
             // Fit the icon and up to two label lines as one upright block.
             // Keep a gap even with a Qt font's full ascent and descent.
-            const halfHeight=23
-            let scale=Math.min(1,(entry.outer-entry.inner-6)/(2*halfHeight))
-            let box={x:center,y:center,halfWidth:0}
-            while(scale>=0.25){
-                box=sectorTextBox(entry.start,entry.end,halfHeight*scale,entry.inner,entry.outer)
-                if(box.halfWidth>=13*scale)break
-                scale*=0.85
-            }
-            return {x:box.x,y:box.y,halfWidth:box.halfWidth,scale,
-                    glyphCenter:box.y-12*scale,glyphSize:18*scale,
-                    firstBaseline:box.y+10*scale,lineStep:10*scale}
+            const box=sectorTextBox(entry.start,entry.end,23,entry.inner,entry.outer)
+            if(box.halfWidth>=10)
+                return {x:box.x,y:box.y,halfWidth:box.halfWidth,
+                        glyphCenter:box.y-13,glyphSize:20,firstBaseline:box.y+10,lineStep:10}
+            // If a densely populated ring has room for only the glyph,
+            // keep it centered and intact instead of shrinking the tool.
+            const icon=sectorTextBox(entry.start,entry.end,10,entry.inner,entry.outer)
+            return {x:icon.x,y:icon.y,halfWidth:0,glyphCenter:icon.y,
+                    glyphSize:icon.halfWidth>=10?20:0,firstBaseline:0,lineStep:10}
         }
         function containsTool(node){
             const members=children(node)
@@ -2172,7 +2239,7 @@ ApplicationWindow {
             activeSector=-1
             const at=root.contentItem.mapFromItem(null,position.x,position.y)
             x=Math.max(8,Math.min(root.width-width-8,at.x-width/2))
-            y=Math.max(root.safeMargin,Math.min(root.height-root.safeBottomMargin-height,at.y-height/2))
+            y=Math.max(root.safeMargin+8,Math.min(root.height-root.safeBottomMargin-height-8,at.y-height/2))
             open()
             wheelPaint.requestPaint()
             return true
@@ -2182,23 +2249,17 @@ ApplicationWindow {
                 const index=root.choiceIndex(parameter,panel.values[parameter.key])
                 return (Math.max(0,index)+1)/parameter.kind.choices.length
             }
-            const lo=parameter.kind.min,hi=parameter.kind.max
-            const v=Number(panel.values[parameter.key])
-            const n=parameter.logarithmic&&lo>0?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)
-            return Math.max(0,Math.min(1,n))
+            return root.sliderFraction(parameter,panel.values[parameter.key])
         }
         function chooseNumber(index,radius){
             if(index<0||index>=sectors.length)return
-            const p=sectors[index].parameter,lo=p.kind.min,hi=p.kind.max
+            const p=sectors[index].parameter
             const f=Math.max(0,Math.min(1,(radius-innerRadius)/(outerRadius-innerRadius)))
             let value
             if(p.kind.type==="choice"){
                 const choices=p.kind.choices
                 value=choices[Math.min(choices.length-1,Math.floor(f*choices.length))][1]
-            }else{
-                value=p.logarithmic&&lo>0?lo*Math.pow(hi/lo,f):lo+(hi-lo)*f
-                if(p.integer)value=Math.round(value)
-            }
+            }else value=root.sliderValue(p,f)
             if(JSON.stringify(value)===JSON.stringify(panel.values[p.key]))return
             const values=Object.assign({},panel.values)
             values[p.key]=value
@@ -2210,7 +2271,7 @@ ApplicationWindow {
             return {x,y,r:Math.hypot(x,y),angle:(Math.atan2(y,x)*180/Math.PI+450)%360}
         }
         function positionAt(px,py){
-            return polarPosition(px*360/width-center,py*360/height-center)
+            return polarPosition(px/wheelScale-center,py/wheelScale-center)
         }
         function startAt(px,py){
             const pos=positionAt(px,py)
@@ -2285,8 +2346,9 @@ ApplicationWindow {
                 onHeightChanged:requestPaint()
                 onPaint:{
                     const ctx=getContext("2d");ctx.reset()
-                    ctx.scale(width/360,height/360)
-                    const c=180,inner=radialWheel.innerRadius,outer=radialWheel.outerRadius
+                    ctx.clearRect(0,0,width,height)
+                    ctx.scale(radialWheel.wheelScale,radialWheel.wheelScale)
+                    const c=radialWheel.center,inner=radialWheel.innerRadius,outer=radialWheel.outerRadius
                     const radians=a=>(a-90)*Math.PI/180
                     function wedge(a,b,r1,r2,fill,stroke){
                         if(r2<=r1||b<=a)return
@@ -2307,8 +2369,7 @@ ApplicationWindow {
                     function sectorLabel(a,b,title,value,withIcon,entry){
                         const hasValue=value!==undefined
                         const box=entry?radialWheel.navigationTextBox(entry):radialWheel.sectorTextBox(a,b,hasValue?18:12)
-                        const scale=entry?box.scale:1
-                        if(box.halfWidth<3||scale<0.25)return
+                        if(box.halfWidth<3)return
                         const x=box.x,y=box.y,maxWidth=2*box.halfWidth-2
                         ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="white"
                         function elide(s){
@@ -2316,7 +2377,7 @@ ApplicationWindow {
                             while(s.length&&ctx.measureText(s+"…").width>maxWidth)s=s.slice(0,-1)
                             return ctx.measureText(s+"…").width<=maxWidth?s+"…":""
                         }
-                        ctx.font=10*scale+"px sans-serif"
+                        ctx.font="10px sans-serif"
                         title=String(title)
                         let lines=[title]
                         if(ctx.measureText(title).width>maxWidth){
@@ -2337,8 +2398,6 @@ ApplicationWindow {
                             ctx.fillText(elide(String(value)),x,y+(lines.length===2?12:7))
                         }
                     }
-                    ctx.beginPath();ctx.arc(c,c,169,0,2*Math.PI);ctx.fillStyle="#222831";ctx.fill()
-                    ctx.strokeStyle="#525c68";ctx.stroke()
                     const sectors=radialWheel.sectors
                     const swatches=radialWheel.swatches
                     const accent=root.uiFocus
@@ -2351,8 +2410,6 @@ ApplicationWindow {
                             wedge(entry.start+1,entry.end-1,entry.inner,entry.outer,selected||expanded||hot?accent:"#37414d",expanded?"white":null)
                             sectorLabel(entry.start,entry.end,entry.node.label,undefined,true,entry)
                         }
-                        ctx.beginPath();ctx.arc(c,c,inner-4,0,2*Math.PI);ctx.fillStyle="#faf9f4";ctx.fill()
-                        label(0,0,"Tools",13,"#303842")
                         return
                     }
                     for(let i=0;i<sectors.length;i++){
@@ -2390,7 +2447,7 @@ ApplicationWindow {
             PreviewTrack {
                 id:radialPreview
                 anchors.centerIn:parent
-                width:parent.width*76/360;height:parent.height*40/360
+                width:76*radialWheel.wheelScale;height:40*radialWheel.wheelScale
                 sample:true;sampleHeight:Math.round(height)
                 toolId:radialWheel.toolId;values:radialWheel.panel.values||({})
                 visible:radialWheel.page===0
@@ -2400,19 +2457,27 @@ ApplicationWindow {
                 anchors.centerIn:parent
                 visible:radialWheel.page===0&&!radialPreview.renderedPreview
                 svg:radialWheel.toolDescriptor.icon||""
+                colorSample:radialWheel.toolDescriptor.icon_color_sample||""
+                sampleColorHex:colorSample?root.hex(root.toolColor(radialWheel.toolId,root.colorRevision)):""
                 ink:"#303842"
-                width:28;height:28
+                width:28*radialWheel.wheelScale;height:width
             }
             Repeater {
                 model:radialWheel.navigationItems
                 delegate:ToolGlyph{
                     required property var modelData
                     readonly property var labelBox:radialWheel.navigationTextBox(modelData)
-                    visible:labelBox.scale>=0.25&&labelBox.halfWidth>=10*labelBox.scale
-                    width:parent.width*labelBox.glyphSize/360;height:width
-                    x:labelBox.x*parent.width/360-width/2
-                    y:labelBox.glyphCenter*parent.height/360-height/2
+                    visible:labelBox.glyphSize>0
+                    width:radialWheel.wheelScale*labelBox.glyphSize;height:width
+                    x:labelBox.x*radialWheel.wheelScale-width/2
+                    y:labelBox.glyphCenter*radialWheel.wheelScale-height/2
+                    readonly property var toolDescriptor:canvas.tools.find(t=>t.id===modelData.node.id)||({})
+                    objectName:"radialGlyph-"+modelData.node.id
                     svg:modelData.node.icon||""
+                    colorSample:toolDescriptor.icon_color_sample||""
+                    sampleColorHex:colorSample?root.hex(root.toolColor(toolDescriptor.id,root.colorRevision)):""
+                    sampleBackdrop:radialWheel.containsTool(modelData.node)||radialWheel.branch.some(e=>e.key===modelData.key)||
+                        radialWheel.highlighted===modelData.key?root.uiFocus:"#37414d"
                     ink:"white"
                 }
             }
@@ -2451,10 +2516,7 @@ ApplicationWindow {
         title: parameter.label || "Quick setting"
         standardButtons: Dialog.Close
         // Unsubmitted numeric text is a draft; slider changes apply live.
-        onOpened: if(kind.type==="number"){
-            quickValue.text=formatNumber(current)
-            quickSlider.value=quickSlider.fromValue(Number(current)||0)
-        }
+        onOpened: if(kind.type==="number")quickValue.text=formatNumber(current)
         // Numeric sliders apply immediately; typed text still requires validation.
         onClosed: {advancedColor.close();paletteManager.close();if(fromSettings && settings.opened && !settings.dockMode)settings.contentItem.forceActiveFocus();else canvas.forceActiveFocus();fromSettings=false}
         background:Rectangle{radius:root.panelRadius;color:root.uiSurface;border.color:root.uiOutline}
@@ -2586,6 +2648,7 @@ ApplicationWindow {
             }
             Slider {
                 id: quickSlider
+                objectName:"quickParameterSlider"
                 visible: quickPopup.kind.type==="number"
                 Layout.fillWidth:true;Layout.preferredHeight:48
                 leftPadding:8;rightPadding:8
@@ -2594,10 +2657,10 @@ ApplicationWindow {
                     x:quickSlider.leftPadding+5;y:(quickSlider.height-height)/2
                     width:quickSlider.availableWidth-10;height:36
                     descriptor:quickPopup.parameter
-                    fraction:quickSlider.position
+                    fraction:quickSlider.displayPosition
                 }
                 handle:Rectangle {
-                    x:quickSlider.leftPadding+quickSlider.visualPosition*(quickSlider.availableWidth-width)
+                    x:quickSlider.leftPadding+(quickSlider.mirrored?1-quickSlider.displayPosition:quickSlider.displayPosition)*(quickSlider.availableWidth-width)
                     y:(quickSlider.height-height)/2
                     width:10;height:40;radius:3;color:"transparent"
                     border.color:root.uiPrimary;border.width:2
@@ -2606,15 +2669,9 @@ ApplicationWindow {
                 from: 0
                 to: 1
                 Accessible.name:quickPopup.parameter.label || "Value"
-                function toValue(t) {
-                    let lo=quickPopup.kind.min ?? 0, hi=quickPopup.kind.max ?? 1
-                    let v=quickPopup.parameter.logarithmic && lo>0 ? lo*Math.pow(hi/lo,t) : lo+(hi-lo)*t
-                    return quickPopup.parameter.integer ? Math.round(v) : v
-                }
-                function fromValue(v) {
-                    let lo=quickPopup.kind.min ?? 0, hi=quickPopup.kind.max ?? 1
-                    return hi===lo ? 0 : quickPopup.parameter.logarithmic && lo>0 ? Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo) : (v-lo)/(hi-lo)
-                }
+                readonly property real displayPosition:pressed?fromValue(toValue(value)):position
+                function toValue(t){return root.sliderValue(quickPopup.parameter,t)}
+                function fromValue(v){return root.sliderFraction(quickPopup.parameter,v)}
                 value: fromValue(Number(quickPopup.current)||0)
                 onMoved: {
                     let next=toValue(value)
@@ -3238,6 +3295,8 @@ ApplicationWindow {
                 Layout.leftMargin:12
                 Layout.alignment:Qt.AlignVCenter
                 svg:settings.toolDescriptor.icon||""
+                colorSample:settings.toolDescriptor.icon_color_sample||""
+                sampleColorHex:colorSample?root.hex(root.toolColor(settings.toolId,root.colorRevision)):""
                 visible:svg.length>0
             }
             Label {
@@ -3390,6 +3449,7 @@ ApplicationWindow {
                             Layout.preferredHeight:64
                             showVariantLabel:true
                             glyph:modelData.icon||"";label:modelData.label||""
+                            glyphColorSample:modelData.icon_color_sample||""
                             checked:settings.toolId===modelData.id
                             toolColor:root.toolColor(modelData.id,root.colorRevision)
                             onClicked:{
@@ -3593,10 +3653,10 @@ ApplicationWindow {
                                     x:numeric.leftPadding+5;y:(numeric.height-height)/2
                                     width:numeric.availableWidth-10;height:36
                                     descriptor:parameter.modelData
-                                    fraction:numeric.position
+                                    fraction:numeric.displayPosition
                                 }
                                 handle:Rectangle {
-                                    x:numeric.leftPadding+numeric.visualPosition*(numeric.availableWidth-width)
+                                    x:numeric.leftPadding+(numeric.mirrored?1-numeric.displayPosition:numeric.displayPosition)*(numeric.availableWidth-width)
                                     y:(numeric.height-height)/2
                                     width:10;height:40;radius:3;color:"transparent"
                                     border.color:root.uiPrimary;border.width:2
@@ -3606,14 +3666,9 @@ ApplicationWindow {
                                 Accessible.name:parameter.modelData.label
                                 property real lo:Number(parameter.kind.min ?? 0)
                                 property real hi:Number(parameter.kind.max ?? 1)
-                                property bool logarithmic:!!parameter.modelData.logarithmic && lo>0 && hi>lo
-                                function actual(t) {
-                                    let v=logarithmic?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
-                                    return parameter.modelData.integer?Math.round(v):v
-                                }
-                                function normalized(v) {
-                                    return hi<=lo?0:Math.max(0,Math.min(1,logarithmic?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)))
-                                }
+                                readonly property real displayPosition:pressed?normalized(actual(value)):position
+                                function actual(t){return root.sliderValue(parameter.modelData,t)}
+                                function normalized(v){return root.sliderFraction(parameter.modelData,v)}
                                 from:0;to:1
                                 enabled:hi>lo
                                 value:normalized(Number(parameter.value)||0)
