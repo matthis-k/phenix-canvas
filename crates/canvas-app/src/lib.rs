@@ -1,6 +1,6 @@
 //! Shared application composition root and C ABI. The platform frontend consumes only
 //! gesture descriptors and render primitives; object behavior stays in plugins.
-use canvas_core::{Document, Editor, Object, PathCommand, PointerSample, Primitive, Result, Scene, Transform};
+use canvas_core::{Document, Editor, NamedPalette, Object, PathCommand, PointerSample, Primitive, Result, Scene, Transform};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap,BTreeSet};
 use std::{ffi::{c_char, CStr, CString}, path::PathBuf, panic::{catch_unwind, AssertUnwindSafe}, sync::Mutex};
@@ -11,6 +11,7 @@ struct Session {
     dirty: bool,
     published:BTreeMap<u64,Object>,
     published_revision:Option<u64>,
+    published_palette:NamedPalette,
     published_order:Vec<u64>,
     published_live:Vec<u64>,
     live:Option<LivePreview>,
@@ -26,7 +27,7 @@ impl Session {
         Ok(Self {
             editor: Editor::new(document, contributions)?,
             dirty: !file.exists(),
-            published:BTreeMap::new(),published_revision:None,published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,
+            published:BTreeMap::new(),published_revision:None,published_palette:NamedPalette::default(),published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,
             file,
         })
     }
@@ -61,16 +62,24 @@ impl Session {
             // A contiguous revision can consume the authoritative changes.
             // A skipped revision/reset still compares the retained snapshot.
             let changes=self.editor.last_changes().filter(|c|!reset&&!c.layers_changed&&Some(c.from_revision)==self.published_revision&&c.to_revision==revision);
+            let palette=self.editor.document().named_palette();
+            let contributions=self.editor.contributions();
+            let palette_changed=!self.published_palette.same_slots(palette);
+            let resolved_paint_changed=|o:&Object|{
+                if !palette_changed{return false;}
+                let color=|p|contributions.resolved_named_color(o,p).map(|p|p.color);
+                color(&self.published_palette)!=color(palette)
+            };
             let changed:BTreeSet<_>=if let Some(c)=changes{
                 let ids=c.render_ids();
-                visible.iter().filter(|o|ids.contains(&o.id)||self.published.get(&o.id).is_none_or(|p|p.layer!=o.layer)).map(|o|o.id).collect()
+                visible.iter().filter(|o|ids.contains(&o.id)||self.published.get(&o.id).is_none_or(|p|p.layer!=o.layer)||resolved_paint_changed(o)).map(|o|o.id).collect()
             }else{
-                visible.iter().filter(|o|self.published.get(&o.id).is_none_or(|p|!p.same_render(o)||p.layer!=o.layer)).map(|o|o.id).collect()
+                visible.iter().filter(|o|self.published.get(&o.id).is_none_or(|p|!p.same_render(o)||p.layer!=o.layer)||resolved_paint_changed(o)).map(|o|o.id).collect()
             };
             let mut portable=changed.clone();
             if self.contact_rendering&&buffer.is_some(){
                 for o in visible.iter().filter(|o|changed.contains(&o.id)){
-                    if let Some(mesh)=self.editor.contributions().contact_segments(o)?{
+                    if let Some(mesh)=contributions.contact_segments(o,palette)?{
                         portable.remove(&o.id);contacts.push((o.transform,mesh,Some(o.id)));
                     }
                 }
@@ -82,6 +91,7 @@ impl Session {
             let visible_ids:BTreeSet<_>=order.iter().copied().collect();
             self.published.retain(|id,_|visible_ids.contains(id));
             self.published.extend(visible.into_iter().filter(|o|changed.contains(&o.id)).map(|o|(o.id,o.clone())));
+            self.published_palette=palette.clone();
             self.published_order=order;
             self.published_live=live.into_iter().collect();
         }
@@ -1278,3 +1288,6 @@ mod reference_preview_regression {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod palette_tests;

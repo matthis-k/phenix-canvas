@@ -91,7 +91,7 @@ pub(super) fn split(ink:&Ink,transform:Transform,sweep:&[Point],radius:f64)->Opt
         if !current.is_empty(){
             // Clone only brush metadata, never the entire original stroke
             // for every emitted fragment.
-            let piece=Ink{samples:std::mem::take(current),width:ink.width,smoothing:ink.smoothing,color:ink.color,opacity:ink.opacity,
+            let piece=Ink{samples:std::mem::take(current),width:ink.width,smoothing:ink.smoothing,color:ink.color,color_slot:ink.color_slot.clone(),opacity:ink.opacity,
                 pressure:ink.pressure,pressure_opacity:ink.pressure_opacity,uniform_coverage:ink.uniform_coverage,
                 pressure_range:ink.pressure_range,flow:ink.flow,texture:ink.texture};
             result.push(piece);
@@ -143,7 +143,7 @@ mod tests{
     }
     #[test]fn split_preserves_prefix_and_metadata_after_late_cut(){
         let samples:Vec<_>=(0..=1000).map(|i|Sample::new(Point::new(i as f64,0.),0.6)).collect();
-        let ink=Ink{samples,width:2.,smoothing:0.75,color:[25,40,55],opacity:0.8,pressure:false,pressure_opacity:0.,uniform_coverage:false,pressure_range:[0.,1.],flow:0.7,texture:None};
+        let ink=Ink{samples,width:2.,smoothing:0.75,color:[25,40,55],color_slot:Some("Ink".into()),opacity:0.8,pressure:false,pressure_opacity:0.,uniform_coverage:false,pressure_range:[0.,1.],flow:0.7,texture:None};
         let transform=Transform::default();
         assert!(split(&ink,transform,&[Point::new(950.,100.)],3.).is_none());
         let result=split(&ink,transform,&[Point::new(950.,-10.),Point::new(950.,10.)],3.5).unwrap();
@@ -152,6 +152,7 @@ mod tests{
         assert!((result[0].samples.last().unwrap().position.x-945.5).abs()<1e-9);
         assert!((result[1].samples[0].position.x-954.5).abs()<1e-9);
         assert_eq!(result[0].color,ink.color);
+        assert!(result.iter().all(|piece|piece.color_slot==ink.color_slot));
         assert_eq!(result[1].flow,ink.flow);
         assert_eq!(result[1].samples.last(),ink.samples.last());
     }
