@@ -14,11 +14,12 @@
 #include <QJniEnvironment>
 namespace {
 QPointer<CanvasItem> androidHoverCanvas;
-void JNICALL nativeHoverButton(JNIEnv *,jclass,jfloat x,jfloat y){
+void JNICALL nativeBarrelState(JNIEnv *,jclass,jfloat x,jfloat y,jboolean down,jboolean contact,jboolean reset){
     // Activity callbacks run on Android's UI thread, not Qt's GUI thread.
+    // Forward normalized state, not a platform-specific menu decision.
     if(auto *app=QCoreApplication::instance()){
-        QMetaObject::invokeMethod(app,[x,y]{
-            if(androidHoverCanvas)androidHoverCanvas->requestRadialFromNativeGlobal({x,y});
+        QMetaObject::invokeMethod(app,[x,y,down,contact,reset]{
+            if(androidHoverCanvas)androidHoverCanvas->observeNativeBarrel({x,y},down,contact,reset);
         },Qt::QueuedConnection);
     }
 }
@@ -26,7 +27,8 @@ void installAndroidHoverBridge(CanvasItem *canvas){
     constexpr auto activity="dev/phenix/canvas/qtpreview/CanvasActivity";
     androidHoverCanvas=canvas;
     QJniEnvironment env;
-    if(env.registerNativeMethods(activity,{{"nativeHoverButton","(FF)V",reinterpret_cast<void*>(&nativeHoverButton)}})){
+    if(env.registerNativeMethods(activity,{{"nativeBarrelState","(FFZZZ)V",reinterpret_cast<void*>(&nativeBarrelState)}})){
+        canvas->setNativeBarrelBridge(true);
         QJniObject::callStaticMethod<void>(activity,"setHoverBridgeReady","(Z)V",jboolean(true));
     }else{
         qWarning("Android native stylus hover bridge registration failed");
