@@ -1,10 +1,23 @@
 //! Optional free-form adapter. Plugins own stroke semantics and rendering.
 use super::*;
 
-/// Document-space pressure samples, independent of the platform and brush.
+const INTERACTION_INPUT_BUDGET:usize=20_000;
+const GUIDED_INPUT_BUDGET:usize=20_000;
+const GUIDED_OUTPUT_BUDGET:usize=20_000;
+// Bound freehand work without imposing the lasso and guide subdivision
+// budget on a stroke that stores and renders its full input.
+const FREEHAND_SAMPLE_BUDGET:usize=64*1024;
+
+/// Document-space pressure samples for a bounded, general interaction.
 pub fn document_samples(samples:&[PointerSample],view:Viewport)->Result<Vec<PointerSample>>{
-    if samples.is_empty()||samples.len()>20000{return Err("invalid stroke sample count".into());}
-    let mut result=Vec::with_capacity(samples.len());
+    normalize_samples(samples,view,INTERACTION_INPUT_BUDGET,"invalid stroke sample count")
+}
+
+fn normalize_samples(samples:&[PointerSample],view:Viewport,budget:usize,budget_error:&'static str)->Result<Vec<PointerSample>>{
+    if samples.is_empty(){return Err("invalid stroke sample count".into());}
+    if samples.len()>budget{return Err(budget_error.into());}
+    let mut result=Vec::new();
+    result.try_reserve_exact(samples.len())?;
     let origin=samples[0].time_ms;let mut previous:Option<PointerSample>=None;
     for sample in samples{
         sample.validate()?;
@@ -158,7 +171,7 @@ fn append_curve_interval(guide:&CurveGuide<'_>,a:(f64,PointerSample),b:(f64,Poin
     }else{
         // Never silently omit the remainder or join distant points when
         // the bounded stroke budget is exceeded.
-        if out.len()>=20000{return Err("guided stroke exceeds sample budget".into());}
+        if out.len()>=GUIDED_OUTPUT_BUDGET{return Err("guided stroke exceeds sample budget".into());}
         out.push(b.1);
     }
     Ok(())
@@ -240,11 +253,13 @@ fn trace(guide:&CurveGuide<'_>,samples:&[PointerSample],view:Viewport,reversible
 impl<B:Brush> BrushTool<B>{
     fn prepare(&self,raw:&[PointerSample],ctx:&ToolRead<'_>)->Result<(Option<(Vec<PointerSample>,Value)>,Presentation,MeasurementFormat)>{
         let mut settings=resolve_parameters(&self.parameters(ctx.profile),ctx.settings)?;
-        let mut samples=document_samples(raw,ctx.view)?;let mut details=Presentation::default();
+        let mut samples=normalize_samples(raw,ctx.view,FREEHAND_SAMPLE_BUDGET,"freehand stroke exceeds sample budget")?;
+        let mut details=Presentation::default();
         let radians=settings["angle_radians"].as_bool().unwrap_or(false);
         let mut format=ctx.document.measurement().format(ctx.document.measurement().units_per_mm,radians);
         if settings["follow_guides"].as_bool().unwrap_or(false){
             if let Some(guide)=ctx.nearest_curve(samples[0].position,20./ctx.view.scale)?{
+                if raw.len()>GUIDED_INPUT_BUDGET{return Err("guided stroke exceeds input sample budget".into());}
                 let reversible=settings["reversible_guides"].as_bool().unwrap_or(true);
                 let moved=samples.len()>1;
                 let origin=guide.project(samples[0].position).ok_or("curve projection failed")?.point;
