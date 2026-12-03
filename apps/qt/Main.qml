@@ -2063,17 +2063,19 @@ ApplicationWindow {
             }))
         }
         function navigationTextBox(entry){
-            // A third ring is only 38 canonical units thick. A fixed
-            // 40-unit block makes its glyph and label disappear entirely.
-            // Fit both as one scaled block; never change the hit geometry.
-            let scale=Math.min(1,(entry.outer-entry.inner-6)/42)
+            // Fit the icon and up to two label lines as one upright block.
+            // Keep a gap even with a Qt font's full ascent and descent.
+            const halfHeight=23
+            let scale=Math.min(1,(entry.outer-entry.inner-6)/(2*halfHeight))
             let box={x:center,y:center,halfWidth:0}
             while(scale>=0.25){
-                box=sectorTextBox(entry.start,entry.end,21*scale,entry.inner,entry.outer)
+                box=sectorTextBox(entry.start,entry.end,halfHeight*scale,entry.inner,entry.outer)
                 if(box.halfWidth>=13*scale)break
                 scale*=0.85
             }
-            return {x:box.x,y:box.y,halfWidth:box.halfWidth,scale}
+            return {x:box.x,y:box.y,halfWidth:box.halfWidth,scale,
+                    glyphCenter:box.y-12*scale,glyphSize:18*scale,
+                    firstBaseline:box.y+10*scale,lineStep:10*scale}
         }
         function containsTool(node){
             const members=children(node)
@@ -2326,8 +2328,10 @@ ApplicationWindow {
                                 if(width<score){score=width;lines=[first,second]}
                             }
                         }
-                        const startY=withIcon?y+4*scale:y-(lines.length-1)*6-(hasValue?6:0)
-                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*12*scale)
+                        if(withIcon)ctx.textBaseline="alphabetic"
+                        const startY=withIcon?box.firstBaseline:y-(lines.length-1)*6-(hasValue?6:0)
+                        const lineStep=withIcon?box.lineStep:12
+                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*lineStep)
                         if(hasValue){
                             ctx.font="11px sans-serif"
                             ctx.fillText(elide(String(value)),x,y+(lines.length===2?12:7))
@@ -2405,9 +2409,9 @@ ApplicationWindow {
                     required property var modelData
                     readonly property var labelBox:radialWheel.navigationTextBox(modelData)
                     visible:labelBox.scale>=0.25&&labelBox.halfWidth>=10*labelBox.scale
-                    width:parent.width*20/360*labelBox.scale;height:width
+                    width:parent.width*labelBox.glyphSize/360;height:width
                     x:labelBox.x*parent.width/360-width/2
-                    y:(labelBox.y-11*labelBox.scale)*parent.height/360-height/2
+                    y:labelBox.glyphCenter*parent.height/360-height/2
                     svg:modelData.node.icon||""
                     ink:"white"
                 }
