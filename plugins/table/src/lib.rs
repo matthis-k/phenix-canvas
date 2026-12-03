@@ -337,7 +337,7 @@ fn bounds(a:Point,b:Point)->(Point,f64,f64){(Point::new(a.x.min(b.x),a.y.min(b.y
 impl Tool for TableTool{
     fn id(&self)->&'static str{TOOL}
     fn label(&self)->&'static str{"Table"}
-    fn icon(&self)->Option<&'static str>{Some("M 3 4 L 21 4 L 21 20 L 3 20 Z M 3 10 L 21 10 M 3 15 L 21 15 M 12 4 L 12 20")}
+    fn icon(&self)->Option<&'static str>{Some("M 5.5 4.5 H 18.5 Q 20 4.5 20 6 V 18 Q 20 19.5 18.5 19.5 H 5.5 Q 4 19.5 4 18 V 6 Q 4 4.5 5.5 4.5 Z M 4 9.5 H 20 M 4 14.5 H 20 M 12 4.5 V 19.5")}
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}
     fn scenario_methods(&self)->Result<Vec<ScenarioMethod>>{
         Ok(["create","select-cell","move","alignment-range","row-column-header","resize-control"].into_iter().map(ScenarioMethod::pointer).collect())

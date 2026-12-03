@@ -503,6 +503,29 @@ ApplicationWindow {
         advancedColor.saturation=hi===0?0:delta/hi
         advancedColor.brightness=hi
     }
+    // Shared application chrome; tool and mode glyphs stay plugin-owned.
+    QtObject {
+        id:glyphs
+        readonly property string folder:"M 4 5 H 9 L 11 7 H 20 Q 21 7 21 8 V 18 Q 21 19 20 19 H 4 Q 3 19 3 18 V 6 Q 3 5 4 5 Z"
+        readonly property string allTools:"M 5 4 H 9 Q 10 4 10 5 V 9 Q 10 10 9 10 H 5 Q 4 10 4 9 V 5 Q 4 4 5 4 Z M 15 4 H 19 Q 20 4 20 5 V 9 Q 20 10 19 10 H 15 Q 14 10 14 9 V 5 Q 14 4 15 4 Z M 5 14 H 9 Q 10 14 10 15 V 19 Q 10 20 9 20 H 5 Q 4 20 4 19 V 15 Q 4 14 5 14 Z M 15 14 H 19 Q 20 14 20 15 V 19 Q 20 20 19 20 H 15 Q 14 20 14 19 V 15 Q 14 14 15 14 Z"
+        readonly property string panHand:"M 8 13.5 V 6 A 1.5 1.5 0 0 1 11 6 V 10 M 11 10 V 4.5 A 1.5 1.5 0 0 1 14 4.5 V 10.5 V 6 A 1.5 1.5 0 0 1 17 6 V 11 V 8.5 A 1.5 1.5 0 0 1 20 8.5 V 14.5 C 20 18.5 17 21 13.5 21 C 10.5 21 8.5 19.5 6.5 17 L 4 14 A 1.5 1.5 0 0 1 6.1 11.9 L 8 13.5"
+        readonly property string undo:"M 9 5 L 4 10 L 9 15 M 4 10 H 14 Q 20 10 20 16 V 18"
+        readonly property string redo:"M 15 5 L 20 10 L 15 15 M 20 10 H 10 Q 4 10 4 16 V 18"
+        readonly property string smallDown:"M 7.5 10 L 12 14.5 L 16.5 10"
+        readonly property string check:"M 5.5 12 L 10 16.5 L 19 7.5"
+        readonly property string chevronLeft:"M 14.5 6.5 L 9 12 L 14.5 17.5"
+        readonly property string chevronRight:"M 9.5 6.5 L 15 12 L 9.5 17.5"
+        readonly property string chevronUp:"M 6.5 14.5 L 12 9 L 17.5 14.5"
+        readonly property string close:"M 6.5 6.5 L 17.5 17.5 M 17.5 6.5 L 6.5 17.5"
+        readonly property string pushPin:"M 8 4 H 16 M 9 4 V 10 L 6.5 13 V 14.5 H 17.5 V 13 L 15 10 V 4 M 12 14.5 V 20.5"
+        readonly property string addSmall:"M 12 5.5 V 18.5 M 5.5 12 H 18.5"
+        readonly property string adjustments:"M 4 6 H 9 M 13 6 H 20 M 11 4 V 8 M 4 12 H 14 M 18 12 H 20 M 16 10 V 14 M 4 18 H 7 M 11 18 H 20 M 9 16 V 20"
+        readonly property string arrowRight:"M 4.5 12 H 19.5 M 14 6.5 L 19.5 12 L 14 17.5"
+        readonly property string add:"M 12 4.5 V 19.5 M 4.5 12 H 19.5"
+        readonly property string chevronDown:"M 6.5 9.5 L 12 15 L 17.5 9.5"
+        readonly property string arrowUp:"M 12 19.5 V 4.5 M 6.5 10 L 12 4.5 L 17.5 10"
+        readonly property string arrowDown:"M 12 4.5 V 19.5 M 6.5 14 L 12 19.5 L 17.5 14"
+    }
     component ToolGlyph: Shape {
         id: glyphShape
         property string svg: ""
@@ -527,12 +550,13 @@ ApplicationWindow {
         // No low-DPI texture or full-window multisampling is needed.
         preferredRendererType:Shape.CurveRenderer
         antialiasing:true
-        // Layered glyphs share the same 24-unit viewbox, including in
-        // small radial sectors. Leave legacy outline placement unchanged.
-        transform:Scale {
-            xScale:glyphShape.colorSample.length>0?glyphShape.width/24:1
-            yScale:glyphShape.colorSample.length>0?glyphShape.height/24:1
-        }
+        // A 24-unit optical grid for every glyph, not only colored
+        // brushes. Keep square geometry centered in non-square slots.
+        readonly property real glyphExtent:Math.min(width,height)
+        transform:[
+            Scale{xScale:glyphShape.glyphExtent/24;yScale:xScale},
+            Translate{x:(glyphShape.width-glyphShape.glyphExtent)/2;y:(glyphShape.height-glyphShape.glyphExtent)/2}
+        ]
         ShapePath {
             // Keep the fill equal to the selected color; add only a fine
             // neutral keyline when it would disappear into the backdrop.
@@ -1182,14 +1206,14 @@ ApplicationWindow {
                 IconButton {
                     visible: true
                     label: "Notebooks and actions"
-                    glyph: "M 2 6 L 9 6 L 12 9 L 22 9 L 22 20 L 2 20 Z"
+                    glyph: glyphs.folder
                     onClicked: fileMenu.open()
                 }
                 IconButton {
                     visible: true
                     objectName: "allToolsButton"
                     label: "All tools"
-                    glyph: "M 3 3 L 10 3 L 10 10 L 3 10 Z M 14 3 L 21 3 L 21 10 L 14 10 Z M 3 14 L 10 14 L 10 21 L 3 21 Z M 14 14 L 21 14 L 21 21 L 14 21 Z"
+                    glyph: glyphs.allTools
                     onClicked: root.openLibrary()
                 }
                 ScrollView {
@@ -1245,12 +1269,12 @@ ApplicationWindow {
                 }
                 IconButton {
                     visible:true;objectName:"fingerDrawButton";checkable:true;checked:canvas.fingerDraw
-                    glyph:"M 7 12 L 7 5 C 7 3 10 3 10 5 L 10 10 L 10 3 C 10 1 13 1 13 3 L 13 10 L 13 4 C 13 2 16 2 16 4 L 16 11 L 16 7 C 16 5 19 5 19 7 L 19 15 C 19 21 15 22 12 22 C 8 22 6 19 4 16 L 2 13 C 1 11 3 9 5 10 Z"
+                    glyph:glyphs.panHand
                     label:"Finger drawing";Accessible.role:Accessible.CheckBox
                     onClicked:{canvas.fingerDraw=checked;canvas.forceActiveFocus()}
                 }
-                IconButton {visible:root.width>=400;label:"Undo";glyph:"M 9 5 L 3 11 L 9 17 M 3 11 L 14 11 C 19 11 21 14 21 19";onClicked:{canvas.undo();canvas.forceActiveFocus()}}
-                IconButton {visible:root.width>=400;label:"Redo";glyph:"M 15 5 L 21 11 L 15 17 M 21 11 L 10 11 C 5 11 3 14 3 19";onClicked:{canvas.redo();canvas.forceActiveFocus()}}
+                IconButton {visible:root.width>=400;label:"Undo";glyph:glyphs.undo;onClicked:{canvas.undo();canvas.forceActiveFocus()}}
+                IconButton {visible:root.width>=400;label:"Redo";glyph:glyphs.redo;onClicked:{canvas.redo();canvas.forceActiveFocus()}}
 
             }
             ScrollView {
@@ -1463,7 +1487,7 @@ ApplicationWindow {
                                     ToolGlyph {svg: quickDockButton.modelData.icon || ""; visible: quickDockButton.modelData.kind.type!=="color" && !quickEntry.direct && !root.sideDock}
                                     Rectangle {visible: quickDockButton.modelData.kind.type==="color";width:26;height:26;radius:13;border.color:"#bcc5cf";color:root.rgb(root.quickMenu.panel.values[quickDockButton.modelData.key])}
                                     Label {anchors.verticalCenter:parent.verticalCenter;visible:quickDockButton.modelData.kind.type!=="color";width:root.sideDock?root.touchTarget-8:Math.max(24,quickDockButton.implicitWidth-36);horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:(!quickEntry.direct&&quickDockButton.modelData.kind.type==="number"?quickDockButton.modelData.label+"\n":"")+root.quickLabel(quickDockButton.modelData,quickEntry.direct&&directSlider.pressed?directSlider.actual(directSlider.value):undefined);font.pixelSize:quickEntry.direct?12:10;color:root.uiOnSurface}
-                                    ToolGlyph {visible:quickDockButton.modelData.kind.type==="color" && !root.sideDock;svg:"M 7 10 L 12 15 L 17 10"}
+                                    ToolGlyph {visible:quickDockButton.modelData.kind.type==="color" && !root.sideDock;svg:glyphs.smallDown}
                                 }
                                 ChoiceGlyph {
                                     anchors.centerIn:parent
@@ -1623,7 +1647,7 @@ ApplicationWindow {
                                     contentItem:Item {
                                         ToolGlyph {
                                             anchors.centerIn:parent;visible:railSwatch.selected
-                                            svg:"M 6 12 L 10 16 L 18 8"
+                                            svg:glyphs.check
                                             ink:Number(railSwatch.modelData[1][0])+Number(railSwatch.modelData[1][1])+Number(railSwatch.modelData[1][2])>480?"#182433":"white"
                                         }
                                     }
@@ -1642,7 +1666,7 @@ ApplicationWindow {
                     label:"Expand tool settings"
                     Accessible.description:"Tap or swipe toward canvas to expand; swipe down to dismiss"
                     // A restrained edge indicator, with a full touch target.
-                    glyph:root.sideDock?(root.dockX>0.5?"M 15 6 L 9 12 L 15 18":"M 9 6 L 15 12 L 9 18"):"M 6 15 L 12 9 L 18 15"
+                    glyph:root.sideDock?(root.dockX>0.5?glyphs.chevronLeft:glyphs.chevronRight):glyphs.chevronUp
                     Layout.row:0
                     Layout.column:root.sideDock?0:1
                     Layout.alignment:root.sideDock?(root.dockX>0.5?Qt.AlignLeft:Qt.AlignRight):Qt.AlignVCenter
@@ -1799,7 +1823,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth:true
                 Label{text:"Tools";font.pixelSize:20;font.weight:Font.Medium;Layout.fillWidth:true}
-                IconButton{glyph:"M 6 6 L 18 18 M 18 6 L 6 18";label:"Close tools";onClicked:toolLibrary.close()}
+                IconButton{glyph:glyphs.close;label:"Close tools";onClicked:toolLibrary.close()}
             }
             RowLayout {
                 Layout.fillWidth:true
@@ -1814,7 +1838,7 @@ ApplicationWindow {
                 IconButton {
                     objectName:"clearToolSearch"
                     visible:toolLibrary.query.length>0
-                    glyph:"M 6 6 L 18 18 M 18 6 L 6 18"
+                    glyph:glyphs.close
                     label:"Clear search"
                     onClicked:{toolLibrary.query="";toolSearch.text=""}
                 }
@@ -1964,7 +1988,7 @@ ApplicationWindow {
                                 property bool pinned:root.pins.includes(toolTile.modelData.id)
                                 label:(pinned?"Unpin ":"Pin ")+toolTile.modelData.label
                                 checked:pinned
-                                glyph:pinned?"M 8 4 L 16 4 L 15 10 L 19 14 L 5 14 L 9 10 Z M 12 14 L 12 21":"M 12 5 L 12 19 M 5 12 L 19 12"
+                                glyph:pinned?glyphs.pushPin:glyphs.addSmall
                                 onClicked:root.togglePin(toolTile.modelData.id)
                             }
                         }
@@ -2492,7 +2516,7 @@ ApplicationWindow {
                 IconButton {
                     objectName:"managePalettesButton"
                     label:"Manage palettes"
-                    glyph:"M 3 6 L 21 6 M 3 12 L 21 12 M 3 18 L 21 18 M 8 3 L 8 9 M 16 9 L 16 15 M 10 15 L 10 21"
+                    glyph:glyphs.adjustments
                     onClicked:{paletteManager.anchorBox=root.popupRect(quickPopup);paletteManager.open()}
                 }
             }
@@ -2546,7 +2570,7 @@ ApplicationWindow {
                             ToolGlyph {
                                 visible:quickPopup.kind.type==="color" && presetButton.highlighted
                                 anchors.centerIn:parent
-                                svg:"M 6 12 L 10 16 L 18 8"
+                                svg:glyphs.check
                                 ink:visible&&(Number(presetButton.optionValue[0])+Number(presetButton.optionValue[1])+Number(presetButton.optionValue[2])>480)?"#182433":"white"
                             }
                         }
@@ -2800,8 +2824,22 @@ ApplicationWindow {
                 RowLayout {
                     visible:!!paletteManager.selected
                     Layout.fillWidth:true
-                    Button {text:"←";Layout.minimumWidth:48;Layout.preferredWidth:48;leftPadding:4;rightPadding:4;Accessible.name:"Move swatch earlier";enabled:paletteManager.selectedSwatch>0;onClicked:paletteManager.moveSwatch(-1)}
-                    Button {text:"→";Layout.minimumWidth:48;Layout.preferredWidth:48;leftPadding:4;rightPadding:4;Accessible.name:"Move swatch later";enabled:!!paletteManager.selected && paletteManager.selectedSwatch>=0 && paletteManager.selectedSwatch<paletteManager.selected.colors.length-1;onClicked:paletteManager.moveSwatch(1)}
+                    Button {
+                        Layout.minimumWidth:48;Layout.preferredWidth:48
+                        leftPadding:4;rightPadding:4
+                        contentItem:ToolGlyph{svg:glyphs.arrowRight;rotation:180}
+                        Accessible.name:"Move swatch earlier"
+                        enabled:paletteManager.selectedSwatch>0
+                        onClicked:paletteManager.moveSwatch(-1)
+                    }
+                    Button {
+                        Layout.minimumWidth:48;Layout.preferredWidth:48
+                        leftPadding:4;rightPadding:4
+                        contentItem:ToolGlyph{svg:glyphs.arrowRight}
+                        Accessible.name:"Move swatch later"
+                        enabled:!!paletteManager.selected && paletteManager.selectedSwatch>=0 && paletteManager.selectedSwatch<paletteManager.selected.colors.length-1
+                        onClicked:paletteManager.moveSwatch(1)
+                    }
                     Button {
                         objectName:"paletteRemoveSwatch"
                         Layout.fillWidth:true;Layout.minimumWidth:0;leftPadding:6;rightPadding:6
@@ -2883,7 +2921,7 @@ ApplicationWindow {
             RowLayout{
                 Layout.fillWidth:true
                 Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:root.rgb(quickPopup.current);border.color:"#c9ced4"}
-                ToolGlyph{svg:"M 4 12 L 20 12 M 14 6 L 20 12 L 14 18"}
+                ToolGlyph{svg:glyphs.arrowRight}
                 Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:advancedColor.selected;border.color:"#c9ced4"}
             }
             TextField{
@@ -3251,7 +3289,7 @@ ApplicationWindow {
             IconButton {
                 objectName:"inspectorPin"
                 visible:!!settings.toolDescriptor.id
-                glyph:root.pins.includes(settings.toolId)?"M 8 3 L 16 3 L 15 9 L 19 13 L 5 13 L 9 9 Z M 12 13 L 12 22":"M 12 4 L 12 20 M 4 12 L 20 12"
+                glyph:root.pins.includes(settings.toolId)?glyphs.pushPin:glyphs.add
                 label:root.pins.includes(settings.toolId)?"Unpin tool":"Pin tool"
                 onClicked:root.togglePin(settings.toolId)
             }
@@ -3260,7 +3298,7 @@ ApplicationWindow {
                 visible:settings.dockMode
                 label:"Collapse to quick settings"
                 Accessible.description:"Tap or swipe toward dock to collapse"
-                glyph:root.sideDock?(root.dockX>0.5?"M 9 6 L 15 12 L 9 18":"M 15 6 L 9 12 L 15 18"):"M 6 9 L 12 15 L 18 9"
+                glyph:root.sideDock?(root.dockX>0.5?glyphs.chevronRight:glyphs.chevronLeft):glyphs.chevronDown
                 implicitWidth:root.touchTarget;implicitHeight:root.touchTarget
                 focusPolicy:Qt.NoFocus
                 onClicked:root.toggleFullSettings()
@@ -3268,7 +3306,7 @@ ApplicationWindow {
             IconButton {
                 visible:!settings.dockMode
                 label:"Close settings"
-                glyph:"M 6 6 L 18 18 M 18 6 L 6 18"
+                glyph:glyphs.close
                 onClicked:settings.close()
             }
         }
@@ -3475,7 +3513,7 @@ ApplicationWindow {
                                 property real shownValue:numeric.pressed?numeric.actual(numeric.value):Number(parameter.value)||0
                                 text:parameter.modelData.percentage?Math.round(shownValue*100)+"%":String(Number(shownValue.toPrecision(3)))
                                 Accessible.name:parameter.modelData.label+" presets"
-                                contentItem:ToolGlyph{svg:"M 7 10 L 12 15 L 17 10";ink:root.uiOnSurface}
+                                contentItem:ToolGlyph{svg:glyphs.smallDown;ink:root.uiOnSurface}
                                 background:Rectangle{radius:8;color:fullValue.down?root.uiSelected:"#eff3f7"}
                                 onClicked:root.openParameter(settings.toolId,parameter.modelData,fullValue,true)
                             }
@@ -3513,7 +3551,7 @@ ApplicationWindow {
                             contentItem:RowLayout {
                                 ChoiceGlyph{visible:!!parameter.kind.icons;presentation:root.choiceIcon(parameter.modelData,parameter.value)}
                                 Label{Layout.fillWidth:true;elide:Text.ElideRight;text:fullChoice.text}
-                                ToolGlyph{svg:"M 7 10 L 12 15 L 17 10"}
+                                ToolGlyph{svg:glyphs.smallDown}
                             }
                             // The existing parameter popup excludes canvas input across its entire extent.
                             onClicked:root.openParameter(settings.toolId,parameter.modelData,fullChoice,true)
@@ -3692,7 +3730,7 @@ ApplicationWindow {
                                         ToolGlyph {
                                             anchors.centerIn:parent
                                             visible:fullSwatch.selected
-                                            svg:"M 6 12 L 10 16 L 18 8"
+                                            svg:glyphs.check
                                             ink:Number(fullSwatch.modelData[1][0])+Number(fullSwatch.modelData[1][1])+Number(fullSwatch.modelData[1][2])>480?"#182433":"white"
                                         }
                                     }
@@ -3702,7 +3740,7 @@ ApplicationWindow {
                             IconButton {
                                 id:fullPalette
                                 objectName:"full-palette-"+parameter.modelData.key
-                                glyph:"M 12 4 L 12 20 M 4 12 L 20 12"
+                                glyph:glyphs.add
                                 label:"More colors"
                                 focusPolicy:Qt.NoFocus
                                 implicitWidth:root.touchTarget;implicitHeight:root.touchTarget
@@ -3745,14 +3783,14 @@ ApplicationWindow {
                         RowLayout {
                             Layout.fillWidth: true
                             IconButton {
-                                glyph:"M 12 20 L 12 4 M 6 10 L 12 4 L 18 10"
+                                glyph:glyphs.arrowUp
                                 visible:!!settings.menuData.rows_panel.reorder
                                 enabled:row.index>0
                                 label:"Move up"
                                 onClicked: row.reorderTo(settings.menuData.rows_panel.rows[row.index-1])
                             }
                             IconButton {
-                                glyph:"M 12 4 L 12 20 M 6 14 L 12 20 L 18 14"
+                                glyph:glyphs.arrowDown
                                 visible:!!settings.menuData.rows_panel.reorder
                                 enabled:row.index+1<settings.menuData.rows_panel.rows.length
                                 label:"Move down"

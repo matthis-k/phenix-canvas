@@ -71,7 +71,7 @@ impl Construction for AngleType{
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{ANGLE_TOOL}
     fn label(&self)->&'static str{"Angle"}
-    fn icon(&self)->Option<&'static str>{Some("M 21 20 L 3 20 L 16 5 M 9 20 Q 10 15 7 15")}
+    fn icon(&self)->Option<&'static str>{Some("M 20.5 19.5 H 4 L 16 4.5 M 10.5 19.5 A 6.5 6.5 0 0 0 8.2 14.5")}
     fn capture_parameters(&self)->Vec<canvas_core::Parameter>{
         canvas_core::property_snap_parameters(vec![canvas_core::SnapProperty::angle(),canvas_core::SnapProperty::length()],"angle")
     }

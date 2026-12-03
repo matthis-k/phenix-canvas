@@ -31,7 +31,7 @@ impl Tool for Layers {
         }
         Ok(out)
     }
-    fn icon(&self)->Option<&'static str>{Some("M 2 8 L 12 2 L 22 8 L 12 14 Z M 2 12 L 12 18 L 22 12 M 2 16 L 12 22 L 22 16")}
+    fn icon(&self)->Option<&'static str>{Some("M 12 3 L 21 8 L 12 13 L 3 8 Z M 3 12 L 12 17 L 21 12 M 3 16 L 12 21 L 21 16")}
     fn has_menu(&self)->bool {true}
     fn row_panel(&self,ctx:&ToolRead<'_>)->Result<Option<RowPanel>>{
         let action=|label:&str,icon:&str,input:Value,enabled:bool,selected:bool|RowAction{label:label.into(),icon:icon.into(),input,enabled,selected,text:None,confirm:None};
@@ -39,19 +39,19 @@ impl Tool for Layers {
         let mut rows=vec![];
         for l in layers.iter().rev(){
             let id=l.id;
-            let mut rename=action("Rename","M 4 20 L 6 14 L 17 3 L 21 7 L 10 18 Z",json!({"op":"rename","id":id}),true,false);
+            let mut rename=action("Rename","M 4 20 L 5.2 15 L 16.2 4 Q 17.2 3 18.2 4 L 20 5.8 Q 21 6.8 20 7.8 L 9 18.8 Z M 14.7 5.5 L 18.5 9.3",json!({"op":"rename","id":id}),true,false);
             rename.text=Some(TextPrompt{key:"name".into(),initial:l.name.clone()});
-            let mut delete=action("Delete layer","M 3 6 L 21 6 M 8 6 L 8 3 L 16 3 L 16 6 M 5 6 L 7 21 L 17 21 L 19 6",json!({"op":"delete","id":id}),layers.len()>1&&!l.locked,false);
+            let mut delete=action("Delete layer","M 4 6 H 20 M 9 6 V 4 H 15 V 6 M 6 6 L 7 18 Q 7 20 9 20 H 15 Q 17 20 17 18 L 18 6 M 10 9.5 V 16.5 M 14 9.5 V 16.5",json!({"op":"delete","id":id}),layers.len()>1&&!l.locked,false);
             delete.confirm=Some(format!("Delete {} and its contents?",l.name));
             rows.push(ActionRow{key:json!(id),label:l.name.clone(),selected:id==ctx.active_layer,primary:if l.visible&&!l.locked{Some(json!({"op":"active","id":id}))}else{None},
                 actions:vec![
-                    action(if l.visible{"Hide"}else{"Show"},if l.visible{"M 2 12 Q 12 1 22 12 Q 12 23 2 12 Z M 12 8 C 17 8 17 16 12 16 C 7 16 7 8 12 8 Z"}else{"M 2 12 Q 12 1 22 12 Q 12 23 2 12 Z M 3 3 L 21 21"},json!({"op":"visible","id":id,"value":!l.visible}),true,l.visible),
-                    action(if l.locked{"Unlock"}else{"Lock"},if l.locked{"M 5 10 L 19 10 L 19 21 L 5 21 Z M 8 10 L 8 6 Q 12 0 16 6 L 16 10"}else{"M 5 10 L 19 10 L 19 21 L 5 21 Z M 8 10 L 8 6 Q 12 0 16 6"},json!({"op":"locked","id":id,"value":!l.locked}),true,l.locked),
+                    action(if l.visible{"Hide"}else{"Show"},if l.visible{"M 3 12 C 5 8 8 6.5 12 6.5 C 16 6.5 19 8 21 12 C 19 16 16 17.5 12 17.5 C 8 17.5 5 16 3 12 Z M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z"}else{"M 3 12 C 4.4 9.4 6 8.1 8 7.3 M 11 6.5 C 15.5 6.2 19 8.5 21 12 C 20 14 18.5 15.3 17 16 M 14.5 17.1 C 9.2 18.4 5.1 15.9 3 12 M 4 4 L 20 20"},json!({"op":"visible","id":id,"value":!l.visible}),true,l.visible),
+                    action(if l.locked{"Unlock"}else{"Lock"},if l.locked{"M 7 10 H 17 Q 19 10 19 12 V 18 Q 19 20 17 20 H 7 Q 5 20 5 18 V 12 Q 5 10 7 10 Z M 8 10 V 7 A 4 4 0 1 1 16 7 V 10 M 12 14.5 V 16"}else{"M 7 10 H 17 Q 19 10 19 12 V 18 Q 19 20 17 20 H 7 Q 5 20 5 18 V 12 Q 5 10 7 10 Z M 8 10 V 7 A 4 4 0 0 1 15.5 5 M 12 14.5 V 16"},json!({"op":"locked","id":id,"value":!l.locked}),true,l.locked),
                     rename,
                     delete
                 ]});
         }
-        Ok(Some(RowPanel{title:"Layers".into(),actions:vec![action("Add layer","M 4 12 L 20 12 M 12 4 L 12 20",json!({"op":"add"}),true,false)],rows,reorder:Some(RowReorder{input:json!({"op":"reorder"}),source_key:"id".into(),target_key:"target".into()})}))
+        Ok(Some(RowPanel{title:"Layers".into(),actions:vec![action("Add layer","M 4.5 12 H 19.5 M 12 4.5 V 19.5",json!({"op":"add"}),true,false)],rows,reorder:Some(RowReorder{input:json!({"op":"reorder"}),source_key:"id".into(),target_key:"target".into()})}))
     }
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()>{
         let op=input["op"].as_str().ok_or("missing layer operation")?;

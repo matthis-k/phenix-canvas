@@ -62,7 +62,7 @@ impl Construction for PointType{
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{POINT_TOOL}
     fn label(&self)->&'static str{"Point"}
-    fn icon(&self)->Option<&'static str>{Some("M 12 4 L 12 20 M 4 12 L 20 12")}
+    fn icon(&self)->Option<&'static str>{Some("M 12 4.5 V 19.5 M 4.5 12 H 19.5")}
     fn captures(&self,_:&Value)->&'static [Capture]{&[Capture::Point]}
     fn scenario_points(&self,_:&Value)->Option<Vec<Point>>{Some(vec![Point::new(60.,60.)])}
     fn attachment_handles(&self,_:&Value)->Vec<(usize,&'static str)>{vec![(0,"point")]}

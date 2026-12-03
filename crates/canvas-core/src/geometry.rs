@@ -113,7 +113,7 @@ impl SnapProperty{
     }
     pub fn angle()->Self{
         Self{id:"angle",label:"Angle",period:Some(360.),
-            icon:ChoiceIcon{path:"M 3 20 H 22 M 3 20 L 18 4",accent:Some("M 11 20 A 8 8 0 0 0 8.5 14")},
+            icon:ChoiceIcon{path:"M 4 19 H 20.5 M 4 19 L 17 4.5",accent:Some("M 11 19 A 7 7 0 0 0 8.7 13.8")},
             step:Parameter::number("angle_step","Angle step (°)",5.,0.,360.,&[0.,0.1,0.5,1.,5.,10.,15.,30.,45.,90.]),
             targets:Parameter::number_list("snap_angles","Priority angles (°)",&[0.,45.,90.,135.,180.,225.,270.,315.],0.,360.,128),
             tolerance:Parameter::number("angle_snap_tolerance","Priority snap radius (°)",3.,0.,45.,&[0.,0.5,1.,2.,3.,5.,10.]).advanced(),
@@ -121,7 +121,7 @@ impl SnapProperty{
     }
     pub fn length()->Self{
         Self{id:"length",label:"Length",period:None,
-            icon:ChoiceIcon{path:"M 3 6 V 18 M 21 6 V 18",accent:Some("M 3 12 H 21 M 7 9 L 3 12 L 7 15 M 17 9 L 21 12 L 17 15")},
+            icon:ChoiceIcon{path:"M 4 6.5 V 17.5 M 20 6.5 V 17.5",accent:Some("M 4 12 H 20 M 7 9 L 4 12 L 7 15 M 17 9 L 20 12 L 17 15")},
             step:Parameter::number("distance_step","Distance step",1.,0.,1e6,&[0.,0.1,0.5,1.,5.,10.,25.,50.,100.]).describe("In the active measurement unit."),
             targets:Parameter::number_list("snap_distances","Priority distances",&[],0.,1e9,128),
             tolerance:Parameter::number("distance_snap_tolerance","Priority distance tolerance",0.5,0.,1e6,&[0.,0.1,0.5,1.,2.,5.]).advanced(),
@@ -129,10 +129,10 @@ impl SnapProperty{
     }
 }
 pub fn property_snap_parameters(properties:Vec<SnapProperty>,default:&'static str)->Vec<Parameter>{
-    let mut choices=vec![("Off",serde_json::json!("off"),ChoiceIcon{path:"M 4 18 L 20 6",accent:Some("M 4 4 L 20 20")})];
+    let mut choices=vec![("Off",serde_json::json!("off"),ChoiceIcon{path:"M 5 17 L 19 7",accent:Some("M 5 5 L 19 19")})];
     choices.extend(properties.iter().map(|p|(p.label,serde_json::json!(p.id),p.icon.clone())));
     let mut result=vec![Parameter::icon_choices("snap_property","Property snapping",serde_json::json!(default),choices)
-        .quick("M 3 18 L 12 5 L 21 18 M 6 14 H 18 M 12 5 V 21").describe("Constrain one property at a time. Existing geometric snap targets take precedence.")];
+        .quick("M 4 18 L 12 5 L 20 18 M 7 14 H 17 M 12 5 V 20").describe("Constrain one property at a time. Existing geometric snap targets take precedence.")];
     for property in properties{result.extend(property.parameters());}
     result
 }

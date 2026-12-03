@@ -29,7 +29,7 @@ impl Shape for Line{
     const TOOL:&'static str=LINE_TOOL;
     const LABEL:&'static str="Line";
     const HINT:&'static str="Drag start to end";
-    const ICON:&'static str="M 4 20 L 20 4";
+    const ICON:&'static str="M 4.5 19.5 L 19.5 4.5";
     fn vertices(e:Ends)->Vec<Point>{vec![e.start,e.end]}
     fn closed()->bool{false}
     fn valid(e:Ends)->bool{e.start!=e.end}
@@ -42,7 +42,7 @@ impl Shape for InfiniteLine{
     const TOOL:&'static str=INFINITE_LINE_TOOL;
     const LABEL:&'static str="Infinite line";
     const HINT:&'static str="Drag between two defining points";
-    const ICON:&'static str="M 2 22 L 22 2 M 2 16 L 2 22 L 8 22 M 16 2 L 22 2 L 22 8";
+    const ICON:&'static str="M 3.5 20.5 L 20.5 3.5 M 3.5 15 V 20.5 H 9 M 15 3.5 H 20.5 V 9";
     fn vertices(e:Ends)->Vec<Point>{vec![e.start,e.end]}
     fn closed()->bool{false}
     fn valid(e:Ends)->bool{e.start!=e.end}
@@ -54,7 +54,7 @@ impl Shape for Ray{
     const TOOL:&'static str=RAY_TOOL;
     const LABEL:&'static str="Ray";
     const HINT:&'static str="Drag from origin in the ray direction";
-    const ICON:&'static str="M 4 20 L 22 2 M 16 2 L 22 2 L 22 8";
+    const ICON:&'static str="M 4.5 19.5 L 20.5 3.5 M 15 3.5 H 20.5 V 9";
     fn vertices(e:Ends)->Vec<Point>{vec![e.start,e.end]}
     fn closed()->bool{false}
     fn valid(e:Ends)->bool{e.start!=e.end}
@@ -68,7 +68,7 @@ impl Shape for Rectangle{
     const TOOL:&'static str=RECT_TOOL;
     const LABEL:&'static str="Rectangle";
     const HINT:&'static str="Drag between opposite corners";
-    const ICON:&'static str="M 3 5 L 21 5 L 21 19 L 3 19 Z";
+    const ICON:&'static str="M 5 5.5 H 19 Q 20.5 5.5 20.5 7 V 17 Q 20.5 18.5 19 18.5 H 5 Q 3.5 18.5 3.5 17 V 7 Q 3.5 5.5 5 5.5 Z";
     fn vertices(e:Ends)->Vec<Point>{
         vec![e.start,Point::new(e.end.x,e.start.y),e.end,Point::new(e.start.x,e.end.y)]
     }
@@ -154,15 +154,15 @@ impl<S:Shape> Construction for Provider<S>{
     fn representations(&self)->Vec<(&'static str,Value)>{if S::oriented(){vec![("Quick diagonal",serde_json::json!({"free_orientation":false,"boundaries":false})),("Boundaries",serde_json::json!({"free_orientation":false,"boundaries":true})),("Base and height",serde_json::json!({"free_orientation":true,"boundaries":true,"axis_origin":"base"})),("Center + extent",serde_json::json!({"free_orientation":true,"boundaries":true,"axis_origin":"center"})),("End to end + width",serde_json::json!({"free_orientation":true,"boundaries":true,"axis_origin":"diameter"}))]}else{vec![]}}
     fn representation_icons(&self)->Vec<canvas_core::ChoiceIcon>{
         if !S::oriented(){return vec![];}
-        const RECT:&str="M 3 5 H 21 V 19 H 3 Z";
-        ["M 3 5 L 21 19 M 3 5 h .01 M 21 19 h .01",
-         "M 3 5 L 21 19 M 3 5 h .01 M 21 19 h .01 M 8 2 H 16 M 8 22 H 16 M 1 9 V 15 M 23 9 V 15",
-         "M 3 19 H 21 M 12 19 V 5 M 9 8 L 12 5 L 15 8",
-         "M 12 12 H 21 M 12 12 V 5 M 12 12 h .01",
-         "M 3 12 H 21 M 12 12 V 5 M 3 12 h .01 M 21 12 h .01"
+        const RECT:&str="M 5 5.5 H 19 Q 20.5 5.5 20.5 7 V 17 Q 20.5 18.5 19 18.5 H 5 Q 3.5 18.5 3.5 17 V 7 Q 3.5 5.5 5 5.5 Z";
+        ["M 4 6 L 20 18 M 4 6 h .01 M 20 18 h .01",
+         "M 4 6 L 20 18 M 4 6 h .01 M 20 18 h .01 M 9 3 H 15 M 9 21 H 15 M 2 9 V 15 M 22 9 V 15",
+         "M 4 18.5 H 20 M 12 18.5 V 6 M 9 9 L 12 6 L 15 9",
+         "M 12 12 H 20 M 12 12 V 6 M 12 12 h .01",
+         "M 4 12 H 20 M 12 12 V 6 M 4 12 h .01 M 20 12 h .01"
         ].into_iter().map(|accent|canvas_core::ChoiceIcon{path:RECT,accent:Some(accent)}).collect()
     }
-    fn construction_parameters(&self)->Vec<canvas_core::Parameter>{if S::oriented(){vec![canvas_core::Parameter::toggle("free_orientation","Free orientation",false).quick("M 3 3 L 21 3 L 21 21 L 3 21 Z M 3 21 L 21 3"),canvas_core::Parameter::toggle("boundaries","Adjust four boundaries",true),canvas_core::Parameter::choice("axis_origin","First axis",serde_json::json!("base"),vec![("Base edge",serde_json::json!("base")),("Center + extent",serde_json::json!("center")),("End to end",serde_json::json!("diameter"))])]}else{vec![]}}
+    fn construction_parameters(&self)->Vec<canvas_core::Parameter>{if S::oriented(){vec![canvas_core::Parameter::toggle("free_orientation","Free orientation",false).quick("M 6 4 H 18 Q 20 4 20 6 V 18 Q 20 20 18 20 H 6 Q 4 20 4 18 V 6 Q 4 4 6 4 Z M 5 19 L 19 5"),canvas_core::Parameter::toggle("boundaries","Adjust four boundaries",true),canvas_core::Parameter::choice("axis_origin","First axis",serde_json::json!("base"),vec![("Base edge",serde_json::json!("base")),("Center + extent",serde_json::json!("center")),("End to end",serde_json::json!("diameter"))])]}else{vec![]}}
     fn interaction_defaults(&self,profile:canvas_core::InteractionProfile,parameters:&mut [canvas_core::Parameter]){
         if let Some(p)=parameters.iter_mut().find(|p|p.key=="boundaries"){p.default=serde_json::json!(profile.is_construction());}
     }
