@@ -574,6 +574,23 @@ int main(int argc,char **argv) {
                         if(!pattern->setProperty("currentIndex",index)||!invoke("applyPaperSettings","clicked"))return 8;
                         const auto style=QJsonDocument::fromJson(canvas->uiPreference("paperStyle",QString()).toString().toUtf8()).object();
                         if(style.value("pattern").toInt()!=index)return 8;
+                        // The generic tool controls consume this descriptor.
+                        // It must offer only modes supported by the selected paper.
+                        const QString lineTool="phenix.geometry.line-tool";
+                        const auto params=canvas->menu(lineTool).value("panel").toMap().value("parameters").toList();
+                        QStringList modes;
+                        for(const auto &parameter:params){
+                            const auto p=parameter.toMap();
+                            if(p.value("key").toString()!="snap_to_paper")continue;
+                            for(const auto &choice:p.value("kind").toMap().value("choices").toList())
+                                modes.append(choice.toList().value(1).toString());
+                        }
+                        const QStringList expected=index==1?QStringList{"off","lines"}:
+                            index==4?QStringList{"off","points"}:QStringList{"off","lines","points","both"};
+                        if(modes!=expected){
+                            std::fprintf(stderr,"Paper snap descriptor mismatch for %s: %s\n",qPrintable(name),qPrintable(modes.join(",")));
+                            return 8;
+                        }
                         const auto frame=window->grabWindow();
                         if(frame.isNull())return 8;
                         const QRect region=frame.rect().adjusted(frame.width()/3,frame.height()/3,
@@ -598,6 +615,27 @@ int main(int argc,char **argv) {
                         }
                         if(!artifacts.isEmpty()&&!capture(QString("qt-canvas-paper-")+name))return 8;
                     }
+                    // Select ruled paper through the real dialog and commit a
+                    // line through the same typed bridge used for pointer input.
+                    if(!openPaper()||!pattern->setProperty("currentIndex",1)||!invoke("applyPaperSettings","clicked"))return 8;
+                    constexpr auto lineTool="phenix.geometry.line-tool";
+                    if(!canvas->setParameter(lineTool,"snap_to_paper","lines"))return 8;
+                    const std::array<CanvasPointerSample,2> samples{
+                        canvas_detail::pointerSample(QPointF(90,98),.5,0),
+                        canvas_detail::pointerSample(QPointF(185,98),.5,50),
+                    };
+                    if(!canvas_commit_samples(lineTool,samples.data(),samples.size()))return 8;
+                    const auto scene=canvas_detail::object(canvas_scene(lineTool));
+                    bool snappedLine=false;
+                    for(const auto &group:scene.value("groups").toArray()){
+                        if(group.toObject().value("object").isNull())continue;
+                        for(const auto &path:group.toObject().value("paths").toArray()){
+                            const auto commands=path.toObject().value("commands").toArray();
+                            if(commands.size()==2&&commands.at(0).toArray()==QJsonArray{"M",90,96}&&
+                                commands.at(1).toArray()==QJsonArray{"L",185,96})snappedLine=true;
+                        }
+                    }
+                    if(!snappedLine){std::fprintf(stderr,"Native Line did not snap to the selected ruled paper\n");return 8;}
                     return 0;
                 }
                 // Check semantic theme roles, not screenshot-dependent

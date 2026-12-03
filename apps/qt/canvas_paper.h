@@ -1,5 +1,6 @@
 #pragma once
 
+#include "canvas_app.h"
 #include <QColor>
 #include <QLineF>
 #include <QList>
@@ -50,62 +51,30 @@ struct Style {
     }
 };
 
-inline double firstMark(double min, double pitch) { return std::floor(min / pitch) * pitch; }
-
-// Enumerate visible marks only. The view and pattern phase share the
-// document origin; no paper geometry enters the retained artwork renderer.
+// Paint and snapping consume the same Rust lattice. Map once to
+// logical pixels so mark weight stays independent of view scale.
 template<class Line, class Dot>
 void visit(const Style &s, const QTransform &view, const QRectF &bounds, Line line, Dot dot) {
     if (s.pattern == Pattern::Plain || bounds.isEmpty()) return;
-    bool invertible = false;
-    const auto inverse = view.inverted(&invertible);
-    const auto scale = QLineF(view.map(QPointF()), view.map(QPointF(1, 0))).length();
-    if (!invertible || !std::isfinite(scale) || scale <= 0.) return;
-    const auto visible = inverse.mapRect(bounds);
-    // Bound the density and suppress patterns once marks visually merge.
-    const double minimum = s.pattern == Pattern::Dots || s.pattern == Pattern::Hex ? 10. : 5.;
-    const bool usesX = s.pattern == Pattern::Grid || s.pattern == Pattern::Hex || s.pattern == Pattern::Dots;
-    const bool usesY = s.pattern != Pattern::Hex;
-    if ((usesX && s.x * scale < minimum) || (usesY && s.y * scale < minimum)) return;
-    const auto world = visible.adjusted(-2*s.x, -2*s.y, 2*s.x, 2*s.y);
-    // Convert to a bounded integral iteration count, not a floating-point
-    // loop termination condition (adjacent pitches can coincide at extremes).
-    if (!std::isfinite(world.left()) || !std::isfinite(world.top()) ||
-        !std::isfinite(world.width()) || !std::isfinite(world.height())) return;
-    auto count = [](double extent, double pitch) { return int(qBound(0., std::ceil(extent/pitch)+1., 2048.)); };
-    const double x0 = firstMark(world.left(), s.x), y0 = firstMark(world.top(), s.y);
-    const int nx = count(world.width(),s.x), ny = count(world.height(),s.y);
-    const QRectF expanded=bounds.adjusted(-2,-2,2,2);
-    auto segment = [&](QPointF a, QPointF b) { line(view.map(a),view.map(b)); };
-    if (s.pattern == Pattern::Ruled || s.pattern == Pattern::Grid) {
-        for (int i=0; i<ny; ++i) {
-            const double y=y0+i*s.y;
-            segment({world.left(),y},{world.right(),y});
-        }
-        if (s.pattern == Pattern::Grid) for (int i=0; i<nx; ++i) {
-            const double x=x0+i*s.x;
-            segment({x,world.top()},{x,world.bottom()});
-        }
-    } else if (s.pattern == Pattern::Dots) {
-        if (nx*ny > 180000) return;
-        for(int j=0;j<ny;++j) for(int i=0;i<nx;++i) {
-            const QPointF point=view.map(QPointF(x0+i*s.x,y0+j*s.y));
-            if (expanded.contains(point)) dot(point);
-        }
-    } else {
-        // Flat-top hexagon side length is x. Emit three edges per
-        // center from the staggered lattice, so shared edges draw once.
-        const double a=s.x, b=a*std::sqrt(3.)/2., dx=1.5*a, dy=2*b;
-        const double col=std::floor(world.left()/dx), row=std::floor(world.top()/dy);
-        const int cols=count(world.width(),dx), rows=count(world.height(),dy);
-        if (cols*rows > 60000) return;
-        for(int i=0;i<cols;++i) for(int j=0;j<rows;++j) {
-            const QPointF c((col+i)*dx,(row+j)*dy+(std::fmod(std::abs(col+i),2.)>=1.?b:0.));
-            segment(c+QPointF(-a/2.,b),c+QPointF(a/2.,b));
-            segment(c+QPointF(a/2.,b),c+QPointF(a,0));
-            segment(c+QPointF(a,0),c+QPointF(a/2.,-b));
-        }
-    }
+    bool invertible=false;
+    const auto inverse=view.inverted(&invertible);
+    if(!invertible)return;
+    const auto world=inverse.mapRect(bounds);
+    const auto scale=std::hypot(view.m11(),view.m12());
+    struct Visitor {
+        const QTransform &view;
+        QRectF clip;
+        Line &line;
+        Dot &dot;
+    } visitor{view,bounds.adjusted(-2,-2,2,2),line,dot};
+    canvas_paper_visit(uint32_t(s.pattern),s.x,s.y,scale,world.left(),world.top(),world.right(),world.bottom(),
+        [](void *user,bool isDot,double ax,double ay,double bx,double by){
+            auto &v=*static_cast<Visitor*>(user);
+            const auto a=v.view.map(QPointF(ax,ay));
+            if(isDot) {
+                if(v.clip.contains(a))v.dot(a);
+            } else v.line(a,v.view.map(QPointF(bx,by)));
+        },&visitor);
 }
 
 inline void paint(QPainter *p, const Style &style, const QTransform &view, const QRectF &bounds) {

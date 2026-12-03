@@ -319,6 +319,8 @@ public:
         if(m_open && !save()) return false;
         const auto path=QFileInfo(url.toLocalFile()).absoluteFilePath();
         if (!canvas_open(path.toUtf8().constData())) return fail("Could not open notebook");
+        if(!canvas_set_paper_grid(uint32_t(m_paper.pattern),m_paper.x,m_paper.y))
+            return fail("Could not configure paper grid");
         // Compact analytic contacts are shared by both native backends.
         if(!canvas_contact_rendering(true))return fail("Could not configure renderer");
         qInfo("Canvas contact renderer: %s",m_hybrid?"GPU":"CPU");
@@ -499,8 +501,14 @@ public:
     Q_INVOKABLE void setPaperStyle(const QVariantMap &values) {
         const auto next=canvas_paper::Style::fromPreferences(values);
         if(next==m_paper)return;
+        const bool changedGrid=next.pattern!=m_paper.pattern||next.x!=m_paper.x||next.y!=m_paper.y;
+        if(m_open&&changedGrid&&!canvas_set_paper_grid(uint32_t(next.pattern),next.x,next.y)) {
+            fail("Could not configure paper grid");
+            return;
+        }
         m_paper=next;
         setFillColor(next.color);
+        if(m_open&&changedGrid){m_hover={};emit toolSettingsChanged();}
         update();
     }
     Q_INVOKABLE QVariant uiPreference(const QString &key,const QVariant &fallback) const {

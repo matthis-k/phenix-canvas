@@ -106,6 +106,8 @@ pub trait Construction: Send + Sync {
     /// Optional outline controls, not a requirement for arbitrary objects.
     fn outline_color(&self)->Option<[u8;3]>{None}
     fn shows_references(&self)->bool{false}
+    /// Whether this artwork tool offers explicit capture against paper.
+    fn paper_snap_opt_in(&self)->bool{false}
     /// Completed references normally accept on an outside tap. A drag
     /// remains a new capture, allowing chained geometry without extra taps.
     fn accept_on_outside_tap(&self)->bool{self.shows_references()&&self.object().geometry().and_then(|g|g.independent_point_handle()).is_none()}
@@ -338,7 +340,18 @@ type CapturedAnchors=Vec<(usize,CapturedTarget)>;
 fn captured_anchors(settings:&Value)->Result<CapturedAnchors>{
     match settings.get("anchors"){Some(v)=>Ok(serde_json::from_value(v.clone())?),None=>Ok(Vec::new())}
 }
-fn collect(tolerance:f64,captures:&[Capture],mut points:Vec<Point>,mut anchors:CapturedAnchors,handles:&[(usize,&str)],samples:&[PointerSample],ctx:&ToolRead<'_>,constraint:impl Fn(usize,&[Point],Point)->Result<Point>,tangent:impl Fn(usize,Point,Point,Option<&GeometryAnchor>)->Result<Point>)->Result<(Vec<Point>,Option<SnapHit>,CapturedAnchors)>{
+fn capture_match(ctx:&ToolRead<'_>,at:Point,tolerance:f64,paper:paper::PaperSnap,lock:bool)->Result<Option<SnapMatch>> {
+    let semantic=if lock{ctx.snap_match(at,tolerance)?}
+        else{ctx.snap_hit(at,tolerance)?.map(|hit|SnapMatch{hit,target:None,intersection:None})};
+    // Paper only supplies coordinates, never a document anchor or intersection.
+    Ok(semantic.or_else(||{
+        if paper==paper::PaperSnap::Off||!ctx.paper_grid.visible_in(ctx.view,ctx.screen_extent){return None;}
+        ctx.paper_grid.nearby(at,tolerance,ctx.view.scale,paper)
+            .map(|hit|SnapMatch{hit,target:None,intersection:None})
+    }))
+}
+
+fn collect(tolerance:f64,paper:paper::PaperSnap,captures:&[Capture],mut points:Vec<Point>,mut anchors:CapturedAnchors,handles:&[(usize,&str)],samples:&[PointerSample],ctx:&ToolRead<'_>,constraint:impl Fn(usize,&[Point],Point)->Result<Point>,tangent:impl Fn(usize,Point,Point,Option<&GeometryAnchor>)->Result<Point>)->Result<(Vec<Point>,Option<SnapHit>,CapturedAnchors)>{
     let a=ctx.view.to_document(samples.first().ok_or("empty gesture")?.position);
     let b=ctx.view.to_document(samples.last().ok_or("empty gesture")?.position);
     if !finite(a)||!finite(b){return Err("invalid pointer".into());}
@@ -348,7 +361,7 @@ fn collect(tolerance:f64,captures:&[Capture],mut points:Vec<Point>,mut anchors:C
         if tolerance<=0.{feedback=None;return Ok((constraint(index,prior,p)?,None));}
         let lock=handles.iter().any(|(i,_)|*i==index);
         let target=if lock||need_target{
-            let hit=ctx.snap_match(p,tolerance)?;
+            let hit=capture_match(ctx,p,tolerance,paper,true)?;
             feedback=hit.as_ref().map(|h|h.hit);
             let target=hit.as_ref().and_then(|h|h.target.clone());
             if lock{
@@ -362,7 +375,7 @@ fn collect(tolerance:f64,captures:&[Capture],mut points:Vec<Point>,mut anchors:C
                 }
             }
             target
-        }else{feedback=ctx.snap_hit(p,tolerance)?;None};
+        }else{feedback=capture_match(ctx,p,tolerance,paper,false)?.map(|m|m.hit);None};
         Ok((if let Some(hit)=feedback{hit.point}else{constraint(index,prior,p)?},target))
     };
     let mut start=0;
@@ -397,6 +410,27 @@ enum Command { Capture{points:Vec<Point>,#[serde(default)] snap:Option<SnapHit>,
 
 pub struct ConstructionTool<S:Construction>(pub S);
 impl<S:Construction> ConstructionTool<S>{
+    fn offers_paper_snap(&self)->bool{self.0.shows_references()||self.0.paper_snap_opt_in()}
+    fn paper_mode(&self,settings:&Value)->paper::PaperSnap{
+        if self.offers_paper_snap(){paper::PaperSnap::from_key(settings["snap_to_paper"].as_str().unwrap_or("off"))}
+        else{paper::PaperSnap::Off}
+    }
+    fn panel_spec(&self,ctx:&ToolRead<'_>)->(Vec<Parameter>,Value){
+        let mut parameters=self.parameters_for(ctx.profile);
+        let mut style=ctx.settings.get("style").cloned().unwrap_or(Value::Null);
+        if let Some(parameter)=parameters.iter_mut().find(|p|p.key=="snap_to_paper"){
+            let pattern=ctx.paper_grid.pattern;
+            if let ParameterKind::Choice{choices}=&mut parameter.kind{
+                choices.retain(|(_,key)| pattern.available_snaps()
+                    .contains(&paper::PaperSnap::from_key(key.as_str().unwrap_or("off"))));
+            }
+            if let Some(mode)=style.get("snap_to_paper").and_then(Value::as_str){
+                style["snap_to_paper"]=json!(pattern.available_snap(paper::PaperSnap::from_key(mode)).key());
+            }
+        }
+        (parameters,style)
+    }
+
     // The gallery fixture must really be outside the mathematical shape,
     // including unbounded curves. Never use an arbitrary AABB corner.
     fn scenario_acceptance_point(&self,shape:&ObjectDraft)->Result<Option<Point>>{
@@ -462,7 +496,9 @@ impl<S:Construction> ConstructionTool<S>{
         }
         Ok(out)
     }
-    fn parameters(&self)->Vec<Parameter>{let mut p=self.0.construction_parameters();p.extend(self.0.capture_parameters());if !self.0.attachment_handles(&Value::Null).is_empty()||self.0.representations().iter().any(|(_,method)|!self.0.attachment_handles(method).is_empty()){p.push(Parameter::toggle("lock_snaps","Lock snaps",false).describe("Keep snapped geometry attached when its target moves."));}if let Some(c)=self.0.outline_color(){p.extend(OutlineStyle::parameters(c));}if self.0.shows_references(){p.push(Parameter::toggle("angle_radians","Angles in radians",false));}p}
+    fn parameters(&self)->Vec<Parameter>{let mut p=self.0.construction_parameters();p.extend(self.0.capture_parameters());if self.offers_paper_snap(){p.push(Parameter::choice("snap_to_paper","Snap to paper",json!("off"),vec![
+        ("Off",json!("off")),("Lines",json!("lines")),("Points",json!("points")),("Both",json!("both"))
+    ]).describe("Use nearby paper marks when no construction or artwork target is available. Paper does not create links."));}if !self.0.attachment_handles(&Value::Null).is_empty()||self.0.representations().iter().any(|(_,method)|!self.0.attachment_handles(method).is_empty()){p.push(Parameter::toggle("lock_snaps","Lock snaps",false).describe("Keep snapped geometry attached when its target moves."));}if let Some(c)=self.0.outline_color(){p.extend(OutlineStyle::parameters(c));}if self.0.shows_references(){p.push(Parameter::toggle("angle_radians","Angles in radians",false));}p}
     fn profile(&self,profile:InteractionProfile)->InteractionProfile{
         // Choosing an explicit reference tool is itself construction intent.
         if self.0.shows_references(){InteractionProfile::Construction}else{profile}
@@ -728,7 +764,8 @@ impl<S:Construction> Tool for ConstructionTool<S>{
     }
     fn has_menu(&self)->bool{true}
     fn parameter_panel(&self,ctx:&ToolRead<'_>)->Result<Option<ParameterPanel>>{
-        let Some(mut panel)=ParameterPanel::new(self.parameters_for(ctx.profile),ctx.settings.get("style").unwrap_or(&Value::Null))?else{return Ok(None);};
+        let (parameters,style)=self.panel_spec(ctx);
+        let Some(mut panel)=ParameterPanel::new(parameters,&style)?else{return Ok(None);};
         let representations=self.0.representations();
         let icons=self.0.representation_icons();
         if !icons.is_empty()&&icons.len()==representations.len(){
@@ -744,7 +781,8 @@ impl<S:Construction> Tool for ConstructionTool<S>{
         Ok(Some(panel))
     }
     fn menu(&self,ctx:&ToolRead<'_>)->Result<Option<ToolMenu>>{
-        let mut choices=parameter_choices(&self.parameters_for(ctx.profile),ctx.settings.get("style").unwrap_or(&Value::Null))?;
+        let (parameters,style)=self.panel_spec(ctx);
+        let mut choices=parameter_choices(&parameters,&style)?;
         if points(ctx)?.is_empty(){
             for &id in ctx.selection{if let Some(o)=editable(ctx,id){if self.editable_target(ctx,o)?{
                 let source=ctx.document.object(geometry_edit_target(ctx.contributions,ctx.document,id)?).ok_or("missing geometry target")?;
@@ -802,14 +840,16 @@ impl<S:Construction> Tool for ConstructionTool<S>{
                 }
             }
         }
-        let tolerance=self.settings_for(ctx.settings,ctx.profile)?["geometry_snap_distance"].as_f64().unwrap_or(self.profile(ctx.profile).snap_distance())/ctx.view.scale;
+        let settings=self.settings_for(ctx.settings,ctx.profile)?;
+        let tolerance=settings["geometry_snap_distance"].as_f64().unwrap_or(self.profile(ctx.profile).snap_distance())/ctx.view.scale;
+        let paper=self.paper_mode(&settings);
         if self.0.shows_references()&&prior.is_empty(){
             if let Some(id)=ctx.nearest_editable_reference(sample.position,8./ctx.view.scale)?{
                 if let Some(o)=editable(ctx,id){highlight_reference(ctx,o,Color(61,155,205),2.5,out)?;}
             }
         }
         // Capture candidates remain separate from the reference highlight.
-        if tolerance>0.{if let Some(hit)=ctx.snap_hit(sample.position,tolerance)?{hit.draw(ctx.view,out);}}
+        if tolerance>0.{if let Some(m)=capture_match(ctx,sample.position,tolerance,paper,false)?{m.hit.draw(ctx.view,out);}}
         Ok(())
     }
     fn overlay(&self,ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
@@ -834,6 +874,12 @@ impl<S:Construction> Tool for ConstructionTool<S>{
     fn context_menu(&self,_ctx:&ToolRead<'_>,_at:Point)->Result<Option<ToolMenu>>{Ok(None)}
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()>{
         if let Some(settings)=input.get("settings"){
+            if let Some(key)=settings.get("snap_to_paper").and_then(Value::as_str){
+                let mode=paper::PaperSnap::from_key(key);
+                if !ctx.paper_grid.pattern.available_snaps().contains(&mode){
+                    return Err("paper pattern does not support this snap mode".into());
+                }
+            }
             let old=self.settings_for(ctx.settings,ctx.profile)?;
             let spec=self.parameters_for(ctx.profile);
             let overrides=update_parameter_overrides(&spec,ctx.settings.get("style").unwrap_or(&Value::Null),settings)?;
@@ -997,7 +1043,7 @@ impl<S:Construction> GestureTool for ConstructionTool<S>{
         let handles=if settings["lock_snaps"].as_bool()==Some(true){self.0.attachment_handles(&settings)}else{vec![]};
         let anchors=if handles.is_empty(){Vec::new()}else{captured_anchors(ctx.settings)?};
         let tolerance=settings["geometry_snap_distance"].as_f64().unwrap_or(self.profile(ctx.profile).snap_distance())/ctx.view.scale;
-        let (points,snap,anchors)=collect(tolerance,self.captures(ctx.settings,ctx.profile)?,prior,anchors,&handles,samples,ctx,|index,prior,raw|{
+        let (points,snap,anchors)=collect(tolerance,self.paper_mode(&settings),self.captures(ctx.settings,ctx.profile)?,prior,anchors,&handles,samples,ctx,|index,prior,raw|{
             if settings["snap_property"].as_str().is_none_or(|p|p=="off"){return Ok(raw);}
             let format=ctx.measurement_format_at(prior.first().copied().unwrap_or(raw),false)?;
             Ok(self.0.capture_mapping(index,prior,&settings,format).map_or(raw,|mapping|mapping.apply(raw,&settings)))
@@ -1814,7 +1860,7 @@ fn preview_adjustment_with_references(ctx:&ToolRead<'_>,edit:&Adjustment,show_re
         reconcile_layout(ctx.contributions,ctx.document,&mut next,None,ctx.active_layer)?;
         reconcile_geometry_bindings(ctx.contributions,ctx.document,&mut next)?;
         preview_geometry_delta(ctx.contributions,ctx.document,&next,&mut p,true,ctx.screen_extent)?;
-        let read=ToolRead{profile:ctx.profile,spatial:None,input_precision:ctx.input_precision,screen_extent:ctx.screen_extent,document:&next,contributions:ctx.contributions,view:ctx.view,selection:ctx.selection,active_layer:ctx.active_layer,settings:ctx.settings,focus:ctx.focus,control_state:ctx.control_state,selection_pivot:ctx.selection_pivot,clipboard:ctx.clipboard};
+        let read=ToolRead{paper_grid:ctx.paper_grid,profile:ctx.profile,spatial:None,input_precision:ctx.input_precision,screen_extent:ctx.screen_extent,document:&next,contributions:ctx.contributions,view:ctx.view,selection:ctx.selection,active_layer:ctx.active_layer,settings:ctx.settings,focus:ctx.focus,control_state:ctx.control_state,selection_pivot:ctx.selection_pivot,clipboard:ctx.clipboard};
         if show_references{
             // The delta already includes the proposed paths of hidden
             // (replaced) objects; use the reconciled document for the rest.

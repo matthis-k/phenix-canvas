@@ -413,4 +413,13 @@ grid (equal spacings give squares), hexagonal grid, or dot grid, and optionally
 enter a custom paper color. Spacings are in canvas units; hex uses side length.
 Paper is an app appearance preference, independent of the UI theme and brush
 palettes. It follows canvas pan, zoom, and rotation but is not document content
-and is not selected, copied, exported, or used by snapping.
+and is not selected, copied, or exported. Snapping is off by default.
+
+To use paper as an input aid, turn on **Snap to paper** in an individual
+construction tool's settings or in the artwork Line tool. Ruled paper offers
+Lines only; dot paper offers Points only. Rectangular and hexagonal grids
+offer Lines, Points, or Both (use a vertex when very close to it, and an edge
+elsewhere).
+Existing construction and artwork snap targets take precedence. This only
+changes captured coordinates: it never changes freehand ink, object editing,
+or associates an object with the paper.
