@@ -949,6 +949,17 @@ int main(int argc,char **argv) {
                 colorPress(colorParent);
                 if(!expandedPalette()||radialPopup->property("page").toInt()!=0||
                    value("color")!=colorBeforeArc||!capture("qt-radial-color-arc"))return 8;
+                QQmlExpression centeredFan(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "(() => {"
+                    "const first=paletteItems[0],last=paletteItems[paletteItems.length-1];"
+                    "const theta=(first.mid-90)*Math.PI/180,r=(first.inner+first.outer)/2;"
+                    "return first.start>360 &&"
+                    " Math.abs((first.end+last.start)/2-paletteParent.mid)<.001 &&"
+                    " (currentHit(polarPosition(Math.cos(theta)*r,Math.sin(theta)*r))||{}).key==='custom';"
+                    "})()"));
+                if(!centeredFan.evaluate().toBool()||centeredFan.hasError()){
+                    std::fprintf(stderr,"Color fan is not centered or does not hit across 360 degrees\n");return 8;
+                }
                 const auto wheelWithPalette=window->grabWindow();
                 auto sameRadialPixel=[&](QPointF scene,const QImage &before,const QImage &after){
                     if(before.isNull()||before.size()!=after.size())return false;

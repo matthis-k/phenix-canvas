@@ -1952,15 +1952,16 @@ ApplicationWindow {
         property bool paletteOpen:false
         readonly property real paletteStep:16.5
         readonly property real paletteAngle:360-quickStep/2
-        readonly property real paletteCustomAngle:paletteAngle+Math.min(25,quickStep*.4)
+        readonly property real paletteCustomAngle:paletteAngle+(swatches.length+(paletteOverflow?1:0))*paletteStep/2
         readonly property var paletteParent:colorParameter?({
             key:"palette",start:360-quickStep,end:360,mid:paletteAngle,
             inner:innerRadius,outer:outerRadius
         }):null
         readonly property var paletteItems:{
             if(!colorParameter)return []
-            // Anchor Custom and each ordered swatch slot. Adding colors
-            // extends the far end of the fan; it never reflows a slot.
+            // Center the full fan on Color. Keep angles unwrapped for
+            // painting and use circular distance for hits across 0/360.
+            // Swatches are sampled on open, so targets don't move mid-gesture.
             const items=[{key:"custom",label:qsTr("Custom…")}]
             for(let i=0;i<swatches.length;i++)items.push({key:"swatch-"+i,rgb:swatches[i][1]})
             if(paletteOverflow)items.push({key:"all",label:qsTr("All colors")})
