@@ -210,6 +210,7 @@ using namespace canvas_detail;
 class CanvasItem : public QQuickPaintedItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(CanvasSurface)
+    Q_PROPERTY(QVariantMap documentPaint READ documentPaint NOTIFY documentPaintChanged)
     Q_PROPERTY(QQuickItem* inputExclusion READ inputExclusion WRITE setInputExclusion)
     Q_PROPERTY(QQuickItem* secondaryInputExclusion READ secondaryInputExclusion WRITE setSecondaryInputExclusion)
     Q_PROPERTY(QQuickItem* auxiliaryInputExclusion READ auxiliaryInputExclusion WRITE setAuxiliaryInputExclusion)
@@ -326,6 +327,7 @@ public:
         qInfo("Canvas contact renderer: %s",m_hybrid?"GPU":"CPU");
         m_save.stop();
         m_open = true;
+        refreshDocumentPaint();
         cancelParameterPreviews();m_parameterPreviews.clear();
         // View state is a local presentation preference, not a document
         // edit or an undo entry. Separate notebooks retain separate views.
@@ -392,8 +394,8 @@ public:
         m_save.stop();
         return true;
     }
-    Q_INVOKABLE void undo() { cancel(); if (canvas_undo()) {changed();emit toolSettingsChanged();} }
-    Q_INVOKABLE void redo() { cancel(); if (canvas_redo()) {changed();emit toolSettingsChanged();} }
+    Q_INVOKABLE void undo() { cancel(); if (canvas_undo()) {refreshDocumentPaint();changed();emit toolSettingsChanged();} }
+    Q_INVOKABLE void redo() { cancel(); if (canvas_redo()) {refreshDocumentPaint();changed();emit toolSettingsChanged();} }
     Q_SIGNAL void contextRequested(const QVariantList &sections,QPointF position);
     Q_SIGNAL void radialRequested(const QString &tool,QPointF position);
     Q_INVOKABLE bool requestRadial(QPointF pos){
@@ -507,9 +509,24 @@ public:
             return;
         }
         m_paper=next;
-        setFillColor(next.color);
+        setFillColor(effectivePaper().color);
         if(m_open&&changedGrid){m_hover={};emit toolSettingsChanged();}
         update();
+    }
+    QVariantMap documentPaint() const {return m_documentPaint;}
+    Q_INVOKABLE bool setDocumentPaint(const QVariantMap &catalog){
+        cancel();
+        if(!canvas_set_document_paint(payload(catalog).constData()))return fail("Could not save document palette");
+        refreshDocumentPaint();
+        changed();
+        emit toolSettingsChanged();
+        return true;
+    }
+    Q_INVOKABLE bool selectNamedBrushColor(const QString &tool,const QString &key){
+        cancel();
+        if(!canvas_select_named_brush_color(tool.toUtf8().constData(),key.toUtf8().constData()))return fail("Could not select named brush color");
+        emit toolSettingsChanged();
+        return true;
     }
     Q_INVOKABLE QVariant uiPreference(const QString &key,const QVariant &fallback) const {
         return QSettings().value("ui/"+key,fallback);
@@ -3253,7 +3270,7 @@ public:
         const auto previewView = m_preview.value("view").toObject();
         const auto view=viewTransform(previewView.isEmpty() ? m_view : previewView);
         if(m_paper.pattern!=canvas_paper::Pattern::Plain && !m_hybrid)
-            canvas_paper::paint(p,m_paper,view,boundingRect());
+            canvas_paper::paint(p,effectivePaper(),view,boundingRect());
         p->setWorldTransform(view, true);
         QSet<QString> hidden;
         for (const auto &id : m_preview.value("hidden_objects").toArray()) hidden.insert(key(id));
@@ -3321,6 +3338,7 @@ signals:
     void toolChanged();
     void interactionChanged();
     void toolSettingsChanged();
+    void documentPaintChanged();
     void parameterPreviewsReady(const QVariantList &results,bool valid);
     void errorChanged();
     void fingerDrawChanged();
@@ -3675,6 +3693,22 @@ private:
         return false;
     }
     bool fail(const QString &message) { m_error = message; emit errorChanged(); return false; }
+    canvas_paper::Style effectivePaper() const {
+        auto style=m_paper;
+        if(m_documentPaper.isValid())style.color=m_documentPaper;
+        return style;
+    }
+    void refreshDocumentPaint(){
+        const auto data=object(canvas_document_paint());
+        const auto next=data.toVariantMap();
+        if(next==m_documentPaint)return;
+        const auto rgb=data.value("paper_rgb").toArray();
+        m_documentPaper=rgb.size()==3?QColor(rgb[0].toInt(),rgb[1].toInt(),rgb[2].toInt()):QColor();
+        m_documentPaint=next;
+        setFillColor(effectivePaper().color);
+        update();
+        emit documentPaintChanged();
+    }
     void changed() { reload(); m_save.start(); }
     void reload(bool reset = false) {
         if (!m_open || m_tool.isEmpty()) return;
@@ -5262,7 +5296,7 @@ private:
         paper->setRect(boundingRect());paper->setColor(fillColor());
         if(m_paper.pattern!=canvas_paper::Pattern::Plain) {
             auto *marks=static_cast<canvas_paper::SceneMarks*>(retain("paper-marks",[]{return new canvas_paper::SceneMarks;}));
-            marks->sync(m_paper,view,boundingRect());
+            marks->sync(effectivePaper(),view,boundingRect());
         }
         using Paint=std::function<void(QPainter*)>;
         std::vector<Paint> run;
@@ -5767,6 +5801,8 @@ private:
     // Select the native backend from Qt's graphics capabilities, once per
     // item lifetime. There is no persisted renderer selection or feature flag.
     canvas_paper::Style m_paper;
+    QVariantMap m_documentPaint;
+    QColor m_documentPaper;
     const bool m_hybrid=qEnvironmentVariable("QT_QUICK_BACKEND")!="software"
         &&QQuickWindow::sceneGraphBackend()!="software"
         &&QQuickWindow::graphicsApi()!=QSGRendererInterface::Software;

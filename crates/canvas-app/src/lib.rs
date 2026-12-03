@@ -871,6 +871,45 @@ pub unsafe extern "C" fn canvas_commit(id: *const c_char, samples: *const c_char
     })
 }
 #[no_mangle]
+pub extern "C" fn canvas_document_paint()->*mut c_char{
+    result_string(||session(|s|{
+        let doc=s.editor.document();
+        let catalog=doc.paint_catalog();
+        Ok(json!({"catalog":catalog,"slots":doc.named_palette(),
+            "paper_rgb":catalog.paper.as_ref().map(|p|p.resolve(doc.named_palette()))}))
+    }))
+}
+/// # Safety
+/// input must be a valid NUL-terminated UTF-8 JSON paint catalog.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_set_document_paint(input:*const c_char)->bool{
+    guard(false,||{
+        let catalog=serde_json::from_str(&unsafe{string(input)}?)?;
+        session(|s|{
+            let changed=s.editor.set_paint_catalog(catalog)?;
+            if changed{s.live=None;s.dirty=true;}
+            Ok(true)
+        })
+    })
+}
+/// # Safety
+/// tool and key must be valid NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_select_named_brush_color(tool:*const c_char,key:*const c_char)->bool{
+    guard(false,||{
+        let tool=unsafe{string(tool)}?;
+        let key=unsafe{string(key)}?;
+        session(|s|{
+            let current=s.editor.parameter_panel(&tool)?.ok_or("tool has no paint settings")?;
+            if current.values.get("color_slot").is_none(){return Err("tool does not support named swatches".into());}
+            let rgb=s.editor.document().named_palette().slots().get(&key).ok_or("unknown document swatch")?.rgb;
+            s.editor.apply(&tool,s.editor.active_layer(),json!({"settings":{"color":rgb,"color_slot":key}}))?;
+            s.live=None;
+            Ok(true)
+        })
+    })
+}
+#[no_mangle]
 pub extern "C" fn canvas_undo() -> bool { guard(false, || session(|s| { s.live=None;let changed=s.editor.undo(); s.dirty|=changed; Ok(changed) })) }
 #[no_mangle]
 pub extern "C" fn canvas_redo() -> bool { guard(false, || session(|s| { s.live=None;let changed=s.editor.redo(); s.dirty|=changed; Ok(changed) })) }
