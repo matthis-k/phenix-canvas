@@ -96,7 +96,7 @@ endif()
 qt_add_qml_module(phenix-canvas
     URI Phenix.Canvas
     VERSION 1.0
-    QML_FILES Main.qml RadialColorPicker.qml
+    QML_FILES Main.qml RadialColorPicker.qml RadialChoiceWedge.qml
     RESOURCE_PREFIX /qt/qml
 )
 install(TARGETS phenix-canvas RUNTIME DESTINATION bin BUNDLE DESTINATION . LIBRARY DESTINATION lib)
