@@ -405,3 +405,12 @@ unknown bounds and reset still conservatively clear the cache. Tests cover
 half-open lattice edges, negative coordinates, disjoint old/new bounds and
 byte accounting. The Qt benchmark edits an offscreen stroke, returns to the
 cached region, compares with a full redraw and repeats through undo.
+
+### Canvas paper
+
+Open **Notebooks and actions → Canvas paper** to choose plain, ruled, rectangular
+grid (equal spacings give squares), hexagonal grid, or dot grid, and optionally
+enter a custom paper color. Spacings are in canvas units; hex uses side length.
+Paper is an app appearance preference, independent of the UI theme and brush
+palettes. It follows canvas pan, zoom, and rotation but is not document content
+and is not selected, copied, exported, or used by snapping.

@@ -332,6 +332,12 @@ ApplicationWindow {
     // metrics when the minimum supported Qt exposes them.
     readonly property int safeBottomMargin: Qt.platform.os === "android" ? 80 : 8
     readonly property real safeHeight:Math.max(0,height-safeMargin-safeBottomMargin)
+    property var paperStyle: ({pattern:0, customColor:false, color:"#faf9f4", x:32, y:32})
+    function applyPaperStyle(style, save) {
+        paperStyle=style
+        canvas.setPaperStyle(style)
+        if(save)canvas.setUiPreference("paperStyle",JSON.stringify(style))
+    }
     function loadPreferences() {
         if (preferencesReady || canvas.tools.length === 0) return
         pins=JSON.parse(String(canvas.uiPreference("pins",JSON.stringify(canvas.defaultPins()))))
@@ -346,6 +352,10 @@ ApplicationWindow {
         directDockAccess=false
         expandedToolSettings=JSON.parse(String(canvas.uiPreference("expandedToolSettings","{}")))
         dockX=Number(canvas.uiPreference("dockX",0))>0.5?1:0
+        try {
+            const saved=JSON.parse(String(canvas.uiPreference("paperStyle","{}")))
+            applyPaperStyle(Object.assign({},paperStyle,saved),false)
+        } catch(e) { /* An unreadable preference leaves the default paper intact. */ }
         preferencesReady=true
         syncDockGestureEdge()
         refreshDockModel()
@@ -1048,7 +1058,7 @@ ApplicationWindow {
         auxiliaryInputExclusion:interactionStrip
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
-        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
+        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !inputSettings.opened && !paperSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
         focus: true
         onRadialRequested:(tool,position)=>radialWheel.openFor(tool,position)
         onContextRequested: (sections, position) => { contextDialog.sections = sections; contextDialog.open() }
@@ -1115,6 +1125,7 @@ ApplicationWindow {
                 Layout.maximumWidth:root.compactRailWidth
                 IconButton {
                     visible: true
+                    objectName:"notebooksActionsButton"
                     label: "Notebooks and actions"
                     glyph: "M 2 6 L 9 6 L 12 9 L 22 9 L 22 20 L 2 20 Z"
                     onClicked: fileMenu.open()
@@ -1699,6 +1710,15 @@ ApplicationWindow {
             Button{text:"Undo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.undo()}}
             Button{text:"Redo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.redo()}}
             Button{text:root.dockX>0.5?"Dock on left":"Dock on right";Layout.fillWidth:true;onClicked:{fileMenu.close();root.changeDockSide()}}
+            Button{objectName:"paperSettingsButton";text:"Canvas paper";Layout.fillWidth:true;onClicked:{
+                fileMenu.close()
+                paperPattern.currentIndex=root.paperStyle.pattern
+                customPaper.checked=root.paperStyle.customColor
+                paperColor.text=root.paperStyle.color
+                paperX.value=root.paperStyle.x
+                paperY.value=root.paperStyle.y
+                paperSettings.open()
+            }}
             Button{text:"Input bindings";Layout.fillWidth:true;onClicked:{fileMenu.close();inputSettings.draft=JSON.parse(JSON.stringify(canvas.bindings));inputSettings.open()}}
             CheckBox {
                 text:"Finger drawing";checked:canvas.fingerDraw
@@ -2900,6 +2920,74 @@ ApplicationWindow {
             function onToolSettingsChanged(){if(objectInspector.opened)Qt.callLater(objectInspector.refresh)}
         }
     }
+    Dialog {
+        id:paperSettings
+        objectName:"paperSettings"
+        title:"Canvas paper"
+        parent:Overlay.overlay
+        anchors.centerIn:parent
+        width:Math.min(380,root.width-2*root.safeMargin)
+        modal:true
+        onClosed:canvas.forceActiveFocus()
+        contentItem:ColumnLayout {
+            Label{ text:"Paper is only visible on the canvas. Spacing is in canvas units."; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+            ComboBox {
+                id:paperPattern
+                objectName:"paperPattern"
+                Accessible.name:"Paper pattern"
+                Layout.fillWidth:true
+                model:["Plain","Ruled","Rectangular grid","Hexagonal grid","Dot grid"]
+            }
+            GridLayout {
+                columns:2
+                visible:paperPattern.currentIndex>0
+                Label {
+                    visible:paperX.visible
+                    text:paperPattern.currentIndex===3?"Hex side length":"Horizontal spacing"
+                }
+                SpinBox {
+                    id:paperX
+                    objectName:"paperX"
+                    Accessible.name:paperPattern.currentIndex===3?"Hex side length":"Horizontal spacing"
+                    visible:paperPattern.currentIndex>1
+                    editable:true;from:8;to:512
+                }
+                Label{visible:paperY.visible;text:paperPattern.currentIndex===1?"Line spacing":"Vertical spacing"}
+                SpinBox {
+                    id:paperY
+                    objectName:"paperY"
+                    Accessible.name:paperPattern.currentIndex===1?"Line spacing":"Vertical spacing"
+                    visible:paperPattern.currentIndex!==3
+                    editable:true;from:8;to:512
+                }
+            }
+            CheckBox{id:customPaper;objectName:"customPaper";text:"Custom paper color"}
+            TextField {
+                id:paperColor
+                objectName:"paperColor"
+                visible:customPaper.checked
+                Accessible.name:"Paper color in hexadecimal"
+                placeholderText:"#faf9f4"
+                validator:RegularExpressionValidator{regularExpression:/#[0-9a-fA-F]{6}/}
+                Layout.fillWidth:true
+            }
+            RowLayout {
+                Item{Layout.fillWidth:true}
+                Button{text:"Cancel";onClicked:paperSettings.close()}
+                Button {
+                    objectName:"applyPaperSettings"
+                    text:"Apply";highlighted:true
+                    enabled:!customPaper.checked||paperColor.acceptableInput
+                    onClicked:{
+                        root.applyPaperStyle({pattern:paperPattern.currentIndex, customColor:customPaper.checked,
+                            color:paperColor.text, x:paperX.value, y:paperY.value},true)
+                        paperSettings.close()
+                    }
+                }
+            }
+        }
+    }
+
     Dialog {
         id: inputSettings
         property var draft: []
