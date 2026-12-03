@@ -310,13 +310,23 @@ public:
         m_diagnosticMetadata=QJsonObject{{"platform",QGuiApplication::platformName()},{"renderer",rendererVersion()},
             {"backend",m_hybrid?"gpu":"cpu"},{"qt",QString::fromLatin1(qVersion())},{"width",width()},{"height",height()},
             {"dpr",window()?window()->devicePixelRatio():1.},{"tool",m_tool},{"finger_draw",m_fingerDraw},{"rotation_enabled",m_rotationEnabled},{"bindings",m_profile}};
-        m_diagnosticRecording=true;emit diagnosticChanged();return true;
+        m_diagnosticRecording=true;
+        const auto generation=++m_diagnosticGeneration;
+        // A queued notification is observed on the GUI thread. It is not
+        // a GPU fence or a physical display timestamp.
+        if(window())m_diagnosticFrameConnection=connect(window(),&QQuickWindow::frameSwapped,this,[this,generation]{
+            if(m_diagnosticRecording&&generation==m_diagnosticGeneration)
+                diagnosticEvent("frame_swapped_notified",{{"last_epoch",double(m_epoch)},
+                    {"last_stage_sequence",double(m_diagnosticLastStage)}});
+        },Qt::QueuedConnection);
+        m_diagnosticLastStage=-1;emit diagnosticChanged();return true;
     }
     Q_INVOKABLE bool stopDiagnostic(){
         if(!m_diagnosticRecording)return false;
         if(m_drawing||m_navigating)return fail("Finish the gesture before stopping the diagnostic");
         auto *raw=canvas_diagnostic_stop();
         m_diagnosticRecording=false;
+        disconnect(m_diagnosticFrameConnection);
         if(raw){
             // Preserve the exact Rust JSON bytes: Qt's numeric conversion
             // must not round document IDs or floating-point snapshots.
@@ -694,24 +704,36 @@ public:
     // A single outstanding batch. QML keeps a single replaceable pending
     // request per visible track; no worker queue can grow with input rate.
     Q_INVOKABLE bool requestParameterPreviews(const QVariantList &requests){
-        if(m_previewInFlight)return false;
+        if(m_previewInFlight){
+            if(m_diagnosticRecording)diagnosticEvent("parameter_preview_busy",{{"requests",double(requests.size())}});
+            return false;
+        }
+        const quint64 diagnosticGeneration=m_diagnosticRecording?m_diagnosticGeneration:0;
+        const quint64 diagnosticRequest=diagnosticGeneration?++m_diagnosticPreviewRequest:0;
+        if(diagnosticGeneration)diagnosticEvent("parameter_preview_request",{{"request",double(diagnosticRequest)},{"count",double(requests.size())}});
         auto batch=std::make_shared<ParameterPreviewBatch>(prepareParameterPreviews(requests));
         m_previewInFlight=true;
         const auto cancel=std::make_shared<std::atomic_bool>(false);
         m_previewCancel=cancel;
         const auto snapshot=batch->pending.empty()?ParameterSnapshot{}:captureParameterSnapshot();
         m_previewWorkers.setMaxThreadCount(1);
-        m_previewWorkers.start([this,batch,snapshot,cancel]{
+        m_previewWorkers.start([this,batch,snapshot,cancel,diagnosticGeneration,diagnosticRequest]{
             std::vector<QVariantMap> rendered;
             try{rendered=renderParameterPreviews(*batch,snapshot,false,cancel.get());}
             catch(...){qWarning("Parameter preview worker failed");}
-            QMetaObject::invokeMethod(this,[this,batch,cancel,rendered=std::move(rendered)]{
+            QMetaObject::invokeMethod(this,[this,batch,cancel,diagnosticGeneration,diagnosticRequest,rendered=std::move(rendered)]{
                 m_previewInFlight=false;m_previewCancel.reset();
                 const bool valid=!cancel->load(std::memory_order_relaxed);
                 if(qEnvironmentVariableIsSet("PHENIX_PREVIEW_PROFILE")||batch->pluginNs+batch->rasterNs>100000000)
                     qInfo("parameter preview: prepare=%.2fms plugin=%.2fms raster+encode=%.2fms jobs=%zu cancelled=%d",
                         batch->prepareNs/1e6,batch->pluginNs/1e6,batch->rasterNs/1e6,batch->pending.size(),!valid);
+                QElapsedTimer publishTiming;publishTiming.start();
                 emit parameterPreviewsReady(valid?publishParameterPreviews(*batch,rendered):QVariantList{},valid);
+                if(m_diagnosticRecording&&diagnosticGeneration==m_diagnosticGeneration)
+                    diagnosticEvent("parameter_preview_result",{{"request",double(diagnosticRequest)},
+                        {"prepare_us",double(batch->prepareNs/1000)},{"plugin_us",double(batch->pluginNs/1000)},
+                        {"raster_encode_us",double(batch->rasterNs/1000)},{"publish_notify_us",double(publishTiming.nsecsElapsed()/1000)},
+                        {"jobs",double(batch->pending.size())},{"cancelled",!valid}});
             },Qt::QueuedConnection);
         });
         return true;
@@ -749,6 +771,8 @@ public:
             emit toolSettingsChanged();
         }
         const auto notifyNs=timing.nsecsElapsed();
+        if(m_diagnosticRecording)diagnosticEvent("parameter_apply",{{"tool",id},{"key",key},{"value",next},
+            {"apply_us",double(applyNs/1000)},{"notify_us",double(notifyNs/1000)},{"refresh_scene",outcome.value("refresh_scene").toBool()}});
         if(qEnvironmentVariableIsSet("PHENIX_PREVIEW_PROFILE")||applyNs+notifyNs>16000000)
             qInfo("parameter apply: %s/%s apply=%.2fms reload+notify=%.2fms scene=%d",
                 qPrintable(id),qPrintable(key),applyNs/1e6,notifyNs/1e6,outcome.value("refresh_scene").toBool());
@@ -986,7 +1010,7 @@ public:
             auto countKind=[&](const QString &kind){
                 return std::count_if(raw.begin(),raw.end(),[&](const auto &event){return event.toObject().value("kind").toString()==kind;});
             };
-            ok &= check(countKind("tablet")==3&&countKind("preview")>=1&&countKind("commit")==2&&countKind("key")>=2,
+            ok &= check(countKind("tablet")==3&&countKind("preview")>=1&&countKind("commit")==2&&countKind("key")>=2&&countKind("parameter_apply")==16,
                 "native input, preview, commit and cancellation recorded");
             ok &= check(canvas_diagnostic_verify(CANVAS_BUILD_REVISION,m_diagnosticBytes.constData()),"bundle verifies in independent Rust editor");
             if(!ok)std::fprintf(stderr,"%s\n",qPrintable(nativeGestureError("Diagnostic replay","failed")));
@@ -5940,6 +5964,9 @@ private:
     QJsonArray m_diagnosticEvents;
     QHash<qint64,int> m_diagnosticDevices;
     bool m_diagnosticRawTruncated=false;
+    QMetaObject::Connection m_diagnosticFrameConnection;
+    quint64 m_diagnosticGeneration=0,m_diagnosticPreviewRequest=0;
+    qsizetype m_diagnosticLastStage=-1;
     int diagnosticDevice(const QPointingDevice *device){
         if(!device)return -1;
         const auto id=device->systemId();
@@ -5955,6 +5982,8 @@ private:
         if(m_diagnosticEvents.size()>=40000){m_diagnosticRawTruncated=true;return;}
         data.insert("kind",kind);data.insert("sequence",double(m_diagnosticEvents.size()));
         data.insert("elapsed_us",double(m_diagnosticClock.nsecsElapsed()/1000));
+        if(kind=="preview"||kind=="commit"||kind=="parameter_apply"||kind=="parameter_preview_result")
+            m_diagnosticLastStage=m_diagnosticEvents.size();
         m_diagnosticEvents.append(data);
     }
     void diagnosticMouse(const QMouseEvent *e){

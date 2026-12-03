@@ -41,8 +41,12 @@ impl SemanticCommand{
                 Ok(samples.len())
             }
             Self::Parameter{tool,key,value}=>{
-                if !id(tool)||!id(key)||!(value.is_boolean()||value.is_number()){
-                    return Err("diagnostic v1 supports numeric/boolean parameters only".into());
+                // Fixed-size scalar or vector controls, including colors,
+                // ranges and enum values; no paths or arbitrary objects.
+                let scalar=|v:&Value|v.is_boolean()||v.is_number()||v.as_str().is_some_and(|s|id(s));
+                let valid=scalar(value)||value.as_array().is_some_and(|a|a.len()<=8&&a.iter().all(scalar));
+                if !id(tool)||!id(key)||!valid{
+                    return Err("unsupported diagnostic parameter value".into());
                 }
                 Ok(0)
             }

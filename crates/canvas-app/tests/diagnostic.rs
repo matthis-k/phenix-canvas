@@ -52,3 +52,25 @@ fn diagnostic_bundle_import_and_exact_scenario_conversion()->canvas_core::Result
     assert!(DiagnosticBundle::read(serde_json::to_vec(&bad)?.as_slice()).is_err());
     Ok(())
 }
+
+#[test]
+fn diagnostic_construction_action_authority_and_replay()->canvas_core::Result<()>{
+    use canvas_core::Editor;
+    let tool="phenix.geometry.rectangle-tool";
+    let mut recorder=SemanticRecorder::new(Document::default(),canvas_standard::contributions()?,"test-build".into())?;
+    recorder.execute(SemanticCommand::Gesture{tool:tool.into(),
+        samples:scenario_samples("pen",&[Point::new(100.,100.),Point::new(220.,170.)])})?;
+    recorder.execute(SemanticCommand::Action{tool:tool.into(),input:serde_json::json!({"construction":{"kind":"accept"}})})?;
+    let trace=recorder.finish();
+    assert!(!trace.truncated());
+    let editor=trace.replay("test-build",canvas_standard::contributions()?)?;
+    assert_eq!(editor.document().objects().len(),2);
+    assert!(editor.selection().is_empty());
+    let blank=Editor::new(Document::default(),canvas_standard::contributions()?)?;
+    assert!(!blank.diagnostic_action_allowed(canvas_ink::TOOL,&serde_json::json!({"file":"/tmp/forbidden"})));
+    let mut value=serde_json::to_value(&trace)?;
+    value["events"][1]["command"]["tool"]=serde_json::json!(canvas_ink::TOOL);
+    let imported=SemanticRecording::read(serde_json::to_vec(&value)?.as_slice())?;
+    assert!(imported.replay("test-build",canvas_standard::contributions()?).err().unwrap().to_string().contains("unauthorized diagnostic action at event 1"));
+    Ok(())
+}
