@@ -973,10 +973,11 @@ public:
             // the same window filter used by platform tablet events.
             QPointingDevice device("Scenario pen",123,QInputDevice::DeviceType::Stylus,
                 QPointingDevice::PointerType::Pen,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure|QInputDevice::Capability::XTilt|QInputDevice::Capability::YTilt,1,3);
-            auto tablet=[&](QEvent::Type type,QPointF p,double pressure,Qt::MouseButton button,Qt::MouseButtons buttons){
+            auto tablet=[&](QEvent::Type type,QPointF p,double pressure,Qt::MouseButton button,Qt::MouseButtons buttons,NativePenContact native={}){
                 const auto scene=mapToScene(p);
                 QTabletEvent event(type,&device,scene,scene,pressure,15,20,0,0,0,Qt::NoModifier,button,buttons);
-                eventFilter(m_window.data(),&event);
+                if(native.valid())handleTablet(&event,native);
+                else eventFilter(m_window.data(),&event);
             };
             // Native tablet events over a floating panel belong to the UI,
             // not the canvas. This also exercises the window event filter.
@@ -1046,6 +1047,19 @@ public:
             tablet(QEvent::TabletRelease,{56,46},0.8,Qt::LeftButton,Qt::RightButton);
             tablet(QEvent::TabletRelease,{56,46},0.,Qt::RightButton,Qt::NoButton);
             ok &= check(m_order.isEmpty()&&!m_drawing&&!m_barrel.pressed()&&radialRequests==2,"release after multiple eraser strokes does not open menu");
+            // Android's 0x20 stylus-primary flag reaches Qt as an
+            // unrelated mouse button. Dropping it produces a Qt release
+            // while Android still reports ACTION_MOVE.
+            tablet(QEvent::TabletPress,{30,40},0.5,Qt::LeftButton,Qt::LeftButton,{2});
+            tablet(QEvent::TabletMove,{90,50},0.5,Qt::NoButton,Qt::LeftButton,{0});
+            tablet(QEvent::TabletRelease,{90,50},0.,Qt::LeftButton,Qt::NoButton,{4});
+            tablet(QEvent::TabletPress,{55,40},0.8,Qt::ExtraButton3,Qt::ExtraButton3,{3});
+            ok &= check(m_gestureTool==eraser,"Android native barrel state selects eraser without a Qt right button");
+            tablet(QEvent::TabletRelease,{55,45},0.8,Qt::LeftButton,Qt::LeftButton,{0});
+            ok &= check(m_drawing&&m_gestureTool==eraser,"Android button-mask release does not end continuous eraser contact");
+            tablet(QEvent::TabletMove,{55,55},0.8,Qt::NoButton,Qt::LeftButton,{0});
+            tablet(QEvent::TabletRelease,{55,55},0.,Qt::LeftButton,Qt::NoButton,{4});
+            ok &= check(m_order.isEmpty()&&!m_drawing&&radialRequests==2,"Android eraser contact commits only on physical tip-up");
             disconnect(radialConnection);
             // Exercise the real append path without timing a 20k-event
             // platform dispatch loop or committing an unrelated test stroke.
@@ -3573,11 +3587,29 @@ protected:
         }
         if (event->type() != QEvent::TabletPress && event->type() != QEvent::TabletMove && event->type() != QEvent::TabletRelease) return false;
         auto *e = static_cast<QTabletEvent *>(event);
+        NativePenContact native;
+#ifdef Q_OS_ANDROID
+        if(m_nativeBarrelBridge&&e->pointingDevice()->uniqueId().isValid()){
+            native.flags=QJniObject::callStaticMethod<jint>(
+                "dev/phenix/canvas/qtpreview/CanvasActivity","takePenContact","(JJ)I",
+                jlong(e->pointingDevice()->uniqueId().numericId()),jlong(e->timestamp()));
+        }
+#endif
+        return handleTablet(e,native);
+    }
+    bool handleTablet(QTabletEvent *e,NativePenContact native){
         const QPointF pos = mapFromScene(e->position());
         const auto device=e->pointingDevice()->systemId();
         const bool tip=bool(e->buttons()&Qt::LeftButton);
-        const bool barrel=bool(e->buttons()&Qt::RightButton);
-        const bool contact=m_tablet||tip||e->pressure()>0.;
+        const bool barrel=native.valid()?native.barrel():bool(e->buttons()&Qt::RightButton);
+        const bool contact=native.valid()||m_tablet||tip||e->pressure()>0.;
+        const bool tipDown=native.valid()?native.start():e->type()==QEvent::TabletPress;
+        const bool tipUp=native.valid()?native.end():e->type()==QEvent::TabletRelease&&(!tip||e->button()==Qt::LeftButton);
+        if(native.valid()&&native.cancelled()){
+            if(m_tablet&&device==m_pointerDeviceId)cancel();
+            if(m_uiTabletDevice&&*m_uiTabletDevice==device)m_uiTabletDevice.reset();
+            return false;
+        }
         const bool pen=e->pointingDevice()->pointerType()==QPointingDevice::PointerType::Pen;
         const bool eligible=m_open&&!m_drawing&&!m_navigating&&contains(pos)&&!overInputExclusion(e->position());
         if(pen){
@@ -3588,7 +3620,7 @@ protected:
             if(!contact&&eligible){
                 m_penHoverPosition=pos;m_penHoverValid=true;
                 if(barrel||wasDown||e->button()==Qt::RightButton){
-                    m_input.pen(e);
+                    m_input.pen(e,native);
                     hover(pos,routeInput().value("tool").toString(m_tool));
                     if(click)requestRadial(pos);
                     e->accept();return true;
@@ -3600,13 +3632,13 @@ protected:
         // Ownership is latched at contact-down. Let Qt deliver or synthesize
         // the entire UI tablet sequence, even across a newly opened rail or
         // outside the original chrome bounds. Never reinterpret it as ink.
-        if(event->type()==QEvent::TabletPress && !m_tablet &&
+        if(tipDown && !m_tablet &&
             overInputExclusion(e->position())){
             m_uiTabletDevice=device;
             return false;
         }
         if(m_uiTabletDevice && *m_uiTabletDevice==device){
-            if(event->type()==QEvent::TabletRelease)m_uiTabletDevice.reset();
+            if(tipUp)m_uiTabletDevice.reset();
             return false;
         }
         if (!m_open || (!m_tablet && (!contains(pos)||overInputExclusion(e->position())))) return false;
@@ -3615,29 +3647,28 @@ protected:
         }
         auto s=pointerSample(pos,e->pressure(),e->timestamp());
         canvas_detail::tabletTilt(*e,s);
-        if (event->type() == QEvent::TabletPress) {
+        if (tipDown) {
             m_penHoverValid=false;
             if (m_touchContacts)m_touchBlocked=true;
             if (m_touchDrawing) cancel();
             if (m_drawing) {e->accept();return true;}
             inputPrecision(1.);
-            forceActiveFocus(); m_input.pen(e);
+            forceActiveFocus(); m_input.pen(e,native);
             const auto route=routeInput();
             m_navigating = false;
             m_tablet = true;
             m_pointerDeviceId=e->pointingDevice()->systemId();
             begin(s,route.value("tool").toString(m_tool),route.value("hold_input").toObject());
         } else if (m_tablet && m_drawing) {
-            m_input.pen(e); routeInput();
+            m_input.pen(e,native); routeInput();
             if(m_drawing) {
                 // A side-button release can itself be a TabletRelease
                 // while the tip remains down. The contact owns its tool
                 // until actual tip-up, including the rest of that stroke.
-                const bool tipUp=event->type()==QEvent::TabletRelease&&(!tip||e->button()==Qt::LeftButton);
                 if(!tipUp||s.pressure>0.)append(s);
                 if(tipUp)finish();
             }
-        } else if (event->type() == QEvent::TabletMove && !m_drawing && !m_navigating) { inputPrecision(1.); m_input.pen(e); hover(pos,routeInput().value("tool").toString(m_tool),&s); }
+        } else if (e->type() == QEvent::TabletMove && !m_drawing && !m_navigating) { inputPrecision(1.); m_input.pen(e,native); hover(pos,routeInput().value("tool").toString(m_tool),&s); }
         else return false;
         e->accept();
         return true;
