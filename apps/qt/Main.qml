@@ -2419,8 +2419,8 @@ ApplicationWindow {
                         const p=radialWheel.choiceParent.parameter
                         const selected=JSON.stringify(item.value)===JSON.stringify(radialWheel.panel.values[p.key])
                         const hot=radialWheel.highlighted===item.key
-                        wedge(item.start+1,item.end-1,item.inner,item.outer,selected||hot?accent:"#37414d",
-                              selected||hot?"white":null)
+                        wedge(item.start+1,item.end-1,item.inner,item.outer,selected?accent:hot?"#526576":"#37414d",
+                              selected?"white":hot?"#b9d1e8":null)
                         sectorLabel(item.start,item.end,item.label,undefined,!!item.icon,item)
                     }
                     const palette=radialWheel.paletteParent
