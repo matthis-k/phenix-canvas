@@ -857,7 +857,11 @@ int main(int argc,char **argv) {
                 if(!capture("qt-applied-color"))return 8;
                 if(!capture("qt-brush-settings")||!invoke("collapseFullSettings","clicked")||visible("toolSettingsPanel"))return 8;
                 if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("preset-width-6","clicked")||!checkValue("width",12.))return 8;
-                if(!invoke("quick-opacity","clicked")||!capture("qt-quick-opacity")||!invoke("preset-opacity-2","clicked")||!checkValue("opacity",0.5))return 8;
+                if(!invoke("quick-opacity","clicked")||!capture("qt-quick-opacity"))return 8;
+                if(auto *slider=findUi("quickParameterSlider");!slider||
+                   !slider->setProperty("value",(.8-.01)/.99)||
+                   !invoke("quickParameterSlider","moved")||!checkValue("opacity",.75))return 8;
+                if(!invoke("preset-opacity-2","clicked")||!checkValue("opacity",0.5))return 8;
                 if(!canvas->shellParameterStroke()||!capture("qt-adjusted-stroke"))return 8;
                 if(!invoke("quick-color","clicked")||!capture("qt-quick-color")||!invoke("customColorButton","clicked"))return 8;
                 auto *hex=findUi("customHexField");
@@ -870,25 +874,46 @@ int main(int argc,char **argv) {
                 // the dock closed; restore the separate dock fixture below.
                 if(!visible("compactSettingsPanel")||!swipe("dockTool-phenix.ink.pen",-48)||
                    visible("compactSettingsPanel")||visible("toolFamilyRail")||visible("toolSettingsPanel"))return 8;
+                settle();
+                const auto bareRadialCanvas=window->grabWindow();
                 if(!canvas->requestRadial({window->width()/2.,window->height()/2.})||
                    !capture("qt-radial-quick-settings")||!visible("radialQuickSettings"))return 8;
                 auto *radialInput=qobject_cast<QQuickItem*>(findUi("radialSectorInput"));
-                if(!radialInput)return 8;
+                auto *radialPopup=findUi("radialQuickSettings");
+                if(!radialInput||!radialPopup)return 8;
+                const auto radialInner=radialPopup->property("innerRadius").toDouble();
+                const auto radialOuter=radialPopup->property("outerRadius").toDouble();
+                const auto radialThickness=radialPopup->property("ringThickness").toDouble();
+                const auto designCenter=radialPopup->property("center").toDouble();
+                const auto radialScale=radialPopup->property("wheelScale").toDouble();
                 auto radialPoint=[&](double angle,double radius){
                     const double a=(angle-90.)*3.14159265358979323846/180.;
-                    return radialInput->mapToScene({(180.+radius*std::cos(a))*radialInput->width()/360.,
-                                                   (180.+radius*std::sin(a))*radialInput->height()/360.});
+                    return radialInput->mapToScene({(designCenter+radius*std::cos(a))*radialScale,
+                                                   (designCenter+radius*std::sin(a))*radialScale});
                 };
-                const auto first=radialPoint(15.,105.),second=radialPoint(45.,150.);
+                const auto first=radialPoint(15.,(radialInner+radialOuter)/2.),
+                    second=radialPoint(45.,radialInner+(radialOuter-radialInner)*(102./114.));
                 event(QEvent::MouseButtonPress,first,Qt::LeftButton,Qt::LeftButton);
                 event(QEvent::MouseMove,second,Qt::NoButton,Qt::LeftButton);
                 event(QEvent::MouseButtonRelease,second,Qt::LeftButton,Qt::NoButton);
                 settle();
-                if(std::abs(value("width").toDouble()-.1*std::pow(1000.,102./114.))>.05||
+                if(value("width").toDouble()!=40.||
                    value("opacity")!=beforeRadialOpacity||!visible("radialQuickSettings")){
                     std::fprintf(stderr,"Radial value or latched-sector isolation failed\n");return 8;
                 }
                 if(!capture("qt-radial-adjusted"))return 8;
+                QQmlExpression snapPolicy(qmlContext(window),window,QStringLiteral(
+                    "(() => {"
+                    "const fixed={kind:{min:0,max:10,choices:[3,7,5]}};"
+                    "const integer={integer:true,kind:{min:1,max:10,choices:[]}};"
+                    "const continuous={kind:{min:0,max:1,choices:[]}};"
+                    "return sliderValue(fixed,.37)===3 && sliderValue(fixed,.53)===5 &&"
+                    " sliderValue(fixed,.9)===7 && sliderValue(integer,.56)===6 &&"
+                    " sliderValue(continuous,.625)===.625;"
+                    "})()"));
+                if(!snapPolicy.evaluate().toBool()||snapPolicy.hasError()){
+                    std::fprintf(stderr,"Shared slider snap policy failed: %s\n",qPrintable(snapPolicy.error().toString()));return 8;
+                }
                 const auto groups=canvas->menu(canvas->tool()).value("radial").toMap().value("groups").toList();
                 qsizetype groupIndex=-1,pencilIndex=-1;QVariantList members;
                 for(qsizetype i=0;i<groups.size();++i){
@@ -904,24 +929,24 @@ int main(int argc,char **argv) {
                 // The production catalog currently has two levels; the
                 // child arc is centered on its root folder, not the screen.
                 const double groupAngle=(groupIndex+.5)*360./groups.size();
-                const double boundary=105., childRadius=(boundary+162.)/2.;
-                const double target=48.*360./radialInput->width();
+                const double boundary=radialInner+radialThickness, childRadius=boundary+radialThickness/2.;
+                const double target=radialPopup->property("navigationTarget").toDouble();
                 const double childStep=std::min(360./members.size(),std::max(24.,2.*std::asin(std::min(1.,target/(2.*childRadius)))*180./3.14159265358979323846));
-                const auto groupTap=radialPoint(groupAngle,80.);
+                const double rootRadius=radialInner+radialThickness/2.;
+                const auto groupTap=radialPoint(groupAngle,rootRadius);
                 const auto childCenter=radialPoint(groupAngle,childRadius);
                 const auto pencilTap=radialPoint(groupAngle+(pencilIndex-(members.size()-1)/2.)*childStep,childRadius);
-                auto *radialPopup=findUi("radialQuickSettings");
-                if(!radialPopup)return 8;
-                // The built-in catalog is two levels deep. A synthetic
-                // third-ring sector still exercises the live popup's layout
-                // and guards against making the whole label block invisible.
+                // The production catalog has two levels; exercise a real
+                // third-level layout in the same live popup at all headings.
                 QQmlExpression deepRadialLabel(qmlContext(radialPopup),radialPopup,QStringLiteral(
                     "[0, 90, 180, 270].every(angle => {"
-                    "const box = navigationTextBox({ start: angle-15, end: angle+15, inner:124, outer:162 });"
+                    "const deep = layoutRing([{}, {}], 2, { mid: angle });"
+                    "return Math.abs((deep[0].start + deep[1].end)/2 - angle) < 0.01 && deep.every(entry => {"
+                    "const box = navigationTextBox(entry);"
                     "const glyphBottom = box.glyphCenter + box.glyphSize/2;"
-                    "const textTop = box.firstBaseline - 10*box.scale;"
-                    "return box.scale >= 0.25 && box.halfWidth >= 13 * box.scale &&"
-                    "textTop - glyphBottom >= 2.9*box.scale;"
+                    "return entry.outer-entry.inner === ringThickness && box.glyphSize === 20 &&"
+                    "box.halfWidth >= 10 && box.firstBaseline - 10 - glyphBottom >= 2.9;"
+                    "});"
                     "})"));
                 if(!deepRadialLabel.evaluate().toBool()||deepRadialLabel.hasError()){
                     std::fprintf(stderr,"Deep radial sectors lost their glyph and label\n");return 8;
@@ -944,6 +969,16 @@ int main(int argc,char **argv) {
                 // select or close. Ancestor sectors remain rendered.
                 press(groupTap);
                 if(!state(2)||!capture("qt-radial-tool-family"))return 8;
+                const auto radialFamily=window->grabWindow();
+                const auto sameBackgroundAt=[&](QPointF scene){
+                    if(radialFamily.isNull()||radialFamily.size()!=bareRadialCanvas.size())return false;
+                    const QPoint pixel(qRound(scene.x()*radialFamily.width()/window->width()),
+                                       qRound(scene.y()*radialFamily.height()/window->height()));
+                    return radialFamily.rect().contains(pixel)&&radialFamily.pixel(pixel)==bareRadialCanvas.pixel(pixel);
+                };
+                if(!sameBackgroundAt(centerTap)||!sameBackgroundAt(radialPoint(groupAngle+180.,childRadius))){
+                    std::fprintf(stderr,"Unused radial space painted over the canvas\n");return 8;
+                }
                 release(groupTap);
                 if(!state(2))return 8;
                 // Cross shallowly into the entry sector and immediately
@@ -956,9 +991,9 @@ int main(int argc,char **argv) {
                 // Travel tangentially in the outer ring, then cross inward
                 // through a different root sector: no sibling switch/pop.
                 for(int i=1;i<=12;++i)move(radialPoint(groupAngle+15.*i,childRadius));
-                move(radialPoint(groupAngle+180.,80.));
+                move(radialPoint(groupAngle+180.,rootRadius));
                 if(!state(2))return 8;
-                release(radialPoint(groupAngle+180.,80.));
+                release(radialPoint(groupAngle+180.,rootRadius));
                 if(!state(2))return 8;
                 press(childCenter);
                 move(groupTap);
@@ -1147,9 +1182,9 @@ int main(int argc,char **argv) {
                     if(!covered){std::fprintf(stderr,"Normal pen reference has an empty column at %d\n",x);return 8;}
                 }
                 auto *opacitySlider=findUi("full-slider-opacity");
-                if(!opacitySlider||!opacitySlider->setProperty("value",(.5-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.5)||!previewReady("full-live-stroke"))return 8;
+                if(!opacitySlider||!opacitySlider->setProperty("value",(.55-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.5)||!previewReady("full-live-stroke"))return 8;
                 if(findUi("full-live-stroke")->property("rendered").toString()==sampleBefore)return 8;
-                if(!opacitySlider->setProperty("value",(.75-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.75))return 8;
+                if(!opacitySlider->setProperty("value",(.8-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.75))return 8;
                 if(!invoke("parameter-help-opacity","clicked")||!previewReady("help-preview-opacity")||
                    !capture("qt-opacity-visual-help"))return 8;
                 if(!invoke("parameter-help-opacity","clicked"))return 8;
