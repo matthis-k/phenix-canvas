@@ -26,6 +26,8 @@ A tool that needs a contextual command implements `context_menu(&self, ctx: &Too
 
 Use existing layout/adjustment/brush/construction adapters before introducing new primitives. Extend open behavior through traits, not tool-ID branches. The selection plugin implements rectangle and lasso behavior using the same core region query, which tests rendered geometry and filters locked/hidden layers and redundant descendants. No renderer or document type is hardcoded in selection.
 
+The freehand brush adapter accepts up to 65,536 delivered samples per gesture and rejects excess input explicitly rather than truncating or splitting a stroke. Guided tracing keeps its separate 20,000-input and 20,000-generated-sample limits, and lasso keeps its existing bound. This widens the long freehand range, not a promise of unlimited stroke duration or tablet latency.
+
 The current contract is synchronous and gesture-scoped. It does not yet provide a general multi-pointer plugin recognizer, independently composed arbitrary interaction graphs, or custom system clipboard integrations. Those should extend the neutral input/routing contract only when a concrete plugin requires them.
 
 ## Contextual presentation and construction

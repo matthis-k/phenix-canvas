@@ -6,6 +6,7 @@
 #include "tile_cache.h"
 #include "frame_damage.h"
 #include "input_adapter.h"
+#include "gesture_session.h"
 #include "textured_mesh_item.h"
 #include <QSGClipNode>
 #include <QSGSimpleRectNode>
@@ -318,7 +319,7 @@ public:
         // a GPU fence or a physical display timestamp.
         if(window())m_diagnosticFrameConnection=connect(window(),&QQuickWindow::frameSwapped,this,[this,generation]{
             if(m_diagnosticRecording&&generation==m_diagnosticGeneration)
-                diagnosticEvent("frame_swapped_notified",{{"last_epoch",double(m_epoch)},
+                diagnosticEvent("frame_swapped_notified",{{"last_epoch",double(m_gesture.epoch())},
                     {"last_stage_sequence",double(m_diagnosticLastStage)}});
         },Qt::QueuedConnection);
         m_diagnosticLastStage=-1;emit diagnosticChanged();return true;
@@ -1211,10 +1212,10 @@ public:
             ok &= check(m_order.size()==1,"Ctrl+Y redoes");
             keyEvent(Qt::Key_Space,Qt::NoModifier,true);
             mouse(QEvent::MouseButtonPress,{30,40},Qt::LeftButton,Qt::LeftButton);
-            ok &= check(m_gestureTool=="phenix.navigation.pan","Space + drag resolves pan");
+            ok &= check(m_gesture.tool()=="phenix.navigation.pan","Space + drag resolves pan");
             keyEvent(Qt::Key_Space,Qt::NoModifier,false);
             mouse(QEvent::MouseMove,{80,80},Qt::NoButton,Qt::LeftButton);
-            ok &= check(m_gestureTool=="phenix.navigation.pan","released modifier does not change gesture");
+            ok &= check(m_gesture.tool()=="phenix.navigation.pan","released modifier does not change gesture");
             mouse(QEvent::MouseButtonRelease,{80,80},Qt::LeftButton,Qt::NoButton);
             mouse(QEvent::MouseButtonPress,{40,60},Qt::LeftButton,Qt::LeftButton);
             keyEvent(Qt::Key_Escape,Qt::NoModifier,true);
@@ -1228,10 +1229,10 @@ public:
             drag({30,100},{90,100});
             keyEvent(Qt::Key_Q,Qt::NoModifier,true);
             mouse(QEvent::MouseButtonPress,{55,44},Qt::LeftButton,Qt::LeftButton);
-            ok &= check(m_gestureTool=="phenix.selection.select"&&m_tool=="phenix.ink.pen",
+            ok &= check(m_gesture.tool()=="phenix.selection.select"&&m_tool=="phenix.ink.pen",
                 "Q temporarily selects without switching active ink");
             keyEvent(Qt::Key_Q,Qt::NoModifier,false);
-            ok &= check(m_gestureTool=="phenix.selection.select","temporary selection stays latched through release");
+            ok &= check(m_gesture.tool()=="phenix.selection.select","temporary selection stays latched through release");
             mouse(QEvent::MouseButtonRelease,{55,44},Qt::LeftButton,Qt::NoButton);
             ok &= check(m_order.size()==2&&m_tool=="phenix.ink.pen"&&!m_drawing,"temporary selection commits without adding ink");
             keyEvent(Qt::Key_Escape,Qt::NoModifier,true);
@@ -1242,8 +1243,8 @@ public:
             mouse(QEvent::MouseButtonRelease,{55,44},Qt::LeftButton,Qt::NoButton);
             keyEvent(Qt::Key_Shift,Qt::ShiftModifier,true);
             mouse(QEvent::MouseButtonPress,{55,100},Qt::LeftButton,Qt::LeftButton,Qt::ShiftModifier);
-            ok &= check(m_gestureTool=="phenix.selection.select"&&
-                m_gestureInvocation.value("settings").toObject().value("operation").toString()=="add",
+            ok &= check(m_gesture.tool()=="phenix.selection.select"&&
+                m_gesture.invocation().value("settings").toObject().value("operation").toString()=="add",
                 "Shift invokes additive selection without switching tools");
             keyEvent(Qt::Key_Shift,Qt::NoModifier,false);
             mouse(QEvent::MouseButtonRelease,{55,100},Qt::LeftButton,Qt::NoButton);
@@ -1286,12 +1287,22 @@ public:
             ok &= check(radialRequests==2&&QLineF(radialAt,{250,170}).length()<.01&&!m_drawing&&m_order.isEmpty()&&!m_barrel.pressed(),"barrel-only hover opens once on release");
             tablet(QEvent::TabletPress,{30,40},0.2,Qt::LeftButton,Qt::LeftButton);
             tablet(QEvent::TabletMove,{55,45},0.5,Qt::NoButton,Qt::LeftButton);
+            const auto firstPreview=m_gesture.previewTail();
+            preview();
+            ok &= check(firstPreview.offset==0 && firstPreview.count==2 &&
+                m_gesture.previewTail().offset==2 && m_preview.contains("groups"),
+                "native preview accepts the initial pen samples");
             tablet(QEvent::TabletMove,{90,50},0.9,Qt::NoButton,Qt::LeftButton);
-            ok &= check(m_tablet && m_samples.size()==3,"pressure samples routed");
-            ok &= check((m_samples.front().flags&CANVAS_SAMPLE_TILT)!=0,"tilt normalized");
-            const auto count=m_samples.size();
+            ok &= check(m_tablet && m_gesture.samples().size()==3,"pressure samples routed");
+            const auto delta=m_gesture.previewTail();
+            preview();
+            ok &= check(delta.epoch==firstPreview.epoch && delta.offset==2 && delta.count==1 &&
+                m_gesture.previewTail().offset==3 && m_preview.contains("groups"),
+                "native preview adopts the pen suffix without discarding commit samples");
+            ok &= check((m_gesture.samples().front().flags&CANVAS_SAMPLE_TILT)!=0,"tilt normalized");
+            const auto count=m_gesture.samples().size();
             handleTouch(QEvent::TouchBegin,{{10,10},{20,20}},{},1,Qt::NoModifier);
-            ok &= check(m_tablet && m_samples.size()==count && !m_navigating,"palm contact cannot interrupt pen");
+            ok &= check(m_tablet && m_gesture.samples().size()==count && !m_navigating,"palm contact cannot interrupt pen");
             tablet(QEvent::TabletRelease,{600,450},0.,Qt::LeftButton,Qt::NoButton);
             ok &= check(m_order.size()==1 && !m_drawing,"tablet release commits once");
             QImage releaseFrame(640,480,QImage::Format_ARGB32_Premultiplied);
@@ -1308,23 +1319,23 @@ public:
             handleTouch(QEvent::TouchEnd,{},QPointF(50,50),6,Qt::NoModifier);
             tablet(QEvent::TabletPress,{55,40},0.,Qt::RightButton,Qt::RightButton);
             tablet(QEvent::TabletPress,{55,40},0.8,Qt::LeftButton,Qt::LeftButton|Qt::RightButton);
-            const auto eraser=m_gestureTool;
+            const auto eraser=m_gesture.tool();
             ok &= check(eraser!=m_tool && eraser.startsWith("phenix.ink."),"barrel hold selects eraser");
             tablet(QEvent::TabletMove,{55,45},0.8,Qt::NoButton,Qt::LeftButton|Qt::RightButton);
             tablet(QEvent::TabletRelease,{55,50},0.8,Qt::RightButton,Qt::LeftButton);
-            ok &= check(m_drawing&&m_tablet&&m_gestureTool==eraser&&radialRequests==2,"side-button up mid-stroke preserves eraser and contact");
+            ok &= check(m_drawing&&m_tablet&&m_gesture.tool()==eraser&&radialRequests==2,"side-button up mid-stroke preserves eraser and contact");
             tablet(QEvent::TabletMove,{55,55},0.8,Qt::NoButton,Qt::LeftButton);
             tablet(QEvent::TabletRelease,{55,55},0.8,Qt::LeftButton,Qt::NoButton);
             ok &= check(m_order.isEmpty()&&!m_drawing&&m_tool=="phenix.ink.pen"&&radialRequests==2,"eraser removes stroke without opening menu");
             tablet(QEvent::TabletPress,{30,40},0.5,Qt::LeftButton,Qt::LeftButton);
-            ok &= check(m_gestureTool==m_tool,"next stroke restores previous tool");
+            ok &= check(m_gesture.tool()==m_tool,"next stroke restores previous tool");
             tablet(QEvent::TabletMove,{90,50},0.5,Qt::NoButton,Qt::LeftButton);
             tablet(QEvent::TabletRelease,{90,50},0.,Qt::LeftButton,Qt::NoButton);
             tablet(QEvent::TabletPress,{55,45},0.,Qt::RightButton,Qt::RightButton);
             tablet(QEvent::TabletPress,{55,45},0.8,Qt::LeftButton,Qt::LeftButton|Qt::RightButton);
             tablet(QEvent::TabletRelease,{55,45},0.8,Qt::LeftButton,Qt::RightButton);
             tablet(QEvent::TabletPress,{56,46},0.8,Qt::LeftButton,Qt::LeftButton|Qt::RightButton);
-            ok &= check(m_gestureTool==eraser,"button held across tip-up preserves temporary eraser for next stroke");
+            ok &= check(m_gesture.tool()==eraser,"button held across tip-up preserves temporary eraser for next stroke");
             tablet(QEvent::TabletRelease,{56,46},0.8,Qt::LeftButton,Qt::RightButton);
             tablet(QEvent::TabletRelease,{56,46},0.,Qt::RightButton,Qt::NoButton);
             ok &= check(m_order.isEmpty()&&!m_drawing&&!m_barrel.pressed()&&radialRequests==2,"release after multiple eraser strokes does not open menu");
@@ -1334,7 +1345,7 @@ public:
             auto longSample=canvas_detail::pointerSample(QPointF(30,40),0.5,0);
             begin(longSample);
             for(size_t i=1;i<=20000;++i){longSample.x=30.+double(i%200);longSample.time_ms=double(i);append(longSample);}
-            ok &= check(m_samples.size()==20001 && m_samples.back().time_ms==20000.,"long gesture retains final sample");
+            ok &= check(m_gesture.samples().size()==20001 && m_gesture.samples().back().time_ms==20000.,"long gesture retains final sample");
             cancel();
         }else if(name=="touch"){
             setFingerDraw(false);
@@ -1542,12 +1553,12 @@ public:
             drag({30,80},{90,90});
             ok &= check(m_order.size()==2,"next gesture recovers");
             mouse(QEvent::MouseButtonPress,{30,110},Qt::LeftButton,Qt::LeftButton);
-            const auto before=m_samples.size();
+            const auto before=m_gesture.samples().size();
             QPointingDevice otherPen("Other pen",456,QInputDevice::DeviceType::Stylus,
                 QPointingDevice::PointerType::Pen,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure,1,3);
             QTabletEvent foreign(QEvent::TabletPress,&otherPen,mapToScene({50,120}),mapToScene({50,120}),0.5,0,0,0,0,0,Qt::NoModifier,Qt::LeftButton,Qt::LeftButton);
             eventFilter(m_window.data(),&foreign);
-            ok &= check(m_drawing && !m_tablet && m_samples.size()==before,"pen cannot steal mouse gesture");
+            ok &= check(m_drawing && !m_tablet && m_gesture.samples().size()==before,"pen cannot steal mouse gesture");
             handleTouch(QEvent::TouchBegin,{{20,20},{40,40}},{},1,Qt::NoModifier);
             mouse(QEvent::MouseButtonRelease,{90,115},Qt::LeftButton,Qt::NoButton);
             handleTouch(QEvent::TouchUpdate,{{15,15},{50,50}},{},2,Qt::NoModifier);
@@ -2607,14 +2618,14 @@ public:
                 QJsonObject expected,actual;
                 qint64 fullBytes=0,compactBytes=0;
                 auto packet=[&](bool compact,const QByteArray &samples,size_t start,qint64 &bytes){
-                    auto *raw=compact?canvas_preview_delta(toolWire.constData(),samples.constData(),m_epoch,start):canvas_preview(toolWire.constData(),samples.constData(),m_epoch,start);
+                    auto *raw=compact?canvas_preview_delta(toolWire.constData(),samples.constData(),m_gesture.epoch(),start):canvas_preview(toolWire.constData(),samples.constData(),m_gesture.epoch(),start);
                     bytes=raw?qint64(qstrlen(raw)):0;
                     return object(raw);
                 };
                 for(bool compact:{false,true}){
                     std::vector<double> times;
                     for(int n=0;n<=15;++n){
-                        ++m_epoch;qint64 initialBytes=0;
+                        m_gesture.nextEpoch();qint64 initialBytes=0;
                         auto initial=packet(compact,prefixWire,0,initialBytes);
                         if(!initial.contains("groups"))return false;
                         QElapsedTimer timer;timer.start();
@@ -2651,10 +2662,10 @@ public:
             const auto tool=QByteArray("phenix.ink.pen");
             QJsonObject jsonResult,typedResult;
             measure("pointer_json_preview",0,count,15,[&](int){
-                jsonResult=object(canvas_preview_delta(tool.constData(),json(samples).constData(),++m_epoch,0));
+                jsonResult=object(canvas_preview_delta(tool.constData(),json(samples).constData(),m_gesture.nextEpoch(),0));
             });
             measure("pointer_typed_preview",0,count,15,[&](int){
-                typedResult=object(canvas_preview_samples(tool.constData(),typed.data(),typed.size(),++m_epoch,0));
+                typedResult=object(canvas_preview_samples(tool.constData(),typed.data(),typed.size(),m_gesture.nextEpoch(),0));
             });
             ok &= benchCheck(bool(jsonResult.contains("groups")&&jsonResult==typedResult),"jsonResult.contains(\"groups\")&&jsonResult==typedResult",__LINE__);
         }
@@ -2668,8 +2679,8 @@ public:
                 const size_t prefix=samples.size()-16;
                 std::vector<PreparedGroup> reference;
                 measure("preview_geometry_json/"+tool,0,count,11,[&](int){
-                    const auto initial=object(canvas_preview_samples(toolWire.constData(),samples.data(),prefix,++m_epoch,0));
-                    auto next=object(canvas_preview_samples(toolWire.constData(),samples.data()+prefix,16,m_epoch,prefix));
+                    const auto initial=object(canvas_preview_samples(toolWire.constData(),samples.data(),prefix,m_gesture.nextEpoch(),0));
+                    auto next=object(canvas_preview_samples(toolWire.constData(),samples.data()+prefix,16,m_gesture.epoch(),prefix));
                     const auto wire=next;
                     if(!expandPreview(next,initial)){ok=false;return;}
                     const auto old=initial.value("groups").toArray(),groups=next.value("groups").toArray(),patches=wire.value("groups").toArray();
@@ -2680,9 +2691,9 @@ public:
                 });
                 measure("preview_geometry_numeric/"+tool,0,count,11,[&](int){
                     using Packet=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
-                    ++m_epoch;
+                    m_gesture.nextEpoch();
                     for(size_t start:{size_t(0),prefix}){
-                        Packet packet(canvas_preview_geometry(toolWire.constData(),samples.data()+start,start?16:prefix,m_epoch,start),canvas_geometry_free);
+                        Packet packet(canvas_preview_geometry(toolWire.constData(),samples.data()+start,start?16:prefix,m_gesture.epoch(),start),canvas_geometry_free);
                         if(!packet){ok=false;return;}
                         const auto *meta=canvas_geometry_metadata(packet.get());
                         const auto next=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
@@ -4201,26 +4212,22 @@ private:
         if(!canvas_gesture_invocation(tool.toUtf8().constData(),wire.constData())){
             fail("Invalid gesture invocation");return;
         }
-        m_gestureInvocation=invocation;
         m_zoomPreview=false;m_rasterInteractive=false;m_zoomSettle.stop();
         m_prefetchIdle.stop();m_prefetchRequested=false;m_prefetchDelta={};
-        m_gestureTool = tool;
+        m_gesture.begin(tool,invocation);
         m_drawing = true;
-        m_samples.clear();
         m_preview = {};m_preparedPreview.clear();
         // The hover disappears when a gesture starts, even before the
         // first preview arrives. Include its old pixels in the update.
         canvas_damage::FrameDamage damage;transientDamage(damage,m_hover);
         m_hover = {};presentDamage(damage);
-        ++m_epoch;
-        if(m_diagnosticRecording)diagnosticEvent("gesture_begin",{{"epoch",double(m_epoch)},{"tool",tool},{"invocation",invocation}});
-        m_sent = 0;
+        if(m_diagnosticRecording)diagnosticEvent("gesture_begin",{{"epoch",double(m_gesture.epoch())},{"tool",m_gesture.tool()},{"invocation",m_gesture.invocation()}});
         append(s);
     }
     void append(const QJsonObject &s){append(typedSample(s));}
     void append(const CanvasPointerSample &s){
         // Retain every delivered sample; never silently truncate a gesture.
-        m_samples.push_back(s);
+        m_gesture.append(s);
         if (!m_frame.isActive()) m_frame.start();
     }
     // Reconstruct the ordinary scene before rendering. Sequence patches
@@ -4291,44 +4298,44 @@ private:
         return stage+": "+detail;
     }
     void preview() {
-        if (!m_drawing || (m_sent==m_samples.size() && m_preview.contains("groups"))) return;
+        if (!m_drawing) return;
+        const auto tail=m_gesture.previewTail();
+        if(tail.count==0 && m_preview.contains("groups"))return;
         QElapsedTimer diagnosticTiming;if(m_diagnosticRecording)diagnosticTiming.start();
         canvas_damage::FrameDamage damage;
         transientDamage(damage,m_preview);
-        const size_t start=size_t(m_sent),count=m_samples.size()-start;
-        const auto *tail=count?m_samples.data()+start:nullptr;
         using Packet=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
-        Packet packet(canvas_preview_geometry(m_gestureTool.toUtf8().constData(),tail,count,m_epoch,start),canvas_geometry_free);
+        Packet packet(canvas_preview_geometry(m_gesture.tool().toUtf8().constData(),tail.samples,tail.count,tail.epoch,tail.offset),canvas_geometry_free);
         QJsonObject next;
         if(packet){
             const auto *meta=canvas_geometry_metadata(packet.get());
             if(meta)next=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
         }
-        if(!packet||!prepareTypedPreview(next,canvas_geometry_data(packet.get()),canvas_geometry_count(packet.get()),m_sent!=0)){
+        if(!packet||!prepareTypedPreview(next,canvas_geometry_data(packet.get()),canvas_geometry_count(packet.get()),tail.offset!=0)){
             // The previous prepared packet is immutable until a complete
             // replacement succeeds. Keep it visible and retry from zero.
-            m_sent=0;
+            m_gesture.restartPreview();
             fail(nativeGestureError("Preview failed",packet?"invalid native geometry packet":"no native preview packet"));
         }else{
-            m_preview=next;m_sent=m_samples.size();
-            if(m_gestureTool=="phenix.ink.pencil"){
+            m_preview=next;m_gesture.acceptPreview();
+            if(m_gesture.tool()=="phenix.ink.pencil"){
                 const bool shader=std::any_of(m_preparedPreview.begin(),m_preparedPreview.end(),[](const auto &g){return g.contact&&!g.contact->meshes.empty();});
                 updateGraphitePath(shader?(m_hybrid?"GPU contact shader — automatic accumulation":"CPU analytic contact tiles"):"Portable brush evaluation");
             }
         }
         transientDamage(damage,m_preview);
         presentDamage(damage);
-        if(m_diagnosticRecording)diagnosticEvent("preview",{{"epoch",double(m_epoch)},{"start",double(start)},
-            {"count",double(count)},{"accepted",m_sent==m_samples.size()},{"duration_us",double(diagnosticTiming.nsecsElapsed()/1000)}});
+        if(m_diagnosticRecording)diagnosticEvent("preview",{{"epoch",double(m_gesture.epoch())},{"start",double(tail.offset)},
+            {"count",double(tail.count)},{"accepted",m_gesture.previewTail().count==0},{"duration_us",double(diagnosticTiming.nsecsElapsed()/1000)}});
     }
     QHash<QString,QVariantMap> m_pendingParameters;
     void finish() {
         m_frame.stop();
         const auto pending=std::exchange(m_pendingParameters,{});
         QElapsedTimer diagnosticTiming;if(m_diagnosticRecording)diagnosticTiming.start();
-        const bool ok=canvas_commit_samples(m_gestureTool.toUtf8().constData(),m_samples.data(),m_samples.size());
-        if(m_diagnosticRecording)diagnosticEvent("commit",{{"epoch",double(m_epoch)},{"tool",m_gestureTool},
-            {"count",double(m_samples.size())},{"ok",ok},{"duration_us",double(diagnosticTiming.nsecsElapsed()/1000)}});
+        const bool ok=canvas_commit_samples(m_gesture.tool().toUtf8().constData(),m_gesture.samples().data(),m_gesture.samples().size());
+        if(m_diagnosticRecording)diagnosticEvent("commit",{{"epoch",double(m_gesture.epoch())},{"tool",m_gesture.tool()},
+            {"count",double(m_gesture.samples().size())},{"ok",ok},{"duration_us",double(diagnosticTiming.nsecsElapsed()/1000)}});
         const auto error=ok?QString():nativeGestureError("Gesture failed","native commit returned false");
         cancel();
         if (ok) changed(); else fail(error);
@@ -4337,13 +4344,13 @@ private:
                 setParameter(tool.key(),parameter.key(),parameter.value());
     }
     void cancel() {
-        if(m_diagnosticRecording&&(m_drawing||m_navigating))diagnosticEvent("gesture_end",{{"epoch",double(m_epoch)},
-            {"samples",double(m_samples.size())},{"navigation",m_navigating}});
+        if(m_diagnosticRecording&&(m_drawing||m_navigating))diagnosticEvent("gesture_end",{{"epoch",double(m_gesture.epoch())},
+            {"samples",double(m_gesture.samples().size())},{"navigation",m_navigating}});
         if(m_open)canvas_gesture_invocation(nullptr,nullptr);
-        m_gestureInvocation={};
+        m_gesture.clear();
         m_pendingParameters.clear();
         m_frame.stop(); m_hold.stop(); m_navCount=0; m_drawing = false; m_tablet = false; m_navigating = false; m_touchDrawing = false; m_mouseButton=Qt::NoButton;
-        m_samples.clear(); m_preview = {};m_preparedPreview.clear();m_cpuContactPrefixTiles.clear(); m_hover = {}; update();
+        m_preview = {};m_preparedPreview.clear();m_cpuContactPrefixTiles.clear(); m_hover = {}; update();
     }
     void hover(QPointF pos,const QString &resolved={},const CanvasPointerSample *sample=nullptr) {
         if (m_open && !m_drawing && !m_tool.isEmpty()) {
@@ -6156,7 +6163,8 @@ private:
     bool m_previewInFlight=false;
     std::shared_ptr<std::atomic_bool> m_previewCancel;
     canvas_tiles::Cache<QVariantMap> m_parameterPreviews{parameterPreviewBudget,int(canvas_tiles::side),64};
-    QString m_tool, m_gestureTool, m_error;
+    QString m_tool, m_error;
+    CanvasGestureSession m_gesture;
     bool m_diagnosticRecording=false,m_nativeReplay=false;
     int m_routeDepth=0;
     QByteArray m_diagnosticBytes;
@@ -6197,7 +6205,6 @@ private:
         diagnosticEvent("key",{{"phase",int(e->type())},{"source_ms",double(e->timestamp())},
             {"key",e->key()},{"modifiers",int(e->modifiers())},{"repeat",e->isAutoRepeat()}});
     }
-    QJsonObject m_gestureInvocation;
     QVariantMap m_interaction;
     QHash<QString,QJsonObject> m_groups;
     QHash<QString,PreparedGroup> m_preparedGroups;
@@ -6227,7 +6234,6 @@ private:
     qsizetype m_cachedCount=0;
     bool m_uniformCoverage=false;
     QJsonArray m_order, m_liveIds, m_overlay, m_layerOrder;
-    std::vector<CanvasPointerSample> m_samples;
     QJsonObject m_view, m_preview, m_hover;
     QString m_viewPreference;
     QTimer m_frame, m_save, m_hold,m_zoomSettle,m_prefetchIdle;
@@ -6242,8 +6248,6 @@ private:
     int m_navCount=0;
     double m_precision=1.;
     bool m_cull=true;
-    qint64 m_epoch=0;
-    size_t m_sent=0;
     QJsonObject m_navBase;
     QPointF m_navCenter;
     double m_navSpan=1,m_navAngle=0.;
