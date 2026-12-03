@@ -1058,9 +1058,9 @@ int main(int argc,char **argv) {
                 if(!picker||QLineF(radialPoint(0.,0.),wheelOrigin).length()>1.)return 8;
                 const auto huePoint=radialPoint(115.,170.);
                 const auto shadePoint=radialPoint(59.,75.);
-                const auto backPoint=radialPoint(153.,221.);
+                const auto backPoint=radialPoint(207.,221.);
                 const auto hexPoint=radialPoint(180.,221.);
-                const auto applyPoint=radialPoint(207.,221.);
+                const auto applyPoint=radialPoint(153.,221.);
                 const auto saturationBeforeHue=picker->property("saturation").toDouble();
                 colorPress(huePoint);colorMove(shadePoint);colorRelease(shadePoint);
                 if(picker->property("saturation").toDouble()!=saturationBeforeHue||

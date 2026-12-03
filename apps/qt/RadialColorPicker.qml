@@ -21,9 +21,9 @@ Item {
     readonly property real actionOuter:246
     readonly property real hueCenter:(radius+hueInner)/2
     readonly property var actions:[
-        {key:"back",start:140,end:166,label:qsTr("Back")},
+        {key:"apply",start:140,end:166,label:qsTr("Apply")},
         {key:"hex",start:166,end:194,label:qsTr("Hex")},
-        {key:"apply",start:194,end:220,label:qsTr("Apply")}
+        {key:"back",start:194,end:220,label:qsTr("Back")}
     ]
     property string inputOwner:""
 
