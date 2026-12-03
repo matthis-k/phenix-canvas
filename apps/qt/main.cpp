@@ -973,6 +973,65 @@ int main(int argc,char **argv) {
                 if(!snapPolicy.evaluate().toBool()||snapPolicy.hasError()){
                     std::fprintf(stderr,"Shared slider snap policy failed: %s\n",qPrintable(snapPolicy.error().toString()));return 8;
                 }
+                // Use the popup's real geometry and event target, including
+                // release-only commitment and the shared return guard.
+                const auto colorBeforeArc=value("color");
+                const auto radialMenu=canvas->menu(canvas->tool()).value("radial").toMap();
+                const auto paletteChoices=radialMenu.value("palette").toMap().value("kind").toMap().value("choices").toList();
+                if(paletteChoices.isEmpty())return 8;
+                const auto firstSwatch=paletteChoices[0].toList().value(1);
+                const auto colorParentAngle=(radialMenu.value("palette_start").toDouble()+360.)/2.;
+                const auto customAngle=radialPopup->property("paletteCustomAngle").toDouble();
+                const auto swatchAngle=customAngle-radialPopup->property("paletteStep").toDouble();
+                const auto swatchRadius=radialOuter+radialThickness/2.;
+                const auto colorParentRadius=(radialInner+radialOuter)/2.;
+                const auto colorParent=radialPoint(colorParentAngle,colorParentRadius);
+                const auto swatchPoint=radialPoint(swatchAngle,swatchRadius);
+                const auto customPoint=radialPoint(customAngle,swatchRadius);
+                auto colorPress=[&](QPointF p){event(QEvent::MouseButtonPress,p,Qt::LeftButton,Qt::LeftButton);};
+                auto colorMove=[&](QPointF p){event(QEvent::MouseMove,p,Qt::NoButton,Qt::LeftButton);};
+                auto colorRelease=[&](QPointF p){event(QEvent::MouseButtonRelease,p,Qt::LeftButton,Qt::NoButton);settle();};
+                auto expandedPalette=[&]{return radialPopup->property("paletteOpen").toBool();};
+                const auto wheelBeforePalette=window->grabWindow();
+                colorPress(colorParent);
+                if(!expandedPalette()||radialPopup->property("page").toInt()!=0||
+                   value("color")!=colorBeforeArc||!capture("qt-radial-color-arc"))return 8;
+                const auto wheelWithPalette=window->grabWindow();
+                auto sameRadialPixel=[&](QPointF scene,const QImage &before,const QImage &after){
+                    if(before.isNull()||before.size()!=after.size())return false;
+                    const QPoint px(qRound(scene.x()*after.width()/window->width()),
+                                    qRound(scene.y()*after.height()/window->height()));
+                    return after.rect().contains(px)&&before.pixel(px)==after.pixel(px);
+                };
+                if(!sameRadialPixel(radialPoint(colorParentAngle+165.,swatchRadius),wheelBeforePalette,wheelWithPalette)||
+                   QLineF(colorParent,radialPoint(colorParentAngle,colorParentRadius)).length()>.5){
+                    std::fprintf(stderr,"Color arc moved the wheel or filled unused space\n");return 8;
+                }
+                colorMove(swatchPoint);
+                if(!expandedPalette()||value("color")!=colorBeforeArc)return 8;
+                colorMove(colorParent);
+                if(expandedPalette())return 8;
+                colorMove(radialPoint(colorParentAngle,colorParentRadius+2.));
+                if(expandedPalette())return 8;
+                colorMove(radialPoint(colorParentAngle,colorParentRadius+23.));
+                if(!expandedPalette())return 8;
+                colorMove(swatchPoint);
+                if(value("color")!=colorBeforeArc)return 8;
+                colorRelease(swatchPoint);
+                if(visible("radialQuickSettings")||!checkValue("color",firstSwatch))return 8;
+                // Tap-to-open also works, and the independent Custom slot
+                // uses the existing precise picker for this brush only.
+                const QPointF wheelOrigin(window->width()/2.,window->height()/2.);
+                if(!canvas->requestRadial(wheelOrigin))return 8;
+                settle();
+                colorPress(colorParent);colorRelease(colorParent);
+                if(!expandedPalette())return 8;
+                colorPress(customPoint);colorRelease(customPoint);
+                if(!visible("advancedColorPopup")||!capture("qt-radial-color-custom")||
+                   !invoke("advancedColorPopup","close")||!checkValue("color",firstSwatch))return 8;
+                if(!canvas->setParameter("phenix.ink.pen","color",colorBeforeArc)||
+                   !canvas->requestRadial(wheelOrigin))return 8;
+                settle();
                 const auto groups=canvas->menu(canvas->tool()).value("radial").toMap().value("groups").toList();
                 qsizetype groupIndex=-1,pencilIndex=-1;QVariantList members;
                 for(qsizetype i=0;i<groups.size();++i){
