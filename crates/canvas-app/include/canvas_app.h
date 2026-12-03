@@ -67,6 +67,7 @@ bool canvas_save(void);
 // Explicit local diagnostic recording. Stop returns an owned JSON string.
 bool canvas_diagnostic_start(const char *build);
 char *canvas_diagnostic_stop(void);
+bool canvas_diagnostic_verify(const char *build,const char *bundle);
 bool canvas_export(const char *path);
 size_t canvas_asset_len(uint64_t id);
 bool canvas_asset_copy(uint64_t id, uint8_t *dst, size_t len);

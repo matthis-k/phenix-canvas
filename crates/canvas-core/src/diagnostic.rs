@@ -17,6 +17,7 @@ const MAX_NATIVE_EVENTS:usize=40_000;
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum SemanticCommand{
     Gesture{tool:String,samples:Vec<PointerSample>},
+    InvokedGesture{tool:String,samples:Vec<PointerSample>,settings:Value},
     Parameter{tool:String,key:String,value:Value},
     View{view:Viewport},
     Profile{construction:bool},
@@ -29,7 +30,11 @@ impl SemanticCommand{
     fn validate(&self)->Result<usize>{
         let id=|s:&str|!s.is_empty()&&s.len()<=128&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b));
         match self{
-            Self::Gesture{tool,samples}=>{
+            Self::InvokedGesture{settings,..} if !settings.as_object().is_some_and(|p|
+                p.len()<=16&&p.iter().all(|(k,v)|id(k)&&(v.is_number()||v.is_boolean()||v.as_str().is_some_and(|s|id(s)))))=>{
+                Err("unsupported diagnostic invocation override".into())
+            }
+            Self::Gesture{tool,samples}|Self::InvokedGesture{tool,samples,..}=>{
                 if !id(tool)||samples.is_empty()||samples.len()>MAX_SAMPLES{return Err("invalid recorded gesture".into());}
                 for s in samples{s.validate()?;}
                 Ok(samples.len())
@@ -51,6 +56,7 @@ impl SemanticCommand{
     fn execute(&self,editor:&mut Editor)->Result<bool>{
         match self{
             Self::Gesture{tool,samples}=>editor.apply_gesture(tool,editor.active_layer(),samples),
+            Self::InvokedGesture{tool,samples,settings}=>editor.with_gesture_settings(tool,settings,|e|e.apply_gesture(tool,e.active_layer(),samples)),
             Self::Parameter{tool,key,value}=>Ok(editor.update_parameter(tool,key,value.clone())?.changed),
             Self::View{view}=>{let changed=editor.view()!=*view;editor.set_view(*view)?;Ok(changed)}
             Self::Profile{construction}=>{

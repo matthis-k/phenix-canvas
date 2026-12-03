@@ -956,7 +956,50 @@ public:
             mouse(QEvent::MouseButtonRelease,b,button,Qt::NoButton);
         };
         bool ok=true;
-        if(name=="mouse"){
+        if(name=="diagnostic"){
+            if(!check(startDiagnostic(),"start opt-in recording"))return false;
+            QPointingDevice pen("Diagnostic pen",777,QInputDevice::DeviceType::Stylus,
+                QPointingDevice::PointerType::Pen,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure|
+                QInputDevice::Capability::XTilt|QInputDevice::Capability::YTilt,1,3);
+            auto tablet=[&](QEvent::Type type,QPointF p,double pressure,Qt::MouseButton button,Qt::MouseButtons buttons){
+                auto scene=mapToScene(p);
+                QTabletEvent event(type,&pen,scene,scene,pressure,15,20,0,0,0,Qt::NoModifier,button,buttons);
+                eventFilter(m_window.data(),&event);
+            };
+            tablet(QEvent::TabletPress,{30,40},.25,Qt::LeftButton,Qt::LeftButton);
+            tablet(QEvent::TabletMove,{90,50},.8,Qt::NoButton,Qt::LeftButton);
+            preview();
+            tablet(QEvent::TabletRelease,{120,90},0.,Qt::LeftButton,Qt::NoButton);
+            ok &= check(m_order.size()==1,"pressure stroke committed once");
+            for(int i=1;i<=16;++i)ok &= setParameter("phenix.ink.pen","width",double(i));
+            drag({150,80},{220,110});
+            mouse(QEvent::MouseButtonPress,{30,150},Qt::LeftButton,Qt::LeftButton);
+            keyEvent(Qt::Key_Escape,Qt::NoModifier,true);keyEvent(Qt::Key_Escape,Qt::NoModifier,false);
+            mouse(QEvent::MouseButtonRelease,{70,150},Qt::LeftButton,Qt::NoButton);
+            ok &= check(m_order.size()==2&&!m_drawing,"canceled input adds no stroke");
+            undo();redo();
+            const auto before=m_order;
+            ok &= check(stopDiagnostic()&&diagnosticAvailable()&&!diagnosticRecording(),"stop retains local bundle");
+            if(!ok)return false;
+            const auto bundle=QJsonDocument::fromJson(m_diagnosticBytes).object();
+            const auto raw=bundle.value("native").toObject().value("events").toArray();
+            auto countKind=[&](const QString &kind){
+                return std::count_if(raw.begin(),raw.end(),[&](const auto &event){return event.toObject().value("kind").toString()==kind;});
+            };
+            ok &= check(countKind("tablet")==3&&countKind("preview")>=1&&countKind("commit")==2&&countKind("key")>=2,
+                "native input, preview, commit and cancellation recorded");
+            ok &= check(canvas_diagnostic_verify(CANVAS_BUILD_REVISION,m_diagnosticBytes.constData()),"bundle verifies in independent Rust editor");
+            if(!ok)std::fprintf(stderr,"%s\n",qPrintable(nativeGestureError("Diagnostic replay","failed")));
+            ok &= check(m_order==before,"replay leaves original notebook unchanged");
+            const auto bytes=m_diagnosticBytes;
+            ok &= check(!saveDiagnostic(QUrl::fromLocalFile(path+"/missing/trace.json"))&&m_diagnosticBytes==bytes,
+                "failed export retains pending trace");
+            const auto dest=artifactDir.isEmpty()?path+".diagnostic.json":artifactDir+"/qt-diagnostic.json";
+            if(!artifactDir.isEmpty())QDir().mkpath(artifactDir);
+            ok &= check(saveDiagnostic(QUrl::fromLocalFile(dest))&&!diagnosticAvailable(),"explicit local export");
+            QFile exported(dest);
+            ok &= check(exported.open(QIODevice::ReadOnly)&&exported.readAll()==bytes,"exported bytes equal verified bundle");
+        }else if(name=="mouse"){
             drag({30,40},{90,50});
             ok &= check(m_order.size()==1,"left drag creates ink");
             const auto before=m_view;

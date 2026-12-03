@@ -64,7 +64,11 @@ impl Session {
         let live=self.live.take();
         let history=live.as_ref().filter(|l|l.tool==id&&samples.starts_with(&l.samples)).and_then(|l|l.history.as_ref());
         let invocation=self.invocation.take().filter(|(tool,_)|tool==id).map_or(Value::Null,|(_,v)|v);
-        let command=(self.recording()&&invocation.is_null()).then(||canvas_core::SemanticCommand::Gesture{tool:id.into(),samples:samples.to_vec()});
+        let command=self.recording().then(||if invocation.is_null(){
+            canvas_core::SemanticCommand::Gesture{tool:id.into(),samples:samples.to_vec()}
+        }else{
+            canvas_core::SemanticCommand::InvokedGesture{tool:id.into(),samples:samples.to_vec(),settings:invocation.clone()}
+        });
         let changed=self.record(command,|editor|editor.with_gesture_settings(id,&invocation,|editor|
             editor.apply_gesture_incremental(id,editor.active_layer(),samples,history)),|v|*v)?;
         self.dirty|=changed;
@@ -911,6 +915,21 @@ pub extern "C" fn canvas_diagnostic_stop()->*mut c_char{
         let trace=session(Session::stop_diagnostic)?;
         let mut bytes=Vec::new();trace.write(&mut bytes)?;
         Ok(CString::new(bytes)?.into_raw())
+    })
+}
+/// Verify a diagnostic in an independent editor, never replacing or
+/// persisting the live native session.
+/// SAFETY: both pointers are valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_diagnostic_verify(build:*const c_char,bundle:*const c_char)->bool{
+    clear_native_error();
+    guard(false,||{
+        let build=unsafe{string(build)}?;
+        if bundle.is_null(){return Err("missing diagnostic bundle".into());}
+        let bytes=unsafe{CStr::from_ptr(bundle)}.to_bytes();
+        let recording=canvas_core::DiagnosticBundle::read(bytes)?;
+        recording.semantic.replay(&build,canvas_standard::contributions()?)?;
+        Ok(true)
     })
 }
 #[no_mangle]
