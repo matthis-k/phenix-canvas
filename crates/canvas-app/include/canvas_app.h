@@ -68,6 +68,8 @@ bool canvas_save(void);
 bool canvas_diagnostic_start(const char *build);
 char *canvas_diagnostic_stop(void);
 bool canvas_diagnostic_verify(const char *build,const char *bundle);
+bool canvas_diagnostic_native_start(const char *build,const char *bundle,const char *scratch);
+bool canvas_diagnostic_native_finish(const char *bundle);
 bool canvas_export(const char *path);
 size_t canvas_asset_len(uint64_t id);
 bool canvas_asset_copy(uint64_t id, uint8_t *dst, size_t len);

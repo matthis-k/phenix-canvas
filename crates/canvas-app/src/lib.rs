@@ -932,6 +932,32 @@ pub unsafe extern "C" fn canvas_diagnostic_verify(build:*const c_char,bundle:*co
         Ok(true)
     })
 }
+/// Native replay is only initialized in a fresh process. The path is a
+/// caller-created private scratch destination, never a path from the trace.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_diagnostic_native_start(build:*const c_char,bundle:*const c_char,scratch:*const c_char)->bool{
+    guard(false,||{
+        let build=unsafe{string(build)}?;
+        let path=PathBuf::from(unsafe{string(scratch)}?);
+        if bundle.is_null()||path.exists(){return Err("invalid native replay workspace".into());}
+        let recording=canvas_core::DiagnosticBundle::read(unsafe{CStr::from_ptr(bundle)}.to_bytes())?;
+        if recording.native.truncated{return Err("native diagnostic is truncated".into());}
+        let mut slot=SESSION.lock().map_err(|_|"session poisoned")?;
+        if slot.is_some(){return Err("native replay requires a fresh process".into());}
+        let editor=recording.semantic.native_replay_editor(&build,canvas_standard::contributions()?)?;
+        let mut s=Session::open(path)?;
+        s.editor=editor;s.dirty=false;s.contact_rendering=true;
+        *slot=Some(s);Ok(true)
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn canvas_diagnostic_native_finish(bundle:*const c_char)->bool{
+    guard(false,||{
+        if bundle.is_null(){return Err("missing native diagnostic bundle".into());}
+        let recording=canvas_core::DiagnosticBundle::read(unsafe{CStr::from_ptr(bundle)}.to_bytes())?;
+        session(|s|{recording.semantic.verify_native_end(&s.editor)?;Ok(true)})
+    })
+}
 #[no_mangle]
 pub extern "C" fn canvas_save() -> bool {
     guard(false,||{

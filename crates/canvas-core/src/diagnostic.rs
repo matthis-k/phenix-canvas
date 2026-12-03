@@ -193,6 +193,24 @@ impl SemanticRecording{
         let trace:Self=serde_json::from_slice(&bytes)?;
         trace.validate()?;Ok(trace)
     }
+    /// Initial disposable editor for native adapter replay. The native
+    /// frontend owns dispatch and timing, not the semantic executor.
+    pub fn native_replay_editor(&self,build:&str,contributions:Contributions)->Result<Editor>{
+        self.validate()?;
+        if self.build!=build{return Err("diagnostic build mismatch".into());}
+        if self.truncated{return Err("partial semantic diagnostic cannot verify native replay".into());}
+        let mut editor=Editor::new(self.initial.clone(),contributions)?;
+        self.initial_context.restore(&mut editor)?;
+        Ok(editor)
+    }
+    pub fn verify_native_end(&self,editor:&Editor)->Result<()>{
+        if self.truncated||editor.document()!=&self.final_document||Context::from_editor(editor)!=self.final_context
+            ||editor.document_revision()!=self.events.last().map_or(0,|e|e.revision){
+            return Err("native diagnostic final state or revision diverged".into());
+        }
+        editor.render()?;
+        Ok(())
+    }
     /// A replay owns a fresh editor and never writes a notebook. Timing is
     /// evidence, not an equality assertion. The exact build is required.
     pub fn replay(&self,build:&str,contributions:Contributions)->Result<Editor>{
