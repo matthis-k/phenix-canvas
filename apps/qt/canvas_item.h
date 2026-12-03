@@ -998,8 +998,10 @@ public:
                     return fail("Native replay currently supports only Escape key events");
             }else if(kind=="parameter_apply"||kind=="tool_select"||kind=="undo"||kind=="redo"||
                      kind=="preview"||kind=="commit"||kind=="gesture_begin"||kind=="gesture_end"||
+                     kind=="parameter_preview_request"||kind=="parameter_preview_busy"||
                      kind=="parameter_preview_result"||kind=="frame_swapped_notified"||kind=="error"){
-                // Only selected validated application commands are dispatched.
+                // Preview telemetry is observable but never dispatched in
+                // the standalone adapter, which has no settings shell.
             }else return fail("Unsupported native event: "+kind);
             if((kind=="mouse"||kind=="tablet"||kind=="key")&&
                 (e.value("source_ms").toDouble(-1)<0||e.value("source_ms").toDouble()>9007199254740991.))
@@ -1134,6 +1136,21 @@ public:
             tablet(QEvent::TabletRelease,{120,90},0.,Qt::LeftButton,Qt::NoButton);
             ok &= check(m_order.size()==1,"pressure stroke committed once");
             for(int i=1;i<=16;++i)ok &= setParameter("phenix.ink.pen","width",double(i));
+            {
+                QEventLoop completion;
+                const auto ready=connect(this,&CanvasItem::parameterPreviewsReady,&completion,&QEventLoop::quit,
+                    Qt::QueuedConnection);
+                const QVariantList requests{QVariantMap{{"tool","phenix.ink.pen"},{"key","width"},
+                    {"width",160},{"height",64}}};
+                const bool accepted=requestParameterPreviews(requests);
+                ok &= check(accepted&&!requestParameterPreviews(requests),"record async preview request and backpressure");
+                if(accepted){
+                    QTimer::singleShot(5000,&completion,&QEventLoop::quit);
+                    completion.exec();
+                }
+                disconnect(ready);
+                ok &= check(!m_previewInFlight,"parameter preview completed");
+            }
             drag({150,80},{220,110});
             mouse(QEvent::MouseButtonPress,{30,150},Qt::LeftButton,Qt::LeftButton);
             keyEvent(Qt::Key_Escape,Qt::NoModifier,true);keyEvent(Qt::Key_Escape,Qt::NoModifier,false);
@@ -1150,6 +1167,8 @@ public:
             };
             ok &= check(countKind("tablet")==3&&countKind("preview")>=1&&countKind("commit")==2&&countKind("key")>=2&&countKind("parameter_apply")==16,
                 "native input, preview, commit and cancellation recorded");
+            ok &= check(countKind("parameter_preview_request")==1&&countKind("parameter_preview_busy")==1&&
+                countKind("parameter_preview_result")==1,"native trace includes all settings preview stages");
             ok &= check(canvas_diagnostic_verify(CANVAS_BUILD_REVISION,m_diagnosticBytes.constData()),"bundle verifies in independent Rust editor");
             if(!ok)std::fprintf(stderr,"%s\n",qPrintable(nativeGestureError("Diagnostic replay","failed")));
             ok &= check(m_order==before,"replay leaves original notebook unchanged");
