@@ -1945,9 +1945,12 @@ ApplicationWindow {
         property bool paletteOverflow:false
         property bool paletteOpen:false
         readonly property real paletteStep:16.5
-        readonly property real paletteCustomAngle:(paletteStart+360)/2+25
+        readonly property real paletteAngle:(paletteStart+360)/2
+        readonly property real paletteCustomAngle:paletteAngle+25
+        // Every palette has a single 60-degree door. The descriptor reserves
+        // at least that much; its unoccupied quick-settings space stays clear.
         readonly property var paletteParent:colorParameter?({
-            key:"palette",start:paletteStart,end:360,mid:(paletteStart+360)/2,
+            key:"palette",start:paletteAngle-30,end:paletteAngle+30,mid:paletteAngle,
             inner:innerRadius,outer:outerRadius
         }):null
         readonly property var paletteItems:{
