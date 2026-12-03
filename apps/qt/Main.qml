@@ -2305,7 +2305,7 @@ ApplicationWindow {
         property rect anchorBox:Qt.rect(0,0,0,0)
         property bool fromSettings:false
         property real originX:0
-        property var current: menuData.panel && parameter.key ? menuData.panel.values[parameter.key] : null
+        property var current: menuData.panel && parameter.key ? root.resolvedBrushColor(menuData.panel.values,parameter.key) : null
         property var kind: parameter.kind || ({})
         function choose(v) { if(root.applyParameter(toolId,parameter.key,v))close() }
         function formatNumber(v) {
@@ -2415,7 +2415,7 @@ ApplicationWindow {
                             }
                         }
                         background: Rectangle {radius:quickPopup.kind.type==="color"?22:8;color:quickPopup.kind.type==="color"?root.rgb(presetButton.optionValue):(presetButton.highlighted?root.uiSelected:"#eeeeee");border.width:presetButton.highlighted?3:1;border.color:presetButton.highlighted?root.uiPrimary:"#c9ced4"}
-                        highlighted: JSON.stringify(optionValue)===JSON.stringify(quickPopup.current)
+                        highlighted: !(quickPopup.kind.type==="color"&&quickPopup.menuData.panel?.values.color_slot) && JSON.stringify(optionValue)===JSON.stringify(quickPopup.current)
                         onClicked: quickPopup.choose(optionValue)
                     }
                 }

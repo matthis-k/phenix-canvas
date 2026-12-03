@@ -416,7 +416,8 @@ int main(int argc,char **argv) {
     const bool bench=args.contains("--benchmark");
     const bool iconTest=args.contains("--icon-test");
     const bool paperTest=args.contains("--paper-test");
-    const bool shellTest=args.contains("--shell-test")||iconTest||paperTest;
+    const bool paletteTest=args.contains("--palette-test");
+    const bool shellTest=args.contains("--shell-test")||iconTest||paperTest||paletteTest;
     const bool gallery=args.contains("--plugin-gallery");
     const int scenarioIndex=args.indexOf("--input-scenario");
     const bool scenario=scenarioIndex>=0 && scenarioIndex+1<args.size();
@@ -527,6 +528,81 @@ int main(int argc,char **argv) {
                        !checkIcon("fingerDrawButton","qt-hidpi-touch-icon")||
                        !invoke("allToolsButton","clicked")||!capture("qt-hidpi-tool-library"))return 8;
                     return 0;
+                }
+                if(paletteTest){
+                    constexpr auto pen="phenix.ink.pen";
+                    const auto file=QUrl::fromLocalFile(dir.filePath("paint.canvas"));
+                    if(!canvas->open(file))return 8;
+                    canvas->setTool(pen);
+                    if(!canvas->setParameter(pen,"width",16.))return 8;
+                    auto field=[&](const char *name,const char *value){
+                        auto *item=findUi(name);return item&&item->setProperty("text",QString::fromUtf8(value));
+                    };
+                    auto openPalette=[&]{
+                        return invoke("notebooksActionsButton","clicked")&&invoke("documentPalettesButton","clicked")&&visible("documentPaletteEditor");
+                    };
+                    auto create=[&](const char *name){
+                        return field("documentPaletteName",name)&&invoke("createDocumentPalette","clicked");
+                    };
+                    auto swatch=[&](const char *key,const char *rgb,bool edit){
+                        if(edit){const auto name=QByteArray("editDocumentSwatch-")+key;if(!invoke(name.constData(),"clicked"))return false;}
+                        else if(!field("documentSwatchKey",key))return false;
+                        return field("documentSwatchHex",rgb)&&invoke("storeDocumentSwatch","clicked");
+                    };
+                    auto activate=[&](const char *box,int index){
+                        auto *item=findUi(box);
+                        return item&&item->setProperty("currentIndex",index)&&
+                            QMetaObject::invokeMethod(item,"activated",Qt::DirectConnection,Q_ARG(int,index));
+                    };
+                    auto openPaper=[&]{
+                        return invoke("notebooksActionsButton","clicked")&&invoke("paperSettingsButton","clicked")&&visible("paperSettings");
+                    };
+                    auto stroke=[&](int y){
+                        QPointF start(380,y),end(650,y);
+                        static ulong time=1000;
+                        auto event=[&](QEvent::Type type,QPointF p,Qt::MouseButton button,Qt::MouseButtons buttons){
+                            time+=32;
+                            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                              window,time,p,QPointF(window->mapToGlobal(p.toPoint())),buttons,button,type,Qt::NoModifier);
+                        };
+                        event(QEvent::MouseButtonPress,start,Qt::LeftButton,Qt::LeftButton);
+                        event(QEvent::MouseMove,end,Qt::NoButton,Qt::LeftButton);
+                        event(QEvent::MouseButtonRelease,end,Qt::LeftButton,Qt::NoButton);
+                        settle();
+                    };
+                    auto pixel=[&](QPoint p,const char *rgb){
+                        const auto img=window->grabWindow();
+                        if(img.isNull())return false;
+                        p=QPoint(p.x()*img.width()/window->width(),p.y()*img.height()/window->height());
+                        const auto color=img.pixelColor(p),expected=QColor(rgb);
+                        if(std::abs(color.red()-expected.red())<=4&&std::abs(color.green()-expected.green())<=4&&std::abs(color.blue()-expected.blue())<=4)return true;
+                        std::fprintf(stderr,"Document color pixel %d,%d: expected %s got %s\n",p.x(),p.y(),rgb,qPrintable(color.name()));
+                        return false;
+                    };
+                    if(!openPalette()||!create("Day")||!swatch("A","#b92d2d",false)||!swatch("B","#3852ad",false)||!swatch("C","#faf0d0",false)||
+                       !capture("qt-document-colors-editor")||!invoke("applyDocumentPalette","clicked"))return 8;
+                    if(!openPaper()||!activate("paperPaintSource",4)||!invoke("applyPaperSettings","clicked"))return 8;
+                    if(!invoke("quick-color","clicked")||!invoke("namedBrushSwatch-A","clicked"))return 8;
+                    stroke(250);
+                    if(!invoke("quick-color","clicked")||!capture("qt-document-colors-brush-choices")||
+                       !invoke("preset-color-2","clicked"))return 8;
+                    stroke(330);
+                    if(!pixel({500,250},"#b92d2d")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#faf0d0")||
+                       !capture("qt-document-colors-day"))return 8;
+                    if(!openPalette()||!create("Night")||!swatch("A","#329b55",true)||!swatch("C","#24385b",true)||
+                       !invoke("applyDocumentPalette","clicked"))return 8;
+                    if(!pixel({500,250},"#329b55")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#24385b")||
+                       !capture("qt-document-colors-night"))return 8;
+                    canvas->undo();settle();
+                    if(!pixel({500,250},"#b92d2d")||!pixel({800,210},"#faf0d0"))return 8;
+                    canvas->redo();settle();
+                    if(!openPaper()||!activate("paperPaintSource",1)||!field("paperColor","#ffffff")||
+                       !invoke("applyPaperSettings","clicked")||!pixel({800,210},"#ffffff"))return 8;
+                    if(!canvas->save()||!canvas->open(file))return 8;
+                    settle();
+                    if(!pixel({500,250},"#329b55")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#ffffff"))return 8;
+                    if(!capture("qt-document-colors-fixed-paper-reopened"))return 8;
+                    std::fprintf(stderr,"Document palette and paper UI replay: PASS\n");return 0;
                 }
                 if(paperTest) {
                     using namespace canvas_paper;
