@@ -53,26 +53,56 @@ public class CanvasActivity extends QtActivity {
     }
     // Qt 6.8 forwards generic stylus hover as mouse motion and does
     // not deliver ACTION_BUTTON_PRESS to the tablet event filter.
-    // Forward only the raw non-contact button edge; Qt still owns ink.
+    // Normalize only button/contact edges; the C++ classifier decides
+    // whether an entire press was a menu click. Qt still owns ink samples.
     private static volatile boolean hoverBridgeReady = false;
     public static void setHoverBridgeReady(boolean ready) { hoverBridgeReady = ready; }
-    private static native void nativeHoverButton(float rawX, float rawY);
+    private static native void nativeBarrelState(float rawX, float rawY, boolean down, boolean contact, boolean reset);
+    private static final int BARREL_MASK = MotionEvent.BUTTON_STYLUS_PRIMARY |
+        MotionEvent.BUTTON_STYLUS_SECONDARY | MotionEvent.BUTTON_SECONDARY;
     private int contactDevice = Integer.MIN_VALUE;
-    private int hoverDevice = Integer.MIN_VALUE;
-    private boolean hoverButtonDown = false;
+    private int reportedDevice = Integer.MIN_VALUE;
+    private boolean reportedDown = false, reportedContact = false;
     private static boolean stylus(MotionEvent event) {
         return event.getPointerCount() > 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
+    }
+    private void reportBarrel(MotionEvent event, boolean contact) {
+        if (!hoverBridgeReady) return;
+        int device = event.getDeviceId(), action = event.getActionMasked();
+        if (device != reportedDevice) {
+            if (reportedDevice != Integer.MIN_VALUE) {
+                nativeBarrelState(event.getRawX(), event.getRawY(), false, true, false);
+            }
+            reportedDevice = device;
+            reportedDown = false;
+            reportedContact = false;
+        }
+        int buttons = event.getButtonState();
+        if (action == MotionEvent.ACTION_BUTTON_PRESS) buttons |= event.getActionButton();
+        if (action == MotionEvent.ACTION_BUTTON_RELEASE) buttons &= ~event.getActionButton();
+        boolean down = (buttons & BARREL_MASK) != 0;
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_HOVER_EXIT) {
+            // Leaving proximity is not a button release. Suppress the
+            // pending click; keep its lifetime until a real state change.
+            nativeBarrelState(event.getRawX(), event.getRawY(), reportedDown, contact, true);
+            return;
+        }
+        if (down != reportedDown || contact != reportedContact) {
+            nativeBarrelState(event.getRawX(), event.getRawY(), down, contact, false);
+            reportedDown = down;
+            reportedContact = contact;
+        }
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         rememberTilt(event);
         int action = event.getActionMasked();
-        if (stylus(event) && action == MotionEvent.ACTION_DOWN) {
-            contactDevice = event.getDeviceId();
-            hoverButtonDown = false;
-        }
-        if (event.getDeviceId() == contactDevice &&
-            (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
-            contactDevice = Integer.MIN_VALUE;
+        if (stylus(event) && action == MotionEvent.ACTION_DOWN) contactDevice = event.getDeviceId();
+        if (event.getDeviceId() == contactDevice) {
+            // The final contact event is still part of the stroke, even if
+            // the platform reports all buttons released at that instant.
+            reportBarrel(event, true);
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                contactDevice = Integer.MIN_VALUE;
         }
         return super.dispatchTouchEvent(event);
     }
@@ -80,32 +110,24 @@ public class CanvasActivity extends QtActivity {
         rememberTilt(event);
         if (hoverBridgeReady && stylus(event)) {
             int action = event.getActionMasked();
-            int device = event.getDeviceId();
-            if (device != hoverDevice || action == MotionEvent.ACTION_HOVER_EXIT) {
-                hoverDevice = device;
-                hoverButtonDown = false;
-            }
-            boolean hover = action == MotionEvent.ACTION_HOVER_ENTER ||
-                action == MotionEvent.ACTION_HOVER_MOVE ||
-                action == MotionEvent.ACTION_BUTTON_PRESS ||
-                action == MotionEvent.ACTION_BUTTON_RELEASE;
-            if (hover && device != contactDevice && event.getPressure() <= 0f) {
-                int mask = MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY |
-                    MotionEvent.BUTTON_SECONDARY;
-                int buttons = event.getButtonState();
-                if (action == MotionEvent.ACTION_BUTTON_PRESS) buttons |= event.getActionButton();
-                if (action == MotionEvent.ACTION_BUTTON_RELEASE) buttons &= ~event.getActionButton();
-                boolean down = (buttons & mask) != 0;
-                if (down && !hoverButtonDown) nativeHoverButton(event.getRawX(), event.getRawY());
-                hoverButtonDown = down;
-                // Do not turn the side-button click into a mouse action.
-                // Ordinary hover movement and all touch/contact events
-                // remain with Qt, including interaction inside the wheel.
-                if ((action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE)
-                    && (event.getActionButton() & mask) != 0) return true;
+            boolean relevant = action == MotionEvent.ACTION_HOVER_ENTER ||
+                action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT ||
+                action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE;
+            if (relevant) {
+                boolean contact = event.getDeviceId() == contactDevice || event.getPressure() > 0f;
+                reportBarrel(event, contact);
+                // Only consume non-contact side-button events. Contact and
+                // ordinary hover remain Qt's responsibility.
+                if (!contact && (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE)
+                    && (event.getActionButton() & BARREL_MASK) != 0) return true;
             }
         }
         return super.dispatchGenericMotionEvent(event);
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        if (!hasFocus && hoverBridgeReady)
+            nativeBarrelState(0f, 0f, reportedDown, reportedContact, true);
+        super.onWindowFocusChanged(hasFocus);
     }
     @Override protected void onDestroy() {
         synchronized (CanvasActivity.class) { pending.clear(); }

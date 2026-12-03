@@ -228,6 +228,10 @@ pub trait Tool: Send + Sync {
     /// Optional presentation-only grouping; IDs are open, namespaced values.
     fn group(&self)->Option<ToolGroup>{None}
     fn apply(&self, ctx: &mut ToolContext<'_>, input: Value) -> Result<()>;
+    /// Explicit opt-in for imported diagnostic action commands. Must only
+    /// authorize self-contained document/editor mutations, never file or
+    /// network access. The ordinary apply path still validates the action.
+    fn diagnostic_action(&self,_input:&Value)->bool{false}
     fn gesture(&self) -> Option<&dyn GestureTool> { None }
     /// Recommended interaction coverage; missing cases are advisory in CI.
     /// Override with the actual supported gestures/methods for complex tools.

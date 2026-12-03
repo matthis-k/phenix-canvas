@@ -58,6 +58,15 @@ Not implemented capabilities remain outside product acceptance.
 4. Try layer panel and notebook library. Enable additional tools through Tools; long-press a pinned tool for related variants and settings.
 5. Evaluate graphite and geometric construction. For graphite test light/heavy pressure, tilted vs upright, rapid vs slow motion, and long repeated shading. For geometry, check shared guides, locked snapping and shape adjustment.
 
+## Record a diagnostic
+
+1. Reproduce in a notebook you are comfortable sharing. In the notebook menu, choose **Record diagnostic** and confirm. A **REC** indicator stays visible until you stop.
+2. Repeat the shortest interaction that shows the problem. Useful examples are a long eraser sweep, a guide crossing that disappears, or rapidly changing brush width while its preview is visible.
+3. Lift the pen or finish the gesture, tap **Stop**, and save the JSON locally. If you cancel the picker or saving fails, use **Save pending diagnostic** to try again, or **Discard pending diagnostic** to delete the in-memory copy.
+4. Share the file separately only if you choose. It can contain the starting notebook, assets, raw pointer and command-key events, settings, and timing data. Nothing is uploaded automatically. Include what you expected and where the result diverged.
+
+The replay tools work on disposable copies. Some recordings can only be inspected, not replayed exactly: for example, timed native replay currently requires standard bindings and does not support captured touch/trackpad events or interactions with the radial/settings shell itself. Settings changes routed through the canvas can be replayed, but the standalone adapter does not recreate QML settings-preview rendering. Earlier history and unsupported operations can make semantic replay partial; timing observations are not proof of on-device frame latency.
+
 ## Feedback format
 
 For user-approved tools: goal, steps, expected result, actual result, and whether repeatable. For work-in-progress tools: intended outcome, interaction that felt wrong, preferred behavior, and a sketch if helpful. For performance: tool, stroke count, whether slowdown is during pen motion or pen-up, zoom, approximate gesture duration, and whether a large image/PDF/table is present. Device screenshots or short recordings are useful, but no diagnostic data is required.

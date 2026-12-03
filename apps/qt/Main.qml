@@ -1048,7 +1048,7 @@ ApplicationWindow {
         auxiliaryInputExclusion:interactionStrip
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
-        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
+        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
         focus: true
         onRadialRequested:(tool,position)=>radialWheel.openFor(tool,position)
         onContextRequested: (sections, position) => { contextDialog.sections = sections; contextDialog.open() }
@@ -1059,6 +1059,35 @@ ApplicationWindow {
         nameFilters: ["Canvas documents (*.canvas)"]
         onAccepted: { canvas.open(selectedFile); canvas.forceActiveFocus() }
         onRejected: canvas.forceActiveFocus()
+    }
+    FileDialog {
+        id: diagnosticSave
+        title:"Save diagnostic recording"
+        fileMode:FileDialog.SaveFile
+        defaultSuffix:"json"
+        nameFilters:["Diagnostic recording (*.json)"]
+        onAccepted:{canvas.saveDiagnostic(selectedFile);canvas.forceActiveFocus()}
+        onRejected:canvas.forceActiveFocus()
+    }
+    Dialog {
+        id:diagnosticConsent
+        title:"Record a diagnostic?"
+        modal:true;anchors.centerIn:parent
+        width:Math.min(420,root.width-32)
+        standardButtons:Dialog.Ok|Dialog.Cancel
+        Label {
+            width:parent.width
+            wrapMode:Text.WordWrap
+            text:"Records your document, tool settings and drawing commands for debugging. The recording stays on this device until you choose to share it. Avoid confidential drawings. Includes pointer input, keyboard commands and diagnostic timing. Some operations cannot yet be replayed."
+        }
+        onAccepted:{canvas.startDiagnostic();canvas.forceActiveFocus()}
+    }
+    Dialog {
+        id:diagnosticDiscard
+        title:"Discard unsaved recording?"
+        modal:true;anchors.centerIn:parent
+        standardButtons:Dialog.Discard|Dialog.Cancel
+        onDiscarded:canvas.discardDiagnostic()
     }
     FileDialog {
         id: mediaDialog
@@ -1616,7 +1645,7 @@ ApplicationWindow {
         id:interactionStrip
         objectName:"interactionStatusStrip"
         z:6
-        visible:(!!canvas.interaction.pending || (!!root.activeToolDescriptor.id && root.activeToolDescriptor.readiness!=="approved"))
+        visible:(canvas.diagnosticRecording || !!canvas.interaction.pending || (!!root.activeToolDescriptor.id && root.activeToolDescriptor.readiness!=="approved"))
         width:Math.max(1,Math.min(statusBody.implicitWidth+12,root.guidanceRight-root.guidanceLeft-16))
         height:statusBody.implicitHeight+6+root.guidanceContentInset
         x:(root.guidanceLeft+root.guidanceRight-width)/2
@@ -1631,6 +1660,17 @@ ApplicationWindow {
             anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top
             anchors.leftMargin:6;anchors.rightMargin:6;anchors.topMargin:3+root.guidanceContentInset
             spacing:4
+            Label {
+                visible:canvas.diagnosticRecording
+                text:"● REC";color:"#a32020";font.pixelSize:11;font.bold:true
+                Accessible.name:"Diagnostic recording active"
+                Layout.alignment:Qt.AlignVCenter
+            }
+            ToolButton {
+                objectName:"stopDiagnosticRecording"
+                visible:canvas.diagnosticRecording;text:"Stop";font.pixelSize:11;padding:3;implicitHeight:28
+                onClicked:if(canvas.stopDiagnostic())diagnosticSave.open()
+            }
             Label {
                 id:statusText
                 objectName:"interactionStatusText"
@@ -1685,7 +1725,25 @@ ApplicationWindow {
         y:root.popupY(root.anchorRect(dock),width,height,root.sideDock)
         width:240;modal:false;closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         ColumnLayout {
-            Button{text:"Open notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();openDialog.open()}}
+            Button{text:"Open notebook";enabled:!canvas.diagnosticRecording;Layout.fillWidth:true;onClicked:{fileMenu.close();openDialog.open()}}
+            Button{
+                objectName:"diagnosticRecordButton"
+                text:canvas.diagnosticRecording?"Stop diagnostic recording":"Record diagnostic"
+                enabled:!canvas.diagnosticAvailable;Layout.fillWidth:true
+                onClicked:{
+                    fileMenu.close()
+                    if(canvas.diagnosticRecording){if(canvas.stopDiagnostic())diagnosticSave.open()}
+                    else diagnosticConsent.open()
+                }
+            }
+            Button{
+                text:"Save pending diagnostic";visible:canvas.diagnosticAvailable;Layout.fillWidth:true
+                onClicked:{fileMenu.close();diagnosticSave.open()}
+            }
+            Button{
+                text:"Discard pending diagnostic";visible:canvas.diagnosticAvailable;Layout.fillWidth:true
+                onClicked:{fileMenu.close();diagnosticDiscard.open()}
+            }
             Button{text:"Save notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.save()}}
             Repeater {
                 model:canvas.tools.filter(t=>t.file_input && t.file_input.length)
@@ -1916,7 +1974,7 @@ ApplicationWindow {
         id:radialWheel
         objectName:"radialQuickSettings"
         parent:root.contentItem
-        width:Math.max(1,Math.min(360,root.width-16,root.safeHeight-16))
+        width:Math.max(1,Math.min(Math.max(360,96+144*navigationDepth),root.width-16,root.safeHeight-16))
         height:width
         padding:0
         modal:true;dim:false;focus:true;z:45
@@ -1928,37 +1986,49 @@ ApplicationWindow {
         property var swatches:[]
         property var colorParameter:null
         property var groups:[]
-        property var selectedGroup:null
-        property int page:0 // 0 quick settings, 1 tool groups, 2 group members
-        readonly property var pageItems:page===1?groups:page===2&&selectedGroup?selectedGroup.members:[]
+        // Rings retain their geometry for the entire invocation. A branch is
+        // an ordered stack of entry sectors, not a series of replacement pages.
+        property var rings:[]
+        property var branch:[]
+        readonly property int page:rings.length // zero = quick settings
+        readonly property int navigationDepth:treeDepth(groups)
+        readonly property var navigationItems:rings.reduce((all,ring)=>all.concat(ring),[])
         readonly property var toolDescriptor:canvas.tools.find(t=>t.id===toolId)||({})
-        property int pendingNavigation:-3 // -3 none, -2 back, -1 open groups
         property int activeSector:-1
-        // Center-origin outward flicks are available on navigation pages.
-        property bool flickArmed:false
-        property int flickTarget:-3
+        property bool navigating:false
+        property var lastPosition:null
+        property var pendingBack:null
+        property string highlighted:""
+        readonly property real boundarySlop:8*360/width
+        Timer {
+            id:backGrace
+            interval:100
+            repeat:false
+            onTriggered:radialWheel.confirmBack()
+        }
         property real paletteStart:0
         property real outerRadius:162
         property real innerRadius:48
         property real center:180
         // One layout for the navigation glyph and its painted label.
         // Coordinates are in the canonical 360-unit wheel.
-        function sectorTextBox(a,b,halfHeight){
+        function sectorTextBox(a,b,halfHeight,r1,r2){
+            const ri=r1===undefined?innerRadius:r1,ro=r2===undefined?outerRadius:r2
             const t=((a+b)/2-90)*Math.PI/180,ux=Math.cos(t),uy=Math.sin(t)
             const cosHalf=Math.cos(Math.min(89,(b-a)/2-2)*Math.PI/180)
             function fits(x,y,w){
                 // The nearest point of the rectangle must clear
                 // the hub; its four corners must clear the rim
                 // and both straight sector boundaries.
-                if(Math.hypot(Math.max(0,Math.abs(x)-w),Math.max(0,Math.abs(y)-halfHeight))<innerRadius+3)return false
+                if(Math.hypot(Math.max(0,Math.abs(x)-w),Math.max(0,Math.abs(y)-halfHeight))<ri+3)return false
                 for(const dx of [-w,w])for(const dy of [-halfHeight,halfHeight]){
                     const px=x+dx,py=y+dy,r=Math.hypot(px,py)
-                    if(r>outerRadius-3||px*ux+py*uy<r*cosHalf)return false
+                    if(r>ro-3||px*ux+py*uy<r*cosHalf)return false
                 }
                 return true
             }
             let bestWidth=0,bestRadius=0
-            for(let r=innerRadius+halfHeight;r<=outerRadius-halfHeight;r+=3){
+            for(let r=ri+halfHeight;r<=ro-halfHeight;r+=3){
                 let lo=0,hi=70
                 if(!fits(ux*r,uy*r,0))continue
                 for(let j=0;j<8;j++){
@@ -1970,16 +2040,128 @@ ApplicationWindow {
             }
             return {x:center+ux*bestRadius,y:center+uy*bestRadius,halfWidth:bestWidth}
         }
-        function navigationTextBox(index){
-            const step=360/pageItems.length
-            return sectorTextBox(index*step,(index+1)*step,29)
+        function children(node){return node.members||[]}
+        function treeDepth(items){
+            let depth=0
+            for(const item of items)depth=Math.max(depth,1+treeDepth(children(item)))
+            return depth
+        }
+        function angleDelta(a,b){return ((a-b+540)%360+360)%360-180}
+        function ringBoundary(depth){return innerRadius+(outerRadius-innerRadius)*depth/Math.max(1,navigationDepth)}
+        function layoutRing(items,depth,parent){
+            const ri=ringBoundary(depth),ro=ringBoundary(depth+1)
+            const radius=(ri+ro)/2
+            // Reserve enough tangential space for a comfortable target and
+            // label; spread only the root over the whole circle by default.
+            const target=48*360/width
+            const step=parent?Math.min(360/items.length,Math.max(24,2*Math.asin(Math.min(1,target/(2*radius)))*180/Math.PI)):360/items.length
+            const origin=parent?parent.mid-items.length*step/2:0
+            return items.map((node,index)=>({
+                node,index,depth,inner:ri,outer:ro,
+                start:origin+index*step,end:origin+(index+1)*step,
+                mid:origin+(index+.5)*step,key:depth+":"+index
+            }))
+        }
+        function navigationTextBox(entry){
+            // A third ring is only 38 canonical units thick. A fixed
+            // 40-unit block makes its glyph and label disappear entirely.
+            // Fit both as one scaled block; never change the hit geometry.
+            let scale=Math.min(1,(entry.outer-entry.inner-6)/42)
+            let box={x:center,y:center,halfWidth:0}
+            while(scale>=0.25){
+                box=sectorTextBox(entry.start,entry.end,21*scale,entry.inner,entry.outer)
+                if(box.halfWidth>=13*scale)break
+                scale*=0.85
+            }
+            return {x:box.x,y:box.y,halfWidth:box.halfWidth,scale}
+        }
+        function containsTool(node){
+            const members=children(node)
+            return members.length?members.some(containsTool):node.id===toolId
+        }
+        function inAngle(entry,angle){
+            const half=(entry.end-entry.start)/2
+            return half>=180||Math.abs(angleDelta(angle,entry.mid))<=half
+        }
+        function hitRing(pos,ring){
+            if(!ring||!ring.length||pos.r<ring[0].inner||pos.r>ring[0].outer)return null
+            return ring.find(e=>inAngle(e,pos.angle))||null
+        }
+        function currentHit(pos){return hitRing(pos,rings[rings.length-1])}
+        function clearBack(){backGrace.stop();pendingBack=null}
+        function resetNavigation(){
+            clearBack();rings=[];branch=[];navigating=false;lastPosition=null;highlighted=""
+        }
+        function enterSelection(){
+            if(!groups.length)return false
+            rings=[layoutRing(groups,0,null)];branch=[]
+            return true
+        }
+        function expand(entry){
+            const members=children(entry.node)
+            if(!members.length)return
+            clearBack()
+            branch=branch.concat([entry])
+            rings=rings.concat([layoutRing(members,entry.depth+1,entry)])
+        }
+        function popRing(){
+            clearBack()
+            if(branch.length){
+                branch=branch.slice(0,-1)
+                rings=rings.slice(0,-1)
+            }
+        }
+        function confirmBack(){
+            if(!pendingBack||!lastPosition||!navigating)return
+            const entry=pendingBack
+            if(lastPosition.r<entry.outer&&inAngle(entry,lastPosition.angle))popRing()
+            else clearBack()
+            updateHighlight(lastPosition)
+            wheelPaint.requestPaint()
+        }
+        function updateHighlight(pos){
+            const hit=currentHit(pos)
+            highlighted=hit?hit.key:""
+        }
+        // Process a continuous pointer path, including segments spanning
+        // multiple rings between coalesced move events.
+        function navigateTo(pos,previous,pressedHere){
+            const inward=previous&&pos.r<previous.r
+            if(branch.length){
+                const entry=branch[branch.length-1],boundary=entry.outer
+                if(pendingBack&&(!inAngle(entry,pos.angle)||pos.r>=boundary))clearBack()
+                if(inward&&previous.r>=boundary&&pos.r<boundary&&inAngle(entry,pos.angle)){
+                    pendingBack=entry
+                    backGrace.restart()
+                }
+                if(pendingBack&&pos.r<boundary-boundarySlop)popRing()
+            }
+            const hit=currentHit(pos)
+            // Backtracking must not immediately re-enter the folder just
+            // popped. A fresh press or outward progress can enter a folder.
+            if(hit&&children(hit.node).length&&(pressedHere||!inward))expand(hit)
+            updateHighlight(pos)
+        }
+        function moveNavigation(pos){
+            if(!navigating)return
+            if(!lastPosition){lastPosition=pos;return}
+            const from=lastPosition,dx=pos.x-from.x,dy=pos.y-from.y
+            const count=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(2,boundarySlop/2)))
+            if(dx||dy){
+                for(let i=1;i<=count;i++){
+                    const next=polarPosition(from.x+dx*i/count,from.y+dy*i/count)
+                    navigateTo(next,lastPosition,false)
+                    lastPosition=next
+                }
+            }
+            wheelPaint.requestPaint()
         }
         function openFor(tool,position){
             const menu=canvas.menu(tool)
             if(tool!==canvas.tool||!menu.radial)return false
             toolId=tool;panel=menu.panel||({values:{}})
             groups=menu.radial.groups||[]
-            selectedGroup=null;page=0;pendingNavigation=-3
+            resetNavigation()
             sectors=menu.radial.sectors||[]
             paletteStart=menu.radial.palette_start
             colorParameter=menu.radial.palette||null
@@ -2022,29 +2204,22 @@ ApplicationWindow {
             root.queueParameter(toolId,p.key,value)
             wheelPaint.requestPaint()
         }
-        function positionAt(px,py){
-            const x=px*360/width-center,y=py*360/height-center
-            return {r:Math.hypot(x,y),angle:(Math.atan2(y,x)*180/Math.PI+450)%360}
+        function polarPosition(x,y){
+            return {x,y,r:Math.hypot(x,y),angle:(Math.atan2(y,x)*180/Math.PI+450)%360}
         }
-        function navigationAt(pos){
-            if(pos.r>outerRadius+7)return -3
-            if(page!==0){
-                if(pos.r<innerRadius)return -2
-                if(!pageItems.length)return -3
-                return Math.min(pageItems.length-1,Math.floor(pos.angle/360*pageItems.length))
-            }
-            if(groups.length&&pos.r<innerRadius)return -1
-            return -3
+        function positionAt(px,py){
+            return polarPosition(px*360/width-center,py*360/height-center)
         }
         function startAt(px,py){
             const pos=positionAt(px,py)
-            pendingNavigation=navigationAt(pos)
-            flickArmed=false;flickTarget=-3
-            // Commit only on release. Center-out flicks choose one sector
-            // on the current navigation page; ring-origin taps stay latched.
-            if(pendingNavigation!==-3){wheelPaint.requestPaint();return}
+            // A stationary pointer-down in the hub switches modes before
+            // any motion or release. The MouseArea retains the same grab.
+            if(page!==0||(pos.r<innerRadius&&enterSelection())){
+                navigating=true;lastPosition=pos;clearBack()
+                navigateTo(pos,null,true)
+                wheelPaint.requestPaint();return
+            }
             if(pos.r<innerRadius||pos.r>outerRadius+7){close();return}
-            if(page!==0)return
             const indexOfSector=sectors.findIndex(s=>pos.angle>=s.start&&pos.angle<s.end)
             if(indexOfSector>=0){
                 activeSector=indexOfSector
@@ -2065,46 +2240,39 @@ ApplicationWindow {
                 }
             }
         }
-        function updateFlick(pos){
-            if(page===0||pendingNavigation!==-2)return
-            if(pos.r>=innerRadius+12)flickArmed=true
-            if(flickArmed){
-                const target=navigationAt(pos)
-                flickTarget=pos.r>=innerRadius+12&&target>=0?target:-3
-            }
-        }
         function dragAt(px,py){
             const pos=positionAt(px,py)
             if(activeSector>=0)chooseNumber(activeSector,pos.r)
-            else if(page!==0&&pendingNavigation===-2){
-                updateFlick(pos);wheelPaint.requestPaint()
-            }
+            else moveNavigation(pos)
         }
         function finishAt(px,py){
             const pos=positionAt(px,py)
-            if(activeSector>=0){chooseNumber(activeSector,pos.r);root.flushParameter(toolId,sectors[activeSector].parameter.key)}
-            updateFlick(pos)
-            const pending=flickArmed?flickTarget:pendingNavigation
-            pendingNavigation=-3;activeSector=-1;flickArmed=false;flickTarget=-3
-            if(pending!==-3&&navigationAt(pos)===pending){
-                if(pending===-2){
-                    page=Math.max(0,page-1)
-                    if(page!==2)selectedGroup=null
-                }else if(pending===-1){
-                    page=1
-                }else if(page===1&&groups[pending]){
-                    selectedGroup=groups[pending]
-                    page=2
-                }else if(page===2&&pageItems[pending]){
-                    const id=pageItems[pending].id
+            if(activeSector>=0){
+                chooseNumber(activeSector,pos.r)
+                root.flushParameter(toolId,sectors[activeSector].parameter.key)
+            }
+            if(navigating){
+                moveNavigation(pos)
+                const target=currentHit(pos)
+                // Never activate a hidden ancestor, folder or empty space.
+                if(target&&!children(target.node).length){
+                    const id=target.node.id
                     close()
                     Qt.callLater(()=>canvas.activate(id))
                 }
             }
+            clearBack();activeSector=-1;navigating=false;lastPosition=null;highlighted=""
             wheelPaint.requestPaint()
         }
-        function cancelAt(){if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key);pendingNavigation=-3;activeSector=-1;flickArmed=false;flickTarget=-3;wheelPaint.requestPaint()}
-        onClosed:{if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key);pendingNavigation=-3;page=0;selectedGroup=null;activeSector=-1;flickArmed=false;flickTarget=-3;canvas.forceActiveFocus()}
+        function cancelAt(){
+            if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key)
+            clearBack();activeSector=-1;navigating=false;lastPosition=null;highlighted=""
+            wheelPaint.requestPaint()
+        }
+        onClosed:{
+            if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key)
+            activeSector=-1;resetNavigation();canvas.forceActiveFocus()
+        }
         contentItem:Item{
             Canvas {
                 id:wheelPaint
@@ -2134,10 +2302,11 @@ ApplicationWindow {
                     // Keep text upright, but fit its entire rectangular block
                     // inside the annular sector. Radial offsets alone make
                     // labels and values collide in horizontal wedges.
-                    function sectorLabel(a,b,title,value,withIcon){
+                    function sectorLabel(a,b,title,value,withIcon,entry){
                         const hasValue=value!==undefined
-                        const box=radialWheel.sectorTextBox(a,b,withIcon?29:hasValue?18:12)
-                        if(box.halfWidth<3)return
+                        const box=entry?radialWheel.navigationTextBox(entry):radialWheel.sectorTextBox(a,b,hasValue?18:12)
+                        const scale=entry?box.scale:1
+                        if(box.halfWidth<3||scale<0.25)return
                         const x=box.x,y=box.y,maxWidth=2*box.halfWidth-2
                         ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="white"
                         function elide(s){
@@ -2145,7 +2314,7 @@ ApplicationWindow {
                             while(s.length&&ctx.measureText(s+"…").width>maxWidth)s=s.slice(0,-1)
                             return ctx.measureText(s+"…").width<=maxWidth?s+"…":""
                         }
-                        ctx.font="10px sans-serif"
+                        ctx.font=10*scale+"px sans-serif"
                         title=String(title)
                         let lines=[title]
                         if(ctx.measureText(title).width>maxWidth){
@@ -2157,8 +2326,8 @@ ApplicationWindow {
                                 if(width<score){score=width;lines=[first,second]}
                             }
                         }
-                        const startY=withIcon?y+7:y-(lines.length-1)*6-(hasValue?6:0)
-                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*12)
+                        const startY=withIcon?y+4*scale:y-(lines.length-1)*6-(hasValue?6:0)
+                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*12*scale)
                         if(hasValue){
                             ctx.font="11px sans-serif"
                             ctx.fillText(elide(String(value)),x,y+(lines.length===2?12:7))
@@ -2169,17 +2338,17 @@ ApplicationWindow {
                     const sectors=radialWheel.sectors
                     const swatches=radialWheel.swatches
                     const accent=root.uiFocus
-                    const items=radialWheel.pageItems
-                    if(radialWheel.page!==0&&items.length){
-                        const step=360/items.length
-                        for(let i=0;i<items.length;i++){
-                            const member=items[i]
-                            const selected=radialWheel.page===1?member.members.some(t=>t.id===radialWheel.toolId):member.id===radialWheel.toolId
-                            wedge(i*step+1,(i+1)*step-1,inner,outer,selected||radialWheel.pendingNavigation===i||radialWheel.flickTarget===i?accent:"#37414d",selected?"white":null)
-                            sectorLabel(i*step,(i+1)*step,member.label,undefined,true)
+                    const items=radialWheel.navigationItems
+                    if(radialWheel.page!==0){
+                        for(const entry of items){
+                            const selected=radialWheel.containsTool(entry.node)
+                            const expanded=radialWheel.branch.some(e=>e.key===entry.key)
+                            const hot=radialWheel.highlighted===entry.key
+                            wedge(entry.start+1,entry.end-1,entry.inner,entry.outer,selected||expanded||hot?accent:"#37414d",expanded?"white":null)
+                            sectorLabel(entry.start,entry.end,entry.node.label,undefined,true,entry)
                         }
                         ctx.beginPath();ctx.arc(c,c,inner-4,0,2*Math.PI);ctx.fillStyle="#faf9f4";ctx.fill()
-                        label(0,0,"Back",13,"#303842")
+                        label(0,0,"Tools",13,"#303842")
                         return
                     }
                     for(let i=0;i<sectors.length;i++){
@@ -2210,7 +2379,7 @@ ApplicationWindow {
                         sectorLabel(a,a+step,"Custom")
                     }
                     ctx.beginPath();ctx.arc(c,c,inner-4,0,2*Math.PI);ctx.fillStyle="#faf9f4";ctx.fill()
-                    ctx.strokeStyle=radialWheel.pendingNavigation===-1?accent:"#718094";ctx.lineWidth=2;ctx.stroke()
+                    ctx.strokeStyle="#718094";ctx.lineWidth=2;ctx.stroke()
                     if(radialWheel.groups.length)label(90,35,"⌄",14,"#303842")
                 }
             }
@@ -2231,16 +2400,15 @@ ApplicationWindow {
                 width:28;height:28
             }
             Repeater {
-                model:radialWheel.pageItems
+                model:radialWheel.navigationItems
                 delegate:ToolGlyph{
                     required property var modelData
-                    required property int index
-                    readonly property var labelBox:radialWheel.navigationTextBox(index)
-                    visible:labelBox.halfWidth>=12
-                    width:parent.width*24/360;height:width
+                    readonly property var labelBox:radialWheel.navigationTextBox(modelData)
+                    visible:labelBox.scale>=0.25&&labelBox.halfWidth>=10*labelBox.scale
+                    width:parent.width*20/360*labelBox.scale;height:width
                     x:labelBox.x*parent.width/360-width/2
-                    y:(labelBox.y-13)*parent.height/360-height/2
-                    svg:modelData.icon||""
+                    y:(labelBox.y-11*labelBox.scale)*parent.height/360-height/2
+                    svg:modelData.node.icon||""
                     ink:"white"
                 }
             }
