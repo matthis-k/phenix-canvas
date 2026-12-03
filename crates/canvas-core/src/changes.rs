@@ -14,6 +14,7 @@ pub struct DocumentChanges {
     pub measurement_changed:bool,
     layers:Option<(Arc<Vec<Layer>>,Arc<Vec<Layer>>)>,
     measurement:Option<(MeasurementSettings,MeasurementSettings)>,
+    named_palette:Option<(NamedPalette,NamedPalette)>,
     resources:BTreeMap<u64,(Option<Asset>,Option<Asset>)>,
     /// Only needed when surviving, unchanged objects actually reorder.
     order:Option<(Vec<u64>,Vec<u64>)>,
@@ -39,6 +40,7 @@ impl DocumentChanges {
         let mut out=Self{from_revision:from,to_revision:to,layers_changed:before.layers!=after.layers,
             measurement_changed:before.measurement!=after.measurement,next_id:after.next_id,..Default::default()};
         if out.layers_changed{out.layers=Some((before.layers.clone(),after.layers.clone()));}
+        if !before.named_palette.same_slots(&after.named_palette){out.named_palette=Some((before.named_palette.clone(),after.named_palette.clone()));}
         if out.measurement_changed{out.measurement=Some((before.measurement,after.measurement));}
         let prefix=if Arc::ptr_eq(&before.objects,&after.objects){before.objects.len()}else{before.objects.iter().zip(after.objects.iter()).take_while(|(a,b)|a.id==b.id).count()};
         out.object_order_changed=prefix!=before.objects.len()||prefix!=after.objects.len();
@@ -89,6 +91,7 @@ impl DocumentChanges {
             }
             for (a,b) in next.resources.values_mut(){std::mem::swap(a,b);}
             if let Some((a,b))=&mut next.layers{std::mem::swap(a,b);}
+            if let Some((a,b))=&mut next.named_palette{std::mem::swap(a,b);}
             if let Some((a,b))=&mut next.measurement{std::mem::swap(a,b);}
             if let Some((a,b))=&mut next.order{std::mem::swap(a,b);}
         }
@@ -140,6 +143,7 @@ impl DocumentChanges {
             }
         }
         if let Some((_,layers))=&self.layers{doc.layers=layers.clone();}
+        if let Some((_,palette))=&self.named_palette{doc.named_palette=palette.clone();}
         if let Some((_,measurement))=&self.measurement{doc.measurement=*measurement;}
         for (id,(_,asset)) in &self.resources{
             match asset{Some(a)=>{Arc::make_mut(&mut doc.assets).insert(*id,a.clone());},None=>{Arc::make_mut(&mut doc.assets).remove(id);}}

@@ -13,7 +13,9 @@ pub type Sample=PointerSample;
 pub struct Ink {
     pub samples: Vec<Sample>, pub width: f64,
     #[serde(default)] pub smoothing: f64,
+    /// Literal color, also the saved fallback of an explicitly linked slot.
     #[serde(default = "default_color")] pub color: [u8;3],
+    #[serde(default,skip_serializing_if="Option::is_none")] pub color_slot:Option<String>,
     #[serde(default = "opaque")] pub opacity: f64,
     #[serde(default = "yes")] pub pressure: bool,
     #[serde(default)] pub pressure_opacity:f64,
@@ -37,6 +39,7 @@ fn decode(schema: u32, value: &Value) -> Result<Ink> {
     Ok(ink)
 }
 fn validate_ink(ink:&Ink)->Result<()>{
+    if let Some(key)=ink.color_slot.as_deref(){canvas_core::validate_named_color_key(key)?;}
     if ink.samples.is_empty() || !(0.01..=1.).contains(&ink.opacity) || !(0. ..=1.).contains(&ink.pressure_opacity) || !(0.01..=1.).contains(&ink.flow) || !ink.width.is_finite() || ink.width <= 0. || !(0. ..=1.).contains(&ink.smoothing) || ink.samples.iter().any(|s|s.validate().is_err()) { return Err("invalid ink".into()); }
     let [lo,hi]=ink.pressure_range;
     if !(0. ..=1.).contains(&lo)||!(lo..=1.).contains(&hi){return Err("invalid pressure range".into());}
@@ -70,6 +73,26 @@ pub struct InkType;
 impl ObjectType for InkType {
     fn id(&self) -> &'static str { TYPE }
     fn erasable(&self)->bool{true}
+    fn named_color_binding<'a>(&self,schema:u32,payload:&'a Value)->Option<canvas_core::NamedColorBinding<'a>>{
+        if schema!=1{return None;}
+        let key=payload.get("color_slot")?.as_str()?;
+        let fallback=payload.get("color").and_then(|v|<[u8;3]>::deserialize(v).ok()).unwrap_or_else(default_color);
+        Some(canvas_core::NamedColorBinding{key,fallback})
+    }
+    fn edit_named_color_binding(&self,schema:u32,payload:&Value,key:Option<&str>)->Result<Value>{
+        if schema!=1{return Err("unsupported ink schema".into());}
+        let mut next=payload.clone();
+        let fields=next.as_object_mut().ok_or("invalid ink payload")?;
+        if let Some(key)=key{
+            canvas_core::validate_named_color_key(key)?;
+            fields.insert("color_slot".into(),Value::String(key.into()));
+            // The fallback remains original authored RGB, never the active
+            // palette sample. Make it explicit for older default-color ink.
+            fields.entry("color").or_insert_with(||serde_json::json!(default_color()));
+        }else{fields.remove("color_slot");}
+        Ok(next)
+    }
+
     fn contact_segments(&self,schema:u32,payload:&Value)->Result<Option<Vec<canvas_render::textured::Contact>>>{
         textured_contacts(schema,payload)
     }
@@ -558,7 +581,7 @@ impl InkBrush{
                 tilt_gain:number("tilt_gain")?,pressure_width:number("pressure_width")?,accumulation:number("accumulation")?,
                 hardness:self.texture.and_then(|t|t.hardness).map(|_|number("hardness")).transpose()?})
         }else{None};
-        let ink=Ink{samples,texture,width:number("width")?,color:serde_json::from_value(settings["color"].clone())?,
+        let ink=Ink{samples,texture,width:number("width")?,color:serde_json::from_value(settings["color"].clone())?,color_slot:None,
             opacity:number("opacity")?,flow:1.,pressure:self.pressure,
             pressure_range:settings.get("pressure_range").map(|v|serde_json::from_value(v.clone())).transpose()?.unwrap_or_else(full_pressure_range),
             uniform_coverage:self.uniform_coverage(settings),
@@ -930,6 +953,9 @@ fn eraser_preview(ctx:&ToolRead<'_>,last:Option<Point>,hidden:BTreeSet<u64>,mut 
         // negotiated representation as the committed object and keep its
         // layer/stack position. Empty fragment lists need no geometry.
         if pieces.is_empty(){continue;}
+        let named=if o.outline.is_none(){
+            INK_TYPE.named_color_binding(o.schema,&o.payload).map(|binding|ctx.document.named_palette().resolve(binding))
+        }else{None};
         if accelerated&&o.outline.is_none()&&pieces.iter().all(|piece|piece.ink.texture.is_some_and(analytic_contact_material)){
             if !state.contacts.contains_key(id){
                 let mut contacts=vec![];
@@ -938,7 +964,9 @@ fn eraser_preview(ctx:&ToolRead<'_>,last:Option<Point>,hidden:BTreeSet<u64>,mut 
                 }
                 state.contacts.insert(*id,std::sync::Arc::new(contacts));
             }
-            p.contact_groups.push(canvas_core::ContactPreviewGroup{source:Some(*id),transform:o.transform,contacts:state.contacts[id].as_ref().clone()});
+            let mut contacts=state.contacts[id].as_ref().clone();
+            if let Some(named)=named{named.paint_contacts(&mut contacts);}
+            p.contact_groups.push(canvas_core::ContactPreviewGroup{source:Some(*id),transform:o.transform,contacts});
             continue;
         }
         if !state.rendered.contains_key(id){
@@ -949,7 +977,9 @@ fn eraser_preview(ctx:&ToolRead<'_>,last:Option<Point>,hidden:BTreeSet<u64>,mut 
         // The preview transport still owns its group vector; reuse the
         // expensive brush tessellation for every unchanged erased object.
         p.replacement_sources.insert(p.groups.len(),*id);
-        p.groups.push((o.transform,state.rendered[id].as_ref().clone()));
+        let mut paths=state.rendered[id].as_ref().clone();
+        if let Some(named)=named{named.paint_primitives(&mut paths);}
+        p.groups.push((o.transform,paths));
     }
     p.state=Some(canvas_core::PreviewState::new(state));
     if let Some(last)=last {
@@ -971,7 +1001,7 @@ mod typed_preview_tests{
     fn retained_eraser_fragment_has_conservative_bounds_and_reuses_geometry()->Result<()>{
         use canvas_core::Transform;
         let ink=Ink{samples:(0..=1000).map(|i|Sample::new(Point::new(i as f64,0.),0.6)).collect(),
-            width:2.,smoothing:0.,color:[25,40,55],opacity:0.8,pressure:false,pressure_opacity:0.,
+            width:2.,smoothing:0.,color:[25,40,55],color_slot:None,opacity:0.8,pressure:false,pressure_opacity:0.,
             uniform_coverage:false,pressure_range:[0.,1.],flow:0.7,texture:None};
         let transform=Transform::rotation(0.3).then(Transform::translation(Point::new(25.,70.)));
         let piece=EraseFragment::new(ink,transform);
@@ -1246,7 +1276,7 @@ pub fn textured_contact_mesh(schema:u32,payload:&Value)->Result<Option<Vec<canva
 fn textured_mesh_preserves_pressure_tilt_and_stationary_contact(){
     let mut samples=vec![Sample::new(Point::new(10.,20.),0.2),Sample::new(Point::new(110.,20.),0.8)];
     let t=GRAPHITE.texture.unwrap();
-    let mut ink=Ink{samples:samples.clone(),width:20.,smoothing:0.,color:GRAPHITE.color,opacity:GRAPHITE.opacity,pressure:false,pressure_opacity:1.,uniform_coverage:false,pressure_range:[0.,1.],flow:GRAPHITE.flow,texture:Some(t)};
+    let mut ink=Ink{samples:samples.clone(),width:20.,smoothing:0.,color:GRAPHITE.color,color_slot:None,opacity:GRAPHITE.opacity,pressure:false,pressure_opacity:1.,uniform_coverage:false,pressure_range:[0.,1.],flow:GRAPHITE.flow,texture:Some(t)};
     let original_contacts=contacts_for_ink(&ink).unwrap().unwrap();
     let original=textured_contact_mesh(1,&serde_json::to_value(&ink).unwrap()).unwrap().unwrap();
     // A pressure ramp requires more than one contact even on a straight
@@ -1267,7 +1297,7 @@ fn textured_mesh_preserves_pressure_tilt_and_stationary_contact(){
 #[cfg(test)]
 #[test]
 fn gpu_preview_retains_subdivision_and_matches_full_rebuild()->Result<()>{
-    let mut ink=Ink{samples:(0..64).map(|i|Sample::new(Point::new(i as f64*2.,(i as f64*0.2).sin()*20.),0.2+i as f64/100.)).collect(),width:20.,smoothing:0.75,color:GRAPHITE.color,opacity:GRAPHITE.opacity,pressure:true,pressure_opacity:1.,uniform_coverage:false,pressure_range:[0.,1.],flow:GRAPHITE.flow,texture:GRAPHITE.texture};
+    let mut ink=Ink{samples:(0..64).map(|i|Sample::new(Point::new(i as f64*2.,(i as f64*0.2).sin()*20.),0.2+i as f64/100.)).collect(),width:20.,smoothing:0.75,color:GRAPHITE.color,color_slot:None,opacity:GRAPHITE.opacity,pressure:true,pressure_opacity:1.,uniform_coverage:false,pressure_range:[0.,1.],flow:GRAPHITE.flow,texture:GRAPHITE.texture};
     let mut previous=None;
     for step in 0..6{
         let mut geometry=InkGeometry::update(&ink,previous.as_ref());
