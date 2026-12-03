@@ -918,7 +918,10 @@ int main(int argc,char **argv) {
                 QQmlExpression deepRadialLabel(qmlContext(radialPopup),radialPopup,QStringLiteral(
                     "[0, 90, 180, 270].every(angle => {"
                     "const box = navigationTextBox({ start: angle-15, end: angle+15, inner:124, outer:162 });"
-                    "return box.scale >= 0.25 && box.halfWidth >= 13 * box.scale;"
+                    "const glyphBottom = box.glyphCenter + box.glyphSize/2;"
+                    "const textTop = box.firstBaseline - 10*box.scale;"
+                    "return box.scale >= 0.25 && box.halfWidth >= 13 * box.scale &&"
+                    "textTop - glyphBottom >= 2.9*box.scale;"
                     "})"));
                 if(!deepRadialLabel.evaluate().toBool()||deepRadialLabel.hasError()){
                     std::fprintf(stderr,"Deep radial sectors lost their glyph and label\n");return 8;
