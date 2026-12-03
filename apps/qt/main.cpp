@@ -419,6 +419,22 @@ int main(int argc,char **argv) {
     const int scenarioIndex=args.indexOf("--input-scenario");
     const bool scenario=scenarioIndex>=0 && scenarioIndex+1<args.size();
     const auto artifacts=qEnvironmentVariable("CANVAS_RENDER_ARTIFACT_DIR");
+    const int nativeReplayIndex=args.indexOf("--diagnostic-native-replay");
+    if(nativeReplayIndex>=0){
+        if(nativeReplayIndex+1>=args.size())return 9;
+        QTemporaryDir scratch;
+        QFile file(args.at(nativeReplayIndex+1));
+        if(!scratch.isValid()||!file.open(QIODevice::ReadOnly)||file.size()>64*1024*1024)return 9;
+        const auto bytes=file.read(64*1024*1024+1);
+        if(bytes.size()>64*1024*1024)return 9;
+        QQuickWindow window;window.resize(640,480);
+        auto *canvas=new CanvasItem(window.contentItem());
+        canvas->setSize({640,480});
+        if(!canvas->nativeDiagnosticReplay(bytes,scratch.filePath("replay.canvas"))){
+            std::fprintf(stderr,"Native diagnostic replay: %s\n",qPrintable(canvas->error()));return 9;
+        }
+        return 0;
+    }
     if(smoke||scenario||shellTest||bench||gallery) {
         qInstallMessageHandler(diagnostics);
         QTemporaryDir dir;

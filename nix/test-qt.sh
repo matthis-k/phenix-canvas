@@ -36,9 +36,11 @@ run_case() {
 run_case renderer --smoke-test
 run_case shell --shell-test
 QT_SCALE_FACTOR=2 run_case icons-hidpi --icon-test
-for kind in mouse keyboard pen touch trackpad mixed media parity; do
+for kind in mouse keyboard pen touch trackpad mixed media parity diagnostic; do
     run_case "$kind" --input-scenario "$kind"
 done
+# Exercise the exact exported recording in a fresh process.
+run_case diagnostic-native --diagnostic-native-replay "$out/qt-diagnostic.json"
 run_case benchmark --benchmark
 cat "$out/results.tsv"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

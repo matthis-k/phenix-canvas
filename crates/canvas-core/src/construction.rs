@@ -832,6 +832,18 @@ impl<S:Construction> Tool for ConstructionTool<S>{
         Ok(())
     }
     fn context_menu(&self,_ctx:&ToolRead<'_>,_at:Point)->Result<Option<ToolMenu>>{Ok(None)}
+    fn diagnostic_action(&self,input:&Value)->bool{
+        // Construction commands are pure document/editor operations. Reject
+        // unknown fields at the envelope rather than treating them as actions.
+        let Some(fields)=input.as_object()else{return false;};
+        if fields.len()!=1{return false;}
+        if let Some(command)=fields.get("construction"){
+            return serde_json::from_value::<Command>(command.clone()).is_ok();
+        }
+        // Settings are validated against the contributing shape's descriptors
+        // during apply; this action cannot load a resource or run host code.
+        fields.get("settings").is_some_and(Value::is_object)
+    }
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()>{
         if let Some(settings)=input.get("settings"){
             let old=self.settings_for(ctx.settings,ctx.profile)?;

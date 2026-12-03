@@ -403,6 +403,8 @@ mod interaction;
 pub use interaction::*;
 mod scenario;
 pub use scenario::*;
+mod diagnostic;
+pub use diagnostic::*;
 mod geometry;
 pub use geometry::*;
 mod curve_primitives;
@@ -729,6 +731,8 @@ impl Editor {
     pub fn contributions(&self) -> &Contributions { &self.contributions }
     pub fn view(&self) -> Viewport { self.view }
     pub fn interaction_profile(&self)->InteractionProfile{self.profile}
+    pub fn input_precision(&self)->f64{self.input_precision}
+    pub fn screen_extent(&self)->[f64;2]{self.screen_extent}
     /// Do not change capture policy in the middle of a multi-stage draft.
     /// No document revision, undo entry or tool setting is changed.
     pub fn set_interaction_profile(&mut self,profile:InteractionProfile)->Result<()>{
