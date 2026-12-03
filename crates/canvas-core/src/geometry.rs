@@ -1512,15 +1512,6 @@ fn resolve_region(c:&Contributions,d:&Document,relation:&RegionRelation,transfor
     }
     Ok((next,paths))
 }
-impl Object{
-    pub fn has_geometry_dependencies(&self)->bool{!self.geometry_bindings.is_empty()||self.intersection.is_some()||self.region_source.is_some()||self.path_source.is_some()}
-    pub fn geometry_sources(&self)->impl Iterator<Item=u64>+'_{
-        self.geometry_bindings.values().map(|a|a.object_id)
-            .chain(self.intersection.iter().flat_map(|r|r.curves.iter().map(|a|a.object_id)))
-            .chain(self.path_source)
-            .chain(self.region_source.iter().flat_map(RegionRelation::sources))
-    }
-}
 /// Allocate a real independent point using the contributed codec.
 pub(crate) fn insert_independent_point(c:&Contributions,d:&mut Document,layer:u64,type_id:&str,world:Point)->Result<GeometryAnchor>{
     let point=c.objects.get(type_id).ok_or("missing defining point provider")?;

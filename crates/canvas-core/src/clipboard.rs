@@ -26,7 +26,11 @@ impl ClipboardFragment{
         if !cut{
             let mut children=BTreeMap::<u64,Vec<u64>>::new();
             for o in d.objects(){
-                if let Some(a)=&o.attachment{children.entry(a.parent).or_default().push(o.id);}
+                // Copy includes layout children, not painted path
+                // consumers. Cut separately uses removal closure.
+                for (_,source) in o.relation_sources(|role|role==RelationRole::Attachment){
+                    children.entry(source).or_default().push(o.id);
+                }
             }
             let mut pending:Vec<_>=ids.iter().copied().collect();
             while let Some(id)=pending.pop(){
