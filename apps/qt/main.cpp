@@ -1023,28 +1023,40 @@ int main(int argc,char **argv) {
                    !canvas->requestRadial(wheelOrigin))return 8;
                 settle();
 
-                // Named modes expose all states rather than a radial slider.
+                // The segmented setting is visible in the home wedge,
+                // never a submenu. All states share one captured gesture.
                 const auto choiceBefore=value("snap_property");
-                QQmlExpression choiceAngle(qmlContext(radialPopup),radialPopup,QStringLiteral(
-                    "sectors.find(entry=>entry.parameter.key==='snap_property').mid"));
-                const auto modeAngle=choiceAngle.evaluate().toDouble();
-                const auto modeParent=radialPoint(modeAngle,colorParentRadius);
-                colorPress(modeParent);colorRelease(modeParent);
-                QQmlExpression allStates(qmlContext(radialPopup),radialPopup,QStringLiteral(
-                    "choiceItems.length>=2 && choiceItems.length===choiceParent.parameter.kind.choices.length &&"
-                    " choiceItems.every(item=>!!item.label && !!item.icon)"));
+                auto *choiceWedge=findUi("radialChoiceWedge-snap_property");
+                if(!choiceWedge||!visible("radialChoiceIcon-0"))return 8;
+                QQmlExpression allStates(qmlContext(choiceWedge),choiceWedge,QStringLiteral(
+                    "segments.length>=2 && segments.length===options.length &&"
+                    " segments.every(s=>!!s.option.label && !!s.option.icon && s.start>sector.start && s.end<sector.end) &&"
+                    " bandInner>sector.inner && bandOuter<sector.outer"));
                 if(!allStates.evaluate().toBool()||allStates.hasError()||
-                   !visible("radialChoiceIcon-choice-0")||!capture("qt-radial-toggle-states"))return 8;
-                QQmlExpression alternative(qmlContext(radialPopup),radialPopup,QStringLiteral(
-                    "choiceItems.find(item=>item.value!==panel.values.snap_property).mid"));
+                   !capture("qt-radial-toggle-states"))return 8;
+                const auto bandStart=choiceWedge->property("bandStart").toDouble();
+                const auto step=choiceWedge->property("step").toDouble();
+                const auto bandRadius=(choiceWedge->property("bandInner").toDouble()+
+                                       choiceWedge->property("bandOuter").toDouble())/2.;
+                const int selected=choiceWedge->property("selectedIndex").toInt();
+                if(selected<0)return 8;
+                const int alternative=selected==0?1:0;
                 QQmlExpression alternativeValue(qmlContext(radialPopup),radialPopup,QStringLiteral(
-                    "choiceItems.find(item=>item.value!==panel.values.snap_property).value"));
-                const auto modeTarget=radialPoint(alternative.evaluate().toDouble(),swatchRadius);
+                    "sectors.find(entry=>entry.parameter.key==='snap_property').parameter.kind.choices[%1][1]").arg(alternative));
                 const auto expectedMode=alternativeValue.evaluate();
-                colorPress(modeTarget);
+                const auto committedPoint=radialPoint(bandStart+(selected+.5)*step,bandRadius);
+                const auto modeTarget=radialPoint(bandStart+(alternative+.5)*step,bandRadius);
+                colorPress(committedPoint);
+                colorMove(modeTarget);
+                if(choiceWedge->property("candidate").toInt()!=alternative||
+                   !checkValue("snap_property",choiceBefore))return 8;
+                colorRelease(radialPoint(0.,0.)); // Leaving the wedge cancels instead of changing another setting.
                 if(!checkValue("snap_property",choiceBefore))return 8;
+                colorPress(committedPoint);
+                colorMove(modeTarget);
                 colorRelease(modeTarget);
                 if(!checkValue("snap_property",expectedMode)||!visible("radialQuickSettings")||
+                   choiceWedge->property("selectedIndex").toInt()!=alternative||
                    !invoke("radialQuickSettings","close")||
                    !canvas->setParameter("phenix.ink.pen","snap_property",choiceBefore)||
                    !canvas->requestRadial(wheelOrigin))return 8;
