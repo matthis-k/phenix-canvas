@@ -1078,7 +1078,7 @@ ApplicationWindow {
         Label {
             width:parent.width
             wrapMode:Text.WordWrap
-            text:"Records your document, tool settings and drawing commands for debugging. The recording stays on this device until you choose to share it. Avoid confidential drawings. Raw input and timing capture are not complete yet."
+            text:"Records your document, tool settings and drawing commands for debugging. The recording stays on this device until you choose to share it. Avoid confidential drawings. Includes pointer input, keyboard commands and diagnostic timing. Some operations cannot yet be replayed."
         }
         onAccepted:{canvas.startDiagnostic();canvas.forceActiveFocus()}
     }

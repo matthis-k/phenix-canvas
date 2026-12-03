@@ -305,6 +305,11 @@ public:
         if(!canvas_diagnostic_start(CANVAS_BUILD_REVISION))
             return fail(nativeGestureError("Cannot start diagnostic","native capture refused"));
         m_error.clear();emit errorChanged();
+        m_diagnosticEvents=QJsonArray{};m_diagnosticRawTruncated=false;m_diagnosticDevices.clear();
+        m_diagnosticClock.start();
+        m_diagnosticMetadata=QJsonObject{{"platform",QGuiApplication::platformName()},{"renderer",rendererVersion()},
+            {"backend",m_hybrid?"gpu":"cpu"},{"qt",QString::fromLatin1(qVersion())},{"width",width()},{"height",height()},
+            {"dpr",window()?window()->devicePixelRatio():1.},{"tool",m_tool},{"finger_draw",m_fingerDraw},{"rotation_enabled",m_rotationEnabled},{"bindings",m_profile}};
         m_diagnosticRecording=true;emit diagnosticChanged();return true;
     }
     Q_INVOKABLE bool stopDiagnostic(){
@@ -312,7 +317,15 @@ public:
         if(m_drawing||m_navigating)return fail("Finish the gesture before stopping the diagnostic");
         auto *raw=canvas_diagnostic_stop();
         m_diagnosticRecording=false;
-        if(raw){m_diagnosticBytes=QByteArray(raw);canvas_free_string(raw);}
+        if(raw){
+            // Preserve the exact Rust JSON bytes: Qt's numeric conversion
+            // must not round document IDs or floating-point snapshots.
+            const auto native=QJsonDocument(QJsonObject{{"metadata",m_diagnosticMetadata},
+                {"truncated",m_diagnosticRawTruncated},{"events",m_diagnosticEvents}}).toJson(QJsonDocument::Compact);
+            m_diagnosticBytes=QByteArray("{\"bundle_schema\":1,\"semantic\":")+QByteArray(raw)+",\"native\":"+native+"}";
+            canvas_free_string(raw);
+        }
+        m_diagnosticEvents=QJsonArray{};m_diagnosticDevices.clear();m_diagnosticMetadata=QJsonObject{};
         emit diagnosticChanged();
         if(!raw)return fail(nativeGestureError("Cannot finish diagnostic","native export failed"));
         return true;
@@ -3370,6 +3383,7 @@ protected:
         if(canvas_input_precision(factor)){m_precision=factor;reload();}
     }
     void mousePressEvent(QMouseEvent *e) override {
+        if(m_diagnosticRecording)diagnosticMouse(e);
         if (!m_open || m_drawing || m_navigating || e->source()!=Qt::MouseEventNotSynthesized) { e->ignore(); return; }
         inputPrecision(1.);
         forceActiveFocus();
@@ -3384,12 +3398,14 @@ protected:
         e->accept();
     }
     void mouseMoveEvent(QMouseEvent *e) override {
+        if(m_diagnosticRecording)diagnosticMouse(e);
         if (e->source()!=Qt::MouseEventNotSynthesized || m_navigating || (m_drawing && (m_tablet || m_touchDrawing || e->pointingDevice()->systemId()!=m_pointerDeviceId))) { e->ignore(); return; }
         m_input.mouse(e); routeInput();
         if (m_drawing && !m_tablet && !m_touchDrawing && m_mouseButton!=Qt::NoButton) { append(pointerSample(e->position(), 1, e->timestamp())); e->accept(); }
         else e->ignore();
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
+        if(m_diagnosticRecording)diagnosticMouse(e);
         if (e->source()!=Qt::MouseEventNotSynthesized || m_navigating || (m_drawing && (m_tablet || m_touchDrawing || e->pointingDevice()->systemId()!=m_pointerDeviceId))) { e->ignore(); return; }
         m_input.mouse(e); routeInput();
         if (m_drawing && !m_tablet && !m_touchDrawing && m_mouseButton!=Qt::NoButton && e->button()==m_mouseButton) { append(pointerSample(e->position(),1,e->timestamp())); finish(); e->accept(); }
@@ -3404,6 +3420,7 @@ protected:
         hover(e->position(),routeInput().value("tool").toString(m_tool));
     }
     void keyPressEvent(QKeyEvent *e) override {
+        if(m_diagnosticRecording)diagnosticKey(e);
         if (!m_open) { e->ignore(); return; }
         if(e->key()==Qt::Key_E&&e->modifiers()==Qt::NoModifier&&m_penHoverValid&&!m_drawing&&!m_navigating){
             if(e->isAutoRepeat()||requestRadial(m_penHoverPosition)){e->accept();return;}
@@ -3413,6 +3430,7 @@ protected:
         e->setAccepted(route.value("consumed_signals").toArray().contains(QJsonValue(signal)));
     }
     void keyReleaseEvent(QKeyEvent *e) override {
+        if(m_diagnosticRecording)diagnosticKey(e);
         if (!e->isAutoRepeat()) m_input.keyboard(e,false);
         routeInput(); e->ignore();
     }
@@ -3434,6 +3452,15 @@ protected:
             if(!released) points.append(point.position());
             else release=point.position();
             contacts.append(QJsonObject{{"id",point.id()},{"x",point.position().x()},{"y",point.position().y()},{"released",released}});
+        }
+        if(m_diagnosticRecording){
+            QJsonArray raw;
+            for(const auto &point:e->points()){
+                raw.append(QJsonObject{{"id",point.id()},{"x",point.position().x()},{"y",point.position().y()},
+                    {"state",int(point.state())},{"pressure",point.pressure()}});
+            }
+            diagnosticEvent("touch",{{"phase",int(e->type())},{"source_ms",double(e->timestamp())},
+                {"device",diagnosticDevice(e->pointingDevice())},{"modifiers",int(e->modifiers())},{"contacts",raw}});
         }
         handleTouch(e->type(),points,release,e->timestamp(),e->modifiers(),contacts);
     }
@@ -3550,6 +3577,10 @@ protected:
         return true;
     }
     void wheelEvent(QWheelEvent *e) override {
+        if(m_diagnosticRecording)diagnosticEvent("wheel",{{"source_ms",double(e->timestamp())},
+            {"x",e->position().x()},{"y",e->position().y()},{"pixel_x",e->pixelDelta().x()},{"pixel_y",e->pixelDelta().y()},
+            {"angle_x",e->angleDelta().x()},{"angle_y",e->angleDelta().y()},{"modifiers",int(e->modifiers())},
+            {"phase",int(e->phase())},{"inverted",e->inverted()}});
         if (m_drawing || m_navigating || !m_open) { e->ignore(); return; }
         const auto pixels=e->pixelDelta();
         const auto pivot=e->position();
@@ -3571,6 +3602,23 @@ protected:
     }
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (watched != m_window.data()) return false;
+        if(m_diagnosticRecording){
+            if(event->type()==QEvent::TabletPress||event->type()==QEvent::TabletMove||event->type()==QEvent::TabletRelease){
+                const auto *e=static_cast<QTabletEvent*>(event);
+                const auto pos=mapFromScene(e->position());
+                diagnosticEvent("tablet",{{"phase",int(e->type())},{"source_ms",double(e->timestamp())},
+                    {"device",diagnosticDevice(e->pointingDevice())},{"x",pos.x()},{"y",pos.y()},
+                    {"pressure",e->pressure()},{"x_tilt",e->xTilt()},{"y_tilt",e->yTilt()},
+                    {"rotation",e->rotation()},{"buttons",int(e->buttons())},{"button",int(e->button())},
+                    {"modifiers",int(e->modifiers())},{"pointer_type",int(e->pointingDevice()->pointerType())},
+                    {"over_chrome",overInputExclusion(e->position())},{"enabled",isEnabled()}});
+            }else if(event->type()==QEvent::NativeGesture){
+                const auto *e=static_cast<QNativeGestureEvent*>(event);
+                const auto pos=mapFromScene(e->position());
+                diagnosticEvent("native_gesture",{{"source_ms",double(e->timestamp())},{"gesture",int(e->gestureType())},
+                    {"x",pos.x()},{"y",pos.y()},{"value",e->value()},{"dx",e->delta().x()},{"dy",e->delta().y()}});
+            }
+        }
         // A barrel-only hover activation owns its release, including while
         // the popup temporarily disables the drawing surface.
         if(event->type()==QEvent::TabletPress||event->type()==QEvent::TabletMove||event->type()==QEvent::TabletRelease){
@@ -3701,7 +3749,10 @@ private:
         }
         return false;
     }
-    bool fail(const QString &message) { m_error = message; emit errorChanged(); return false; }
+    bool fail(const QString &message) {
+        if(m_diagnosticRecording)diagnosticEvent("error",{{"message",message.left(512)}});
+        m_error = message; emit errorChanged(); return false;
+    }
     void changed() { reload(); m_save.start(); }
     void reload(bool reset = false) {
         if (!m_open || m_tool.isEmpty()) return;
@@ -3895,6 +3946,7 @@ private:
         canvas_damage::FrameDamage damage;transientDamage(damage,m_hover);
         m_hover = {};presentDamage(damage);
         ++m_epoch;
+        if(m_diagnosticRecording)diagnosticEvent("gesture_begin",{{"epoch",double(m_epoch)},{"tool",tool},{"invocation",invocation}});
         m_sent = 0;
         append(s);
     }
@@ -3973,6 +4025,7 @@ private:
     }
     void preview() {
         if (!m_drawing || (m_sent==m_samples.size() && m_preview.contains("groups"))) return;
+        QElapsedTimer diagnosticTiming;if(m_diagnosticRecording)diagnosticTiming.start();
         canvas_damage::FrameDamage damage;
         transientDamage(damage,m_preview);
         const size_t start=size_t(m_sent),count=m_samples.size()-start;
@@ -3998,12 +4051,17 @@ private:
         }
         transientDamage(damage,m_preview);
         presentDamage(damage);
+        if(m_diagnosticRecording)diagnosticEvent("preview",{{"epoch",double(m_epoch)},{"start",double(start)},
+            {"count",double(count)},{"accepted",m_sent==m_samples.size()},{"duration_us",double(diagnosticTiming.nsecsElapsed()/1000)}});
     }
     QHash<QString,QVariantMap> m_pendingParameters;
     void finish() {
         m_frame.stop();
         const auto pending=std::exchange(m_pendingParameters,{});
+        QElapsedTimer diagnosticTiming;if(m_diagnosticRecording)diagnosticTiming.start();
         const bool ok=canvas_commit_samples(m_gestureTool.toUtf8().constData(),m_samples.data(),m_samples.size());
+        if(m_diagnosticRecording)diagnosticEvent("commit",{{"epoch",double(m_epoch)},{"tool",m_gestureTool},
+            {"count",double(m_samples.size())},{"ok",ok},{"duration_us",double(diagnosticTiming.nsecsElapsed()/1000)}});
         const auto error=ok?QString():nativeGestureError("Gesture failed","native commit returned false");
         cancel();
         if (ok) changed(); else fail(error);
@@ -4012,6 +4070,8 @@ private:
                 setParameter(tool.key(),parameter.key(),parameter.value());
     }
     void cancel() {
+        if(m_diagnosticRecording&&(m_drawing||m_navigating))diagnosticEvent("gesture_end",{{"epoch",double(m_epoch)},
+            {"samples",double(m_samples.size())},{"navigation",m_navigating}});
         if(m_open)canvas_gesture_invocation(nullptr,nullptr);
         m_gestureInvocation={};
         m_pendingParameters.clear();
@@ -5832,6 +5892,38 @@ private:
     QString m_tool, m_gestureTool, m_error;
     bool m_diagnosticRecording=false;
     QByteArray m_diagnosticBytes;
+    QElapsedTimer m_diagnosticClock;
+    QJsonObject m_diagnosticMetadata;
+    QJsonArray m_diagnosticEvents;
+    QHash<qint64,int> m_diagnosticDevices;
+    bool m_diagnosticRawTruncated=false;
+    int diagnosticDevice(const QPointingDevice *device){
+        if(!device)return -1;
+        const auto id=device->systemId();
+        auto it=m_diagnosticDevices.find(id);
+        if(it!=m_diagnosticDevices.end())return it.value();
+        if(m_diagnosticDevices.size()>=64){m_diagnosticRawTruncated=true;return -1;}
+        const int scoped=m_diagnosticDevices.size();m_diagnosticDevices.insert(id,scoped);return scoped;
+    }
+    // GUI-thread only, bounded in-memory trace. No file I/O or JSON
+    // serialization during pointer handling. Device IDs are trace-local.
+    void diagnosticEvent(const QString &kind,QJsonObject data){
+        if(m_diagnosticRawTruncated)return;
+        if(m_diagnosticEvents.size()>=40000){m_diagnosticRawTruncated=true;return;}
+        data.insert("kind",kind);data.insert("sequence",double(m_diagnosticEvents.size()));
+        data.insert("elapsed_us",double(m_diagnosticClock.nsecsElapsed()/1000));
+        m_diagnosticEvents.append(data);
+    }
+    void diagnosticMouse(const QMouseEvent *e){
+        diagnosticEvent("mouse",{{"phase",int(e->type())},{"source_ms",double(e->timestamp())},
+            {"device",diagnosticDevice(e->pointingDevice())},{"x",e->position().x()},{"y",e->position().y()},
+            {"buttons",int(e->buttons())},{"button",int(e->button())},{"modifiers",int(e->modifiers())},{"source",int(e->source())}});
+    }
+    void diagnosticKey(const QKeyEvent *e){
+        // Record commands/modifiers, never arbitrary typed text.
+        diagnosticEvent("key",{{"phase",int(e->type())},{"source_ms",double(e->timestamp())},
+            {"key",e->key()},{"modifiers",int(e->modifiers())},{"repeat",e->isAutoRepeat()}});
+    }
     QJsonObject m_gestureInvocation;
     QVariantMap m_interaction;
     QHash<QString,QJsonObject> m_groups;
