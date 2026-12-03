@@ -1035,6 +1035,28 @@ pub extern "C" fn canvas_interaction_profile(construction:bool)->bool{
     }))
 }
 #[no_mangle]
+pub extern "C" fn canvas_set_paper_grid(pattern:u32,x:f64,y:f64)->bool{
+    guard(false,||session(|s|{
+        let grid=canvas_core::paper::PaperGrid::new(pattern,x,y).ok_or("invalid paper grid")?;
+        s.live=None;
+        s.editor.set_paper_grid(grid);
+        Ok(true)
+    }))
+}
+
+/// Visit marks synchronously; the host retains the callback and user pointer.
+#[no_mangle]
+pub extern "C" fn canvas_paper_visit(pattern:u32,x:f64,y:f64,scale:f64,left:f64,top:f64,right:f64,bottom:f64,
+    emit:Option<extern "C" fn(*mut std::ffi::c_void,bool,f64,f64,f64,f64)>,user:*mut std::ffi::c_void){
+    use canvas_core::paper::{PaperGrid,PaperMark};
+    let (Some(grid),Some(emit))=(PaperGrid::new(pattern,x,y),emit)else{return;};
+    grid.marks([left,top,right,bottom],scale,|mark|match mark{
+        PaperMark::Line(a,b)=>emit(user,false,a.x,a.y,b.x,b.y),
+        PaperMark::Dot(p)=>emit(user,true,p.x,p.y,0.,0.),
+    });
+}
+
+#[no_mangle]
 pub extern "C" fn canvas_input_precision(factor:f64)->bool{
     guard(false,||session(|s|{s.editor.set_input_precision(factor)?;Ok(true)}))
 }

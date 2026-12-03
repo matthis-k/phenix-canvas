@@ -414,6 +414,7 @@ pub trait ObjectType: Send + Sync {
 mod palette;
 pub use palette::*;
 mod changes;
+pub mod paper;
 pub use changes::*;
 mod spatial;
 mod interaction;
@@ -707,7 +708,7 @@ impl Contributions {
 
 /// Bound retained reversible edits; the current document stays authoritative.
 const HISTORY_LIMIT:usize=64;
-pub struct Editor { last_changes:Option<std::sync::Arc<DocumentChanges>>, spatial:spatial::SpatialCaches, document_revision:u64, profile:InteractionProfile, input_precision:f64, screen_extent:[f64;2], document: Document, contributions: Contributions, undo: Vec<std::sync::Arc<DocumentChanges>>, redo: Vec<std::sync::Arc<DocumentChanges>>, view: Viewport, selection: BTreeSet<u64>, active_layer:u64, settings:BTreeMap<String,Value>, focus:Option<Attachment>, control_state:BTreeMap<u64,Value>, selection_pivot:Option<SelectionPivot>, requested_tool:Option<String>,clipboard:Option<ClipboardFragment> }
+pub struct Editor { paper_grid:paper::PaperGrid, last_changes:Option<std::sync::Arc<DocumentChanges>>, spatial:spatial::SpatialCaches, document_revision:u64, profile:InteractionProfile, input_precision:f64, screen_extent:[f64;2], document: Document, contributions: Contributions, undo: Vec<std::sync::Arc<DocumentChanges>>, redo: Vec<std::sync::Arc<DocumentChanges>>, view: Viewport, selection: BTreeSet<u64>, active_layer:u64, settings:BTreeMap<String,Value>, focus:Option<Attachment>, control_state:BTreeMap<u64,Value>, selection_pivot:Option<SelectionPivot>, requested_tool:Option<String>,clipboard:Option<ClipboardFragment> }
 /// Immutable read context for asynchronous parameter illustration work.
 /// Document clones retain persistent data, provider leases pin the exact
 /// plugin revision, and all derived caches are private to the snapshot.
@@ -726,7 +727,7 @@ impl ParameterPreviewSnapshot{
 impl Editor {
     pub fn parameter_preview_snapshot(&self)->ParameterPreviewSnapshot{
         ParameterPreviewSnapshot{editor:Self{
-            last_changes:None,spatial:spatial::SpatialCaches::default(),
+            paper_grid:self.paper_grid, last_changes:None,spatial:spatial::SpatialCaches::default(),
             document_revision:self.document_revision,profile:self.profile,
             input_precision:self.input_precision,screen_extent:self.screen_extent,
             document:self.document.clone(),contributions:self.contributions.detached(),
@@ -739,7 +740,7 @@ impl Editor {
     pub fn new(document: Document, contributions: Contributions) -> Result<Self> {
         contributions.validate_known(&document)?;
         let active_layer=document.layers().iter().rev().find(|l|l.visible&&!l.locked).unwrap_or(&document.layers()[0]).id;
-        Ok(Self { last_changes:None,spatial:spatial::SpatialCaches::default(),document_revision:0, profile:InteractionProfile::default(), input_precision:1., screen_extent:[1280.,800.], document, contributions, undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),selection_pivot:None,requested_tool:None,clipboard:None })
+        Ok(Self { paper_grid:paper::PaperGrid::default(), last_changes:None,spatial:spatial::SpatialCaches::default(),document_revision:0, profile:InteractionProfile::default(), input_precision:1., screen_extent:[1280.,800.], document, contributions, undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),selection_pivot:None,requested_tool:None,clipboard:None })
     }
     pub fn document(&self) -> &Document { &self.document }
     pub fn set_named_palette(&mut self,palette:NamedPalette)->Result<bool>{
@@ -811,7 +812,7 @@ impl Editor {
     pub fn set_view(&mut self, view: Viewport) -> Result<()> { view.validate()?; self.view=view; Ok(()) }
     pub fn active_layer(&self)->u64 {self.active_layer}
     /// Read-only tool context, also available for host queries and diagnostics.
-    pub fn read(&self,id:&str) -> ToolRead<'_> { ToolRead { profile:self.profile,spatial:Some(&self.spatial),input_precision:self.input_precision,screen_extent:self.screen_extent, document: &self.document, contributions: &self.contributions, view: self.view, selection: &self.selection, active_layer:self.active_layer,settings:self.settings.get(id).unwrap_or(&Value::Null),focus:self.focus.as_ref(),control_state:&self.control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:self.clipboard.as_ref() } }
+    pub fn read(&self,id:&str) -> ToolRead<'_> { ToolRead { paper_grid:self.paper_grid,profile:self.profile,spatial:Some(&self.spatial),input_precision:self.input_precision,screen_extent:self.screen_extent, document: &self.document, contributions: &self.contributions, view: self.view, selection: &self.selection, active_layer:self.active_layer,settings:self.settings.get(id).unwrap_or(&Value::Null),focus:self.focus.as_ref(),control_state:&self.control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:self.clipboard.as_ref() } }
     pub fn parameter_sweep(&self,id:&str,key:&str,values:&Value,viewport:SweepViewport)->Result<Option<ParameterSweep>>{
         viewport.validate()?;
         // Settings illustrations have their own reference camera, not the
@@ -866,6 +867,7 @@ impl Editor {
     pub fn take_requested_tool(&mut self)->Option<String>{self.requested_tool.take()}
     pub fn clipboard(&self)->Option<&ClipboardFragment>{self.clipboard.as_ref()}
     pub fn set_clipboard(&mut self,value:Option<ClipboardFragment>){self.clipboard=value;}
+    pub fn set_paper_grid(&mut self,grid:paper::PaperGrid){self.paper_grid=grid;}
     pub fn context_menu(&self,id:&str,screen:Point)->Result<Option<ToolMenu>>{
         if !screen.x.is_finite()||!screen.y.is_finite(){return Err("invalid context point".into());}
         let Some(tool)=self.contributions.tools.get(id)else{return Ok(None);};
@@ -954,7 +956,7 @@ impl Editor {
         let mut focus=self.focus.clone();
         let mut control_state=self.control_state.clone();
         let mut clipboard=self.clipboard.clone();
-        edit(tool.0.as_ref(),&mut ToolContext { profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent, document: &mut next, contributions: &self.contributions, layer, view: &mut view, selection: &mut selection, active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard })?;
+        edit(tool.0.as_ref(),&mut ToolContext { paper_grid:self.paper_grid,profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent, document: &mut next, contributions: &self.contributions, layer, view: &mut view, selection: &mut selection, active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard })?;
         // Pure viewport/selection/settings operations do not change the
         // already-validated document. Avoid attachment scans, envelope
         // validation and provider lookups in these frequent transactions.
@@ -1049,7 +1051,7 @@ impl Editor {
               if let Some(command)=hit.command(a,b,self.view){
                 let mut next=self.document.clone();let mut view=self.view;let mut selection=self.selection.clone();
                 let mut active_layer=self.active_layer;let mut settings=self.settings.get(id).cloned().unwrap_or(Value::Null);let mut focus=self.focus.clone();let mut control_state=self.control_state.clone();let mut clipboard=self.clipboard.clone();
-                if apply_control(&mut ToolContext{profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&mut next,contributions:&self.contributions,layer:self.active_layer,view:&mut view,selection:&mut selection,active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard},&hit,command).is_ok()
+                if apply_control(&mut ToolContext{paper_grid:self.paper_grid,profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&mut next,contributions:&self.contributions,layer:self.active_layer,view:&mut view,selection:&mut selection,active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard},&hit,command).is_ok()
                     && reconcile_layout(&self.contributions,&self.document,&mut next,None,self.active_layer).is_ok()
                     && reconcile_geometry_bindings(&self.contributions,&self.document,&mut next).is_ok(){
                     // Render only changed groups. Unchanged objects stay in
@@ -1060,7 +1062,7 @@ impl Editor {
                     let scene=render_filtered(&next,&self.contributions,Some(&changed))?;
                     result.groups=scene.groups.into_iter().map(|(t,p,_)|(t,p)).collect();
                     result.replace_overlay=true;
-                    let read=ToolRead{profile:self.profile,spatial:None,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&next,contributions:&self.contributions,view,selection:&selection,active_layer,settings:&settings,focus:focus.as_ref(),control_state:&control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:clipboard.as_ref()};
+                    let read=ToolRead{paper_grid:self.paper_grid,profile:self.profile,spatial:None,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&next,contributions:&self.contributions,view,selection:&selection,active_layer,settings:&settings,focus:focus.as_ref(),control_state:&control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:clipboard.as_ref()};
                     if selection_references{read.reference_overlay(&mut result.paths)?;}
                     draw_controls(&read,&mut result.paths)?;
                     draw_hover(&read,b,&mut result.paths)?;

@@ -3662,3 +3662,71 @@ fn periodic_region_spans_merge_across_seam_without_incidental_dependency()->Resu
     }
     Ok(())
 }
+
+#[test]
+fn paper_snap_is_opt_in_for_construction_and_art_line_only() -> canvas_core::Result<()> {
+    use canvas_core::paper::PaperGrid;
+    let art="phenix.geometry.line-tool";
+    let construction="phenix.geometry.construct.line";
+    let free="phenix.ink.pen";
+    let ruled=PaperGrid::new(1,32.,32.).unwrap();
+    let samples=gesture((21.,34.),(93.,34.));
+    let measure=|e:&Editor, kind:&str|{
+        let o=e.document().objects().iter().find(|o|o.type_id==kind).unwrap();
+        let start=serde_json::from_value::<Point>(o.payload["start"].clone()).unwrap();
+        let end=serde_json::from_value::<Point>(o.payload["end"].clone()).unwrap();
+        (start,end)
+    };
+    for (tool,kind) in [(art,"phenix.geometry.line"),(construction,"phenix.geometry.guide.line")] {
+        let mut off=Editor::new(Document::default(),standard())?;
+        let initial=off.document().clone();
+        off.set_paper_grid(ruled);
+        assert_eq!(&initial,off.document());
+        assert!(!off.undo());
+        off.apply_gesture(tool,0,&samples)?;
+        assert_eq!(measure(&off,kind),(Point::new(21.,34.),Point::new(93.,34.)));
+
+        let mut on=Editor::new(Document::default(),standard())?;
+        on.set_paper_grid(ruled);
+        on.update_parameter(tool,"snap_to_paper",json!("lines"))?;
+        assert!(!on.hover_overlay(tool,Point::new(93.,34.))?.is_empty());
+        on.apply_gesture(tool,0,&samples)?;
+        assert_eq!(measure(&on,kind),(Point::new(21.,32.),Point::new(93.,32.)));
+        let authored=on.document().clone();
+        on.set_paper_grid(PaperGrid::new(4,45.,61.).unwrap());
+        assert_eq!(on.document(),&authored);
+        assert!(on.document().objects().iter().all(|obj|obj.intersection.is_none()));
+    }
+
+    let mut blank=Editor::new(Document::default(),standard())?;
+    let mut patterned=Editor::new(Document::default(),standard())?;
+    patterned.set_paper_grid(ruled);
+    assert!(patterned.update_parameter(free,"snap_to_paper",json!("lines")).is_err());
+    patterned.update_parameter(art,"snap_to_paper",json!("lines"))?;
+    patterned.update_parameter(construction,"snap_to_paper",json!("lines"))?;
+    blank.apply_gesture(free,0,&samples)?;
+    patterned.apply_gesture(free,0,&samples)?;
+    assert_eq!(blank.document(),patterned.document());
+    Ok(())
+}
+
+#[test]
+fn paper_does_not_replace_real_construction_targets_or_create_associative_links() -> canvas_core::Result<()> {
+    use canvas_core::paper::PaperGrid;
+    let tool="phenix.geometry.construct.line";
+    let mut e=Editor::new(Document::default(),standard())?;
+    e.set_paper_grid(PaperGrid::new(1,32.,32.).unwrap());
+    e.apply("phenix.geometry.construct.point",0,json!({"x":25.,"y":38.}))?;
+    let real=e.document().objects()[0].id;
+    e.update_parameter(tool,"snap_to_paper",json!("lines"))?;
+    e.update_parameter(tool,"lock_snaps",json!(true))?;
+    e.apply_gesture(tool,0,&gesture((25.,33.),(95.,33.)))?;
+    let line=e.document().objects().iter().find(|o|o.type_id=="phenix.geometry.guide.line").unwrap();
+    assert_eq!(line.payload["start"],json!({"x":25.,"y":38.}));
+    assert_eq!(line.payload["end"],json!({"x":95.,"y":32.}));
+    assert_eq!(line.geometry_bindings["start"].object_id,real);
+    let b=e.document().object(line.geometry_bindings["end"].object_id).unwrap();
+    assert!(b.geometry_bindings.is_empty() && b.intersection.is_none() && b.path_source.is_none());
+    assert_eq!(*b.payload,json!({"x":95.,"y":32.}));
+    Ok(())
+}
