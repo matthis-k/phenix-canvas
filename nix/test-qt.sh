@@ -34,6 +34,7 @@ run_case() {
     fi
 }
 run_case renderer --smoke-test
+run_case document-palette --palette-test
 run_case shell --shell-test
 QT_SCALE_FACTOR=2 run_case icons-hidpi --icon-test
 for kind in mouse keyboard pen touch trackpad mixed media parity; do

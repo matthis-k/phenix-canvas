@@ -2432,11 +2432,19 @@ ApplicationWindow {
                     model:root.documentSlotKeys
                     delegate:Button{
                         required property string modelData
+                        id:linkedSwatch
                         readonly property var swatch:root.documentSlot(modelData)
                         objectName:"namedBrushSwatch-"+modelData
                         text:swatch?swatch.label:""
                         highlighted:modelData===quickPopup.menuData.panel?.values.color_slot
                         Accessible.name:"Linked swatch "+text+" ("+modelData+")"
+                        leftPadding:24
+                        Rectangle{
+                            x:8;anchors.verticalCenter:parent.verticalCenter
+                            width:10;height:10;radius:5
+                            color:linkedSwatch.swatch?root.rgb(linkedSwatch.swatch.rgb):root.uiOutline
+                            border.color:root.uiOutline
+                        }
                         onClicked:if(canvas.selectNamedBrushColor(quickPopup.toolId,modelData))quickPopup.close()
                     }
                 }
@@ -2965,6 +2973,8 @@ ApplicationWindow {
         id:documentPalette
         objectName:"documentPaletteEditor"
         title:"Document colors"
+        Material.background:root.uiSurface
+        background:Rectangle{color:root.uiSurface;radius:20;border.color:root.uiOutline}
         parent:Overlay.overlay
         anchors.centerIn:parent
         width:Math.min(460,root.width-2*root.safeMargin)
@@ -3028,7 +3038,13 @@ ApplicationWindow {
                             required property string modelData
                             width:slotList.width
                             objectName:"editDocumentSwatch-"+modelData
-                            text:documentPalette.slots[modelData].label+" ("+modelData+")  "+root.hex(documentPalette.slots[modelData].rgb)
+                            id:slotButton
+                            readonly property var swatch:documentPalette.slots[modelData]
+                            text:swatch.label===modelData?modelData+"  "+root.hex(swatch.rgb):swatch.label+" ("+modelData+")  "+root.hex(swatch.rgb)
+                            Rectangle{
+                                x:12;anchors.verticalCenter:parent.verticalCenter;width:16;height:16;radius:8
+                                color:root.rgb(slotButton.swatch.rgb);border.color:root.uiOutline
+                            }
                             onClicked:{
                                 documentPalette.editing=modelData;slotKey.text=modelData
                                 const swatch=documentPalette.slots[modelData]
@@ -3083,6 +3099,8 @@ ApplicationWindow {
         id:paperSettings
         objectName:"paperSettings"
         title:"Canvas paper"
+        Material.background:root.uiSurface
+        background:Rectangle{color:root.uiSurface;radius:20;border.color:root.uiOutline}
         property bool documentColor:false
         property string slot:""
         parent:Overlay.overlay
@@ -3130,9 +3148,9 @@ ApplicationWindow {
                     paperSettings.slot&&!root.documentSlot(paperSettings.slot)?["Unavailable ("+paperSettings.slot+")"]:[])
                 currentIndex:!paperSettings.documentColor?0:!paperSettings.slot?1:
                     root.documentSlot(paperSettings.slot)?2+root.documentSlotKeys.indexOf(paperSettings.slot):model.length-1
-                onActivated:{
-                    paperSettings.documentColor=currentIndex>0
-                    paperSettings.slot=currentIndex<2?"":(root.documentSlotKeys[currentIndex-2]||paperSettings.slot)
+                onActivated:index=>{
+                    paperSettings.documentColor=index>0
+                    paperSettings.slot=index<2?"":(root.documentSlotKeys[index-2]||paperSettings.slot)
                     const chosen=root.documentSlot(paperSettings.slot)
                     if(chosen)paperColor.text=root.hex(chosen.rgb)
                 }
