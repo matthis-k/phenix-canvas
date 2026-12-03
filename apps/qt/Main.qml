@@ -2070,17 +2070,21 @@ ApplicationWindow {
         background:Item{}
         property string toolId:""
         property var panel:({})
-        property var sectors:[]
+        property var quickControls:[]
+        // The home wheel is divided evenly over the visible descriptors
+        // sampled on open. Paint and pointer selection use the same sectors.
+        readonly property real quickStep:360/Math.max(1,quickControls.length+(colorParameter?1:0))
+        readonly property var sectors:quickControls.map((entry,i)=>({
+            parameter:entry.parameter,start:i*quickStep,end:(i+1)*quickStep
+        }))
         property var swatches:[]
         property bool paletteOverflow:false
         property bool paletteOpen:false
         readonly property real paletteStep:16.5
-        readonly property real paletteAngle:(paletteStart+360)/2
-        readonly property real paletteCustomAngle:paletteAngle+25
-        // Every palette has a single 60-degree door. The descriptor reserves
-        // at least that much; its unoccupied quick-settings space stays clear.
+        readonly property real paletteAngle:360-quickStep/2
+        readonly property real paletteCustomAngle:paletteAngle+Math.min(25,quickStep*.4)
         readonly property var paletteParent:colorParameter?({
-            key:"palette",start:paletteAngle-30,end:paletteAngle+30,mid:paletteAngle,
+            key:"palette",start:360-quickStep,end:360,mid:paletteAngle,
             inner:innerRadius,outer:outerRadius
         }):null
         readonly property var paletteItems:{
@@ -2120,7 +2124,6 @@ ApplicationWindow {
             repeat:false
             onTriggered:radialWheel.confirmBack()
         }
-        property real paletteStart:0
         readonly property real outerRadius:180
         readonly property real innerRadius:48
         readonly property real ringThickness:66
@@ -2322,8 +2325,7 @@ ApplicationWindow {
             toolId=tool;panel=menu.panel||({values:{}})
             groups=menu.radial.groups||[]
             resetNavigation()
-            sectors=menu.radial.sectors||[]
-            paletteStart=menu.radial.palette_start
+            quickControls=menu.radial.sectors||[]
             colorParameter=menu.radial.palette||null
             const colors=colorParameter?root.paletteEntries(colorParameter):[]
             swatches=colors.slice(0,10)

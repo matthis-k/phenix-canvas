@@ -950,8 +950,20 @@ int main(int argc,char **argv) {
                     return radialInput->mapToScene({(designCenter+radius*std::cos(a))*radialScale,
                                                    (designCenter+radius*std::sin(a))*radialScale});
                 };
-                const auto first=radialPoint(15.,(radialInner+radialOuter)/2.),
-                    second=radialPoint(45.,radialInner+(radialOuter-radialInner)*(102./114.));
+                QQmlExpression evenHome(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "(() => {"
+                    "const close=(a,b)=>Math.abs(a-b)<.001;"
+                    "return sectors.length===4 && !!paletteParent && close(quickStep,72) &&"
+                    " sectors.every((s,i)=>close(s.start,i*quickStep)&&close(s.end,(i+1)*quickStep)) &&"
+                    " close(paletteParent.start,sectors[3].end)&&close(paletteParent.end,360)&&"
+                    " close(paletteParent.end-paletteParent.start,quickStep);"
+                    "})()"));
+                if(!evenHome.evaluate().toBool()||evenHome.hasError()){
+                    std::fprintf(stderr,"Radial home sectors do not divide the full ring evenly\n");return 8;
+                }
+                const auto quickStep=radialPopup->property("quickStep").toDouble();
+                const auto first=radialPoint(quickStep/2.,(radialInner+radialOuter)/2.),
+                    second=radialPoint(quickStep*1.5,radialInner+(radialOuter-radialInner)*(102./114.));
                 event(QEvent::MouseButtonPress,first,Qt::LeftButton,Qt::LeftButton);
                 event(QEvent::MouseMove,second,Qt::NoButton,Qt::LeftButton);
                 event(QEvent::MouseButtonRelease,second,Qt::LeftButton,Qt::NoButton);
@@ -980,7 +992,7 @@ int main(int argc,char **argv) {
                 const auto paletteChoices=radialMenu.value("palette").toMap().value("kind").toMap().value("choices").toList();
                 if(paletteChoices.isEmpty())return 8;
                 const auto firstSwatch=paletteChoices[0].toList().value(1);
-                const auto colorParentAngle=(radialMenu.value("palette_start").toDouble()+360.)/2.;
+                const auto colorParentAngle=radialPopup->property("paletteAngle").toDouble();
                 const auto customAngle=radialPopup->property("paletteCustomAngle").toDouble();
                 const auto swatchAngle=customAngle-radialPopup->property("paletteStep").toDouble();
                 const auto swatchRadius=radialOuter+radialThickness/2.;
