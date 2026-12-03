@@ -958,6 +958,29 @@ ApplicationWindow {
         let descriptors=quickMenu.panel?quickMenu.panel.parameters.filter(p=>p.quick && (!activeColorParameter || p.key!==activeColorParameter.key)):[]
         if(JSON.stringify(descriptors)!==JSON.stringify(quickParameters))quickParameters=descriptors
     }
+    // Numeric controls share one mapping. Presets are drag stops, not
+    // validators: exact text entry and existing document values stay valid.
+    function sliderFraction(p, value) {
+        const kind=p.kind||{},lo=Number(kind.min ?? 0),hi=Number(kind.max ?? 1)
+        if(hi<=lo)return 0
+        const n=Number(value)
+        const v=Number.isFinite(n)?Math.max(lo,Math.min(hi,n)):lo
+        return p.logarithmic&&lo>0?Math.log(v/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)
+    }
+    function sliderValue(p, fraction) {
+        const kind=p.kind||{},lo=Number(kind.min ?? 0),hi=Number(kind.max ?? 1)
+        const t=Math.max(0,Math.min(1,fraction))
+        const v=t===0?lo:t===1?hi:p.logarithmic&&lo>0?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
+        if(p.integer)return Math.max(Math.ceil(lo),Math.min(Math.floor(hi),Math.round(v)))
+        let closest=v,distance=Infinity
+        for(const candidate of kind.choices||[]){
+            const stop=Number(candidate)
+            if(!Number.isFinite(stop)||stop<lo||stop>hi)continue
+            const d=Math.abs(sliderFraction(p,stop)-t)
+            if(d<distance||(d===distance&&stop<closest)){closest=stop;distance=d}
+        }
+        return closest
+    }
     function parameterLabel(p,v) {
         if (p.kind.type==="choice") {
             let selected=p.kind.choices.find(c=>JSON.stringify(c[1])===JSON.stringify(v))
@@ -1433,28 +1456,21 @@ ApplicationWindow {
                                     x:(directSlider.width-width)/2;y:10
                                     width:30;height:directSlider.height-20
                                     descriptor:quickEntry.descriptor
-                                    vertical:true;fraction:directSlider.position
+                                    vertical:true;fraction:directSlider.displayPosition
                                 }
                                 handle:Rectangle {
                                     x:(directSlider.width-width)/2
-                                    y:6+directSlider.visualPosition*(directSlider.height-12-height)
+                                    y:6+(1-directSlider.displayPosition)*(directSlider.height-12-height)
                                     width:38;height:8;radius:3
                                     color:"transparent";border.color:root.uiPrimary;border.width:2
                                     Rectangle{anchors.fill:parent;anchors.margins:2;radius:1;border.color:"white";color:"transparent"}
                                 }
                                 from:0;to:1
                                 Accessible.name:quickEntry.descriptor.label
-                                property real lo:Number(quickEntry.descriptor.kind.min ?? 0)
-                                property real hi:Number(quickEntry.descriptor.kind.max ?? 1)
-                                property bool logarithmic:!!quickEntry.descriptor.logarithmic && lo>0
                                 property real current:Number(root.quickMenu.panel.values[quickEntry.descriptor.key])||0
-                                function actual(t) {
-                                    let v=logarithmic?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
-                                    return quickEntry.descriptor.integer?Math.round(v):v
-                                }
-                                function normalized(v) {
-                                    return hi===lo?0:logarithmic?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)
-                                }
+                                readonly property real displayPosition:pressed?normalized(actual(value)):position
+                                function actual(t){return root.sliderValue(quickEntry.descriptor,t)}
+                                function normalized(v){return root.sliderFraction(quickEntry.descriptor,v)}
                                 value:normalized(current)
                                 function commitValue(){root.applyParameter(canvas.tool,quickEntry.descriptor.key,actual(value))}
                                 onMoved:root.queueParameter(canvas.tool,quickEntry.descriptor.key,actual(value))
@@ -1916,7 +1932,7 @@ ApplicationWindow {
         id:radialWheel
         objectName:"radialQuickSettings"
         parent:root.contentItem
-        width:Math.max(1,Math.min(360,root.width-16,root.safeHeight-16))
+        width:Math.max(1,Math.min(designDiameter,root.width-16,root.safeHeight-16))
         height:width
         padding:0
         modal:true;dim:false;focus:true;z:45
@@ -1928,37 +1944,57 @@ ApplicationWindow {
         property var swatches:[]
         property var colorParameter:null
         property var groups:[]
-        property var selectedGroup:null
-        property int page:0 // 0 quick settings, 1 tool groups, 2 group members
-        readonly property var pageItems:page===1?groups:page===2&&selectedGroup?selectedGroup.members:[]
+        // Rings retain their geometry for the entire invocation. A branch is
+        // an ordered stack of entry sectors, not a series of replacement pages.
+        property var rings:[]
+        property var branch:[]
+        readonly property int page:rings.length // zero = quick settings
+        readonly property int navigationDepth:treeDepth(groups)
+        readonly property var navigationItems:rings.reduce((all,ring)=>all.concat(ring),[])
         readonly property var toolDescriptor:canvas.tools.find(t=>t.id===toolId)||({})
-        property int pendingNavigation:-3 // -3 none, -2 back, -1 open groups
         property int activeSector:-1
-        // Center-origin outward flicks are available on navigation pages.
-        property bool flickArmed:false
-        property int flickTarget:-3
+        property bool navigating:false
+        property var lastPosition:null
+        property var pendingBack:null
+        property var reopenGuard:null
+        property string highlighted:""
+        readonly property real boundarySlop:8/wheelScale
+        readonly property real reopenTravel:12/wheelScale
+        Timer {
+            id:backGrace
+            interval:100
+            repeat:false
+            onTriggered:radialWheel.confirmBack()
+        }
         property real paletteStart:0
-        property real outerRadius:162
-        property real innerRadius:48
-        property real center:180
-        // One layout for the navigation glyph and its painted label.
-        // Coordinates are in the canonical 360-unit wheel.
-        function sectorTextBox(a,b,halfHeight){
+        readonly property real outerRadius:180
+        readonly property real innerRadius:48
+        readonly property real ringThickness:66
+        readonly property real navigationTarget:66
+        // Reserve stable space for the deepest ring before the gesture.
+        // Fit the whole wheel on compact displays, not individual rings.
+        readonly property real designDiameter:2*(Math.max(outerRadius,ringBoundary(navigationDepth))+8)
+        readonly property real wheelScale:width/designDiameter
+        readonly property real center:designDiameter/2
+        // One layout for the navigation glyph and its painted label, in
+        // logical design units shared by rendering and hit testing.
+        function sectorTextBox(a,b,halfHeight,r1,r2){
+            const ri=r1===undefined?innerRadius:r1,ro=r2===undefined?outerRadius:r2
             const t=((a+b)/2-90)*Math.PI/180,ux=Math.cos(t),uy=Math.sin(t)
             const cosHalf=Math.cos(Math.min(89,(b-a)/2-2)*Math.PI/180)
             function fits(x,y,w){
                 // The nearest point of the rectangle must clear
                 // the hub; its four corners must clear the rim
                 // and both straight sector boundaries.
-                if(Math.hypot(Math.max(0,Math.abs(x)-w),Math.max(0,Math.abs(y)-halfHeight))<innerRadius+3)return false
+                if(Math.hypot(Math.max(0,Math.abs(x)-w),Math.max(0,Math.abs(y)-halfHeight))<ri+3)return false
                 for(const dx of [-w,w])for(const dy of [-halfHeight,halfHeight]){
                     const px=x+dx,py=y+dy,r=Math.hypot(px,py)
-                    if(r>outerRadius-3||px*ux+py*uy<r*cosHalf)return false
+                    if(r>ro-3||px*ux+py*uy<r*cosHalf)return false
                 }
                 return true
             }
             let bestWidth=0,bestRadius=0
-            for(let r=innerRadius+halfHeight;r<=outerRadius-halfHeight;r+=3){
+            for(let r=ri+halfHeight;r<=ro-halfHeight;r+=3){
                 let lo=0,hi=70
                 if(!fits(ux*r,uy*r,0))continue
                 for(let j=0;j<8;j++){
@@ -1970,16 +2006,155 @@ ApplicationWindow {
             }
             return {x:center+ux*bestRadius,y:center+uy*bestRadius,halfWidth:bestWidth}
         }
-        function navigationTextBox(index){
-            const step=360/pageItems.length
-            return sectorTextBox(index*step,(index+1)*step,29)
+        function children(node){return node.members||[]}
+        function treeDepth(items){
+            let depth=0
+            for(const item of items)depth=Math.max(depth,1+treeDepth(children(item)))
+            return depth
+        }
+        function angleDelta(a,b){return ((a-b+540)%360+360)%360-180}
+        function ringBoundary(depth){return innerRadius+ringThickness*depth}
+        function layoutRing(items,depth,parent){
+            const ri=ringBoundary(depth),ro=ringBoundary(depth+1)
+            const radius=(ri+ro)/2
+            // Reserve enough tangential space for a comfortable target and
+            // label; spread only the root over the whole circle by default.
+            const step=parent?Math.min(360/items.length,Math.max(24,2*Math.asin(Math.min(1,navigationTarget/(2*radius)))*180/Math.PI)):360/items.length
+            const origin=parent?parent.mid-items.length*step/2:0
+            return items.map((node,index)=>({
+                node,index,depth,inner:ri,outer:ro,
+                start:origin+index*step,end:origin+(index+1)*step,
+                mid:origin+(index+.5)*step,key:depth+":"+index
+            }))
+        }
+        function navigationTextBox(entry){
+            // Fit the icon and up to two label lines as one upright block.
+            // Keep a gap even with a Qt font's full ascent and descent.
+            const box=sectorTextBox(entry.start,entry.end,23,entry.inner,entry.outer)
+            if(box.halfWidth>=10)
+                return {x:box.x,y:box.y,halfWidth:box.halfWidth,
+                        glyphCenter:box.y-13,glyphSize:20,firstBaseline:box.y+10,lineStep:10}
+            // If a densely populated ring has room for only the glyph,
+            // keep it centered and intact instead of shrinking the tool.
+            const icon=sectorTextBox(entry.start,entry.end,10,entry.inner,entry.outer)
+            return {x:icon.x,y:icon.y,halfWidth:0,glyphCenter:icon.y,
+                    glyphSize:icon.halfWidth>=10?20:0,firstBaseline:0,lineStep:10}
+        }
+        function containsTool(node){
+            const members=children(node)
+            return members.length?members.some(containsTool):node.id===toolId
+        }
+        function inAngle(entry,angle){
+            const half=(entry.end-entry.start)/2
+            return half>=180||Math.abs(angleDelta(angle,entry.mid))<=half
+        }
+        function hitRing(pos,ring){
+            if(!ring||!ring.length||pos.r<ring[0].inner||pos.r>ring[0].outer)return null
+            return ring.find(e=>inAngle(e,pos.angle))||null
+        }
+        function currentHit(pos){return hitRing(pos,rings[rings.length-1])}
+        function clearBack(){backGrace.stop();pendingBack=null}
+        function resetNavigation(){
+            clearBack();reopenGuard=null;rings=[];branch=[];navigating=false;lastPosition=null;highlighted=""
+        }
+        function enterSelection(){
+            if(!groups.length)return false
+            rings=[layoutRing(groups,0,null)];branch=[]
+            return true
+        }
+        function expand(entry){
+            const members=children(entry.node)
+            if(!members.length)return
+            clearBack();reopenGuard=null
+            branch=branch.concat([entry])
+            rings=rings.concat([layoutRing(members,entry.depth+1,entry)])
+        }
+        function insideSector(entry,pos){
+            return pos&&pos.r>=entry.inner&&pos.r<entry.outer&&inAngle(entry,pos.angle)
+        }
+        function sectorInset(entry,pos){
+            const half=(entry.end-entry.start)/2
+            const side=half>=180?Infinity:pos.r*Math.sin(Math.min(90,half-Math.abs(angleDelta(pos.angle,entry.mid)))*Math.PI/180)
+            return Math.min(pos.r-entry.inner,entry.outer-pos.r,side)
+        }
+        function popRing(pos){
+            const entry=branch[branch.length-1]
+            clearBack()
+            branch=branch.slice(0,-1)
+            rings=rings.slice(0,-1)
+            reopenGuard={entry,lowRadius:pos.r}
+        }
+        function confirmBack(){
+            if(!pendingBack||!lastPosition||!navigating)return
+            if(insideSector(pendingBack,lastPosition))popRing(lastPosition)
+            else clearBack()
+            updateHighlight(lastPosition)
+            wheelPaint.requestPaint()
+        }
+        function updateHighlight(pos){
+            const hit=currentHit(pos)
+            highlighted=hit?hit.key:""
+        }
+        // Process a continuous pointer path, including segments spanning
+        // multiple rings between coalesced move events.
+        function navigateTo(pos,previous,pressedHere){
+            const outward=previous&&pos.r>previous.r
+            if(branch.length){
+                const entry=branch[branch.length-1]
+                if(!insideSector(entry,pos))clearBack()
+                else {
+                    if(!pendingBack&&(pressedHere||!insideSector(entry,previous))){
+                        pendingBack=entry
+                        backGrace.restart()
+                    }
+                    if(pendingBack&&sectorInset(entry,pos)>=boundarySlop){
+                        popRing(pos)
+                        updateHighlight(pos)
+                        return
+                    }
+                }
+            }
+            if(reopenGuard){
+                // Start inside the same parent; keep counting through its
+                // outer rim, but discard travel through the hub or a sibling.
+                const {entry,lowRadius}=reopenGuard
+                let low=null
+                if(inAngle(entry,pos.angle)&&pos.r>=entry.inner){
+                    if(lowRadius!==null)low=Math.min(lowRadius,pos.r)
+                    else if(insideSector(entry,pos))low=pos.r
+                }
+                if(!pressedHere&&low!==null&&outward&&pos.r-low>=reopenTravel){
+                    expand(entry)
+                    updateHighlight(pos)
+                    return
+                }
+                reopenGuard={entry,lowRadius:low}
+            }
+            const hit=currentHit(pos)
+            if(hit&&children(hit.node).length&&
+               (pressedHere||((!reopenGuard||hit.key!==reopenGuard.entry.key)&&(!previous||pos.r>=previous.r))))expand(hit)
+            updateHighlight(pos)
+        }
+        function moveNavigation(pos){
+            if(!navigating)return
+            if(!lastPosition){lastPosition=pos;return}
+            const from=lastPosition,dx=pos.x-from.x,dy=pos.y-from.y
+            const count=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(2,boundarySlop/2)))
+            if(dx||dy){
+                for(let i=1;i<=count;i++){
+                    const next=polarPosition(from.x+dx*i/count,from.y+dy*i/count)
+                    navigateTo(next,lastPosition,false)
+                    lastPosition=next
+                }
+            }
+            wheelPaint.requestPaint()
         }
         function openFor(tool,position){
             const menu=canvas.menu(tool)
             if(tool!==canvas.tool||!menu.radial)return false
             toolId=tool;panel=menu.panel||({values:{}})
             groups=menu.radial.groups||[]
-            selectedGroup=null;page=0;pendingNavigation=-3
+            resetNavigation()
             sectors=menu.radial.sectors||[]
             paletteStart=menu.radial.palette_start
             colorParameter=menu.radial.palette||null
@@ -1988,7 +2163,7 @@ ApplicationWindow {
             activeSector=-1
             const at=root.contentItem.mapFromItem(null,position.x,position.y)
             x=Math.max(8,Math.min(root.width-width-8,at.x-width/2))
-            y=Math.max(root.safeMargin,Math.min(root.height-root.safeBottomMargin-height,at.y-height/2))
+            y=Math.max(root.safeMargin+8,Math.min(root.height-root.safeBottomMargin-height-8,at.y-height/2))
             open()
             wheelPaint.requestPaint()
             return true
@@ -1998,23 +2173,17 @@ ApplicationWindow {
                 const index=root.choiceIndex(parameter,panel.values[parameter.key])
                 return (Math.max(0,index)+1)/parameter.kind.choices.length
             }
-            const lo=parameter.kind.min,hi=parameter.kind.max
-            const v=Number(panel.values[parameter.key])
-            const n=parameter.logarithmic&&lo>0?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)
-            return Math.max(0,Math.min(1,n))
+            return root.sliderFraction(parameter,panel.values[parameter.key])
         }
         function chooseNumber(index,radius){
             if(index<0||index>=sectors.length)return
-            const p=sectors[index].parameter,lo=p.kind.min,hi=p.kind.max
+            const p=sectors[index].parameter
             const f=Math.max(0,Math.min(1,(radius-innerRadius)/(outerRadius-innerRadius)))
             let value
             if(p.kind.type==="choice"){
                 const choices=p.kind.choices
                 value=choices[Math.min(choices.length-1,Math.floor(f*choices.length))][1]
-            }else{
-                value=p.logarithmic&&lo>0?lo*Math.pow(hi/lo,f):lo+(hi-lo)*f
-                if(p.integer)value=Math.round(value)
-            }
+            }else value=root.sliderValue(p,f)
             if(JSON.stringify(value)===JSON.stringify(panel.values[p.key]))return
             const values=Object.assign({},panel.values)
             values[p.key]=value
@@ -2022,29 +2191,22 @@ ApplicationWindow {
             root.queueParameter(toolId,p.key,value)
             wheelPaint.requestPaint()
         }
-        function positionAt(px,py){
-            const x=px*360/width-center,y=py*360/height-center
-            return {r:Math.hypot(x,y),angle:(Math.atan2(y,x)*180/Math.PI+450)%360}
+        function polarPosition(x,y){
+            return {x,y,r:Math.hypot(x,y),angle:(Math.atan2(y,x)*180/Math.PI+450)%360}
         }
-        function navigationAt(pos){
-            if(pos.r>outerRadius+7)return -3
-            if(page!==0){
-                if(pos.r<innerRadius)return -2
-                if(!pageItems.length)return -3
-                return Math.min(pageItems.length-1,Math.floor(pos.angle/360*pageItems.length))
-            }
-            if(groups.length&&pos.r<innerRadius)return -1
-            return -3
+        function positionAt(px,py){
+            return polarPosition(px/wheelScale-center,py/wheelScale-center)
         }
         function startAt(px,py){
             const pos=positionAt(px,py)
-            pendingNavigation=navigationAt(pos)
-            flickArmed=false;flickTarget=-3
-            // Commit only on release. Center-out flicks choose one sector
-            // on the current navigation page; ring-origin taps stay latched.
-            if(pendingNavigation!==-3){wheelPaint.requestPaint();return}
+            // A stationary pointer-down in the hub switches modes before
+            // any motion or release. The MouseArea retains the same grab.
+            if(page!==0||(pos.r<innerRadius&&enterSelection())){
+                navigating=true;lastPosition=pos;clearBack();reopenGuard=null
+                navigateTo(pos,null,true)
+                wheelPaint.requestPaint();return
+            }
             if(pos.r<innerRadius||pos.r>outerRadius+7){close();return}
-            if(page!==0)return
             const indexOfSector=sectors.findIndex(s=>pos.angle>=s.start&&pos.angle<s.end)
             if(indexOfSector>=0){
                 activeSector=indexOfSector
@@ -2065,46 +2227,39 @@ ApplicationWindow {
                 }
             }
         }
-        function updateFlick(pos){
-            if(page===0||pendingNavigation!==-2)return
-            if(pos.r>=innerRadius+12)flickArmed=true
-            if(flickArmed){
-                const target=navigationAt(pos)
-                flickTarget=pos.r>=innerRadius+12&&target>=0?target:-3
-            }
-        }
         function dragAt(px,py){
             const pos=positionAt(px,py)
             if(activeSector>=0)chooseNumber(activeSector,pos.r)
-            else if(page!==0&&pendingNavigation===-2){
-                updateFlick(pos);wheelPaint.requestPaint()
-            }
+            else moveNavigation(pos)
         }
         function finishAt(px,py){
             const pos=positionAt(px,py)
-            if(activeSector>=0){chooseNumber(activeSector,pos.r);root.flushParameter(toolId,sectors[activeSector].parameter.key)}
-            updateFlick(pos)
-            const pending=flickArmed?flickTarget:pendingNavigation
-            pendingNavigation=-3;activeSector=-1;flickArmed=false;flickTarget=-3
-            if(pending!==-3&&navigationAt(pos)===pending){
-                if(pending===-2){
-                    page=Math.max(0,page-1)
-                    if(page!==2)selectedGroup=null
-                }else if(pending===-1){
-                    page=1
-                }else if(page===1&&groups[pending]){
-                    selectedGroup=groups[pending]
-                    page=2
-                }else if(page===2&&pageItems[pending]){
-                    const id=pageItems[pending].id
+            if(activeSector>=0){
+                chooseNumber(activeSector,pos.r)
+                root.flushParameter(toolId,sectors[activeSector].parameter.key)
+            }
+            if(navigating){
+                moveNavigation(pos)
+                const target=currentHit(pos)
+                // Never activate a hidden ancestor, folder or empty space.
+                if(target&&!children(target.node).length){
+                    const id=target.node.id
                     close()
                     Qt.callLater(()=>canvas.activate(id))
                 }
             }
+            clearBack();reopenGuard=null;activeSector=-1;navigating=false;lastPosition=null;highlighted=""
             wheelPaint.requestPaint()
         }
-        function cancelAt(){if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key);pendingNavigation=-3;activeSector=-1;flickArmed=false;flickTarget=-3;wheelPaint.requestPaint()}
-        onClosed:{if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key);pendingNavigation=-3;page=0;selectedGroup=null;activeSector=-1;flickArmed=false;flickTarget=-3;canvas.forceActiveFocus()}
+        function cancelAt(){
+            if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key)
+            clearBack();reopenGuard=null;activeSector=-1;navigating=false;lastPosition=null;highlighted=""
+            wheelPaint.requestPaint()
+        }
+        onClosed:{
+            if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key)
+            activeSector=-1;resetNavigation();canvas.forceActiveFocus()
+        }
         contentItem:Item{
             Canvas {
                 id:wheelPaint
@@ -2115,8 +2270,9 @@ ApplicationWindow {
                 onHeightChanged:requestPaint()
                 onPaint:{
                     const ctx=getContext("2d");ctx.reset()
-                    ctx.scale(width/360,height/360)
-                    const c=180,inner=radialWheel.innerRadius,outer=radialWheel.outerRadius
+                    ctx.clearRect(0,0,width,height)
+                    ctx.scale(radialWheel.wheelScale,radialWheel.wheelScale)
+                    const c=radialWheel.center,inner=radialWheel.innerRadius,outer=radialWheel.outerRadius
                     const radians=a=>(a-90)*Math.PI/180
                     function wedge(a,b,r1,r2,fill,stroke){
                         if(r2<=r1||b<=a)return
@@ -2134,9 +2290,9 @@ ApplicationWindow {
                     // Keep text upright, but fit its entire rectangular block
                     // inside the annular sector. Radial offsets alone make
                     // labels and values collide in horizontal wedges.
-                    function sectorLabel(a,b,title,value,withIcon){
+                    function sectorLabel(a,b,title,value,withIcon,entry){
                         const hasValue=value!==undefined
-                        const box=radialWheel.sectorTextBox(a,b,withIcon?29:hasValue?18:12)
+                        const box=entry?radialWheel.navigationTextBox(entry):radialWheel.sectorTextBox(a,b,hasValue?18:12)
                         if(box.halfWidth<3)return
                         const x=box.x,y=box.y,maxWidth=2*box.halfWidth-2
                         ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="white"
@@ -2157,29 +2313,27 @@ ApplicationWindow {
                                 if(width<score){score=width;lines=[first,second]}
                             }
                         }
-                        const startY=withIcon?y+7:y-(lines.length-1)*6-(hasValue?6:0)
-                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*12)
+                        if(withIcon)ctx.textBaseline="alphabetic"
+                        const startY=withIcon?box.firstBaseline:y-(lines.length-1)*6-(hasValue?6:0)
+                        const lineStep=withIcon?box.lineStep:12
+                        for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*lineStep)
                         if(hasValue){
                             ctx.font="11px sans-serif"
                             ctx.fillText(elide(String(value)),x,y+(lines.length===2?12:7))
                         }
                     }
-                    ctx.beginPath();ctx.arc(c,c,169,0,2*Math.PI);ctx.fillStyle="#222831";ctx.fill()
-                    ctx.strokeStyle="#525c68";ctx.stroke()
                     const sectors=radialWheel.sectors
                     const swatches=radialWheel.swatches
                     const accent=root.uiFocus
-                    const items=radialWheel.pageItems
-                    if(radialWheel.page!==0&&items.length){
-                        const step=360/items.length
-                        for(let i=0;i<items.length;i++){
-                            const member=items[i]
-                            const selected=radialWheel.page===1?member.members.some(t=>t.id===radialWheel.toolId):member.id===radialWheel.toolId
-                            wedge(i*step+1,(i+1)*step-1,inner,outer,selected||radialWheel.pendingNavigation===i||radialWheel.flickTarget===i?accent:"#37414d",selected?"white":null)
-                            sectorLabel(i*step,(i+1)*step,member.label,undefined,true)
+                    const items=radialWheel.navigationItems
+                    if(radialWheel.page!==0){
+                        for(const entry of items){
+                            const selected=radialWheel.containsTool(entry.node)
+                            const expanded=radialWheel.branch.some(e=>e.key===entry.key)
+                            const hot=radialWheel.highlighted===entry.key
+                            wedge(entry.start+1,entry.end-1,entry.inner,entry.outer,selected||expanded||hot?accent:"#37414d",expanded?"white":null)
+                            sectorLabel(entry.start,entry.end,entry.node.label,undefined,true,entry)
                         }
-                        ctx.beginPath();ctx.arc(c,c,inner-4,0,2*Math.PI);ctx.fillStyle="#faf9f4";ctx.fill()
-                        label(0,0,"Back",13,"#303842")
                         return
                     }
                     for(let i=0;i<sectors.length;i++){
@@ -2210,14 +2364,14 @@ ApplicationWindow {
                         sectorLabel(a,a+step,"Custom")
                     }
                     ctx.beginPath();ctx.arc(c,c,inner-4,0,2*Math.PI);ctx.fillStyle="#faf9f4";ctx.fill()
-                    ctx.strokeStyle=radialWheel.pendingNavigation===-1?accent:"#718094";ctx.lineWidth=2;ctx.stroke()
+                    ctx.strokeStyle="#718094";ctx.lineWidth=2;ctx.stroke()
                     if(radialWheel.groups.length)label(90,35,"⌄",14,"#303842")
                 }
             }
             PreviewTrack {
                 id:radialPreview
                 anchors.centerIn:parent
-                width:parent.width*76/360;height:parent.height*40/360
+                width:76*radialWheel.wheelScale;height:40*radialWheel.wheelScale
                 sample:true;sampleHeight:Math.round(height)
                 toolId:radialWheel.toolId;values:radialWheel.panel.values||({})
                 visible:radialWheel.page===0
@@ -2228,19 +2382,18 @@ ApplicationWindow {
                 visible:radialWheel.page===0&&!radialPreview.renderedPreview
                 svg:radialWheel.toolDescriptor.icon||""
                 ink:"#303842"
-                width:28;height:28
+                width:28*radialWheel.wheelScale;height:width
             }
             Repeater {
-                model:radialWheel.pageItems
+                model:radialWheel.navigationItems
                 delegate:ToolGlyph{
                     required property var modelData
-                    required property int index
-                    readonly property var labelBox:radialWheel.navigationTextBox(index)
-                    visible:labelBox.halfWidth>=12
-                    width:parent.width*24/360;height:width
-                    x:labelBox.x*parent.width/360-width/2
-                    y:(labelBox.y-13)*parent.height/360-height/2
-                    svg:modelData.icon||""
+                    readonly property var labelBox:radialWheel.navigationTextBox(modelData)
+                    visible:labelBox.glyphSize>0
+                    width:radialWheel.wheelScale*labelBox.glyphSize;height:width
+                    x:labelBox.x*radialWheel.wheelScale-width/2
+                    y:labelBox.glyphCenter*radialWheel.wheelScale-height/2
+                    svg:modelData.node.icon||""
                     ink:"white"
                 }
             }
@@ -2279,10 +2432,7 @@ ApplicationWindow {
         title: parameter.label || "Quick setting"
         standardButtons: Dialog.Close
         // Unsubmitted numeric text is a draft; slider changes apply live.
-        onOpened: if(kind.type==="number"){
-            quickValue.text=formatNumber(current)
-            quickSlider.value=quickSlider.fromValue(Number(current)||0)
-        }
+        onOpened: if(kind.type==="number")quickValue.text=formatNumber(current)
         // Numeric sliders apply immediately; typed text still requires validation.
         onClosed: {advancedColor.close();paletteManager.close();if(fromSettings && settings.opened && !settings.dockMode)settings.contentItem.forceActiveFocus();else canvas.forceActiveFocus();fromSettings=false}
         background:Rectangle{radius:root.panelRadius;color:root.uiSurface;border.color:root.uiOutline}
@@ -2414,6 +2564,7 @@ ApplicationWindow {
             }
             Slider {
                 id: quickSlider
+                objectName:"quickParameterSlider"
                 visible: quickPopup.kind.type==="number"
                 Layout.fillWidth:true;Layout.preferredHeight:48
                 leftPadding:8;rightPadding:8
@@ -2422,10 +2573,10 @@ ApplicationWindow {
                     x:quickSlider.leftPadding+5;y:(quickSlider.height-height)/2
                     width:quickSlider.availableWidth-10;height:36
                     descriptor:quickPopup.parameter
-                    fraction:quickSlider.position
+                    fraction:quickSlider.displayPosition
                 }
                 handle:Rectangle {
-                    x:quickSlider.leftPadding+quickSlider.visualPosition*(quickSlider.availableWidth-width)
+                    x:quickSlider.leftPadding+(quickSlider.mirrored?1-quickSlider.displayPosition:quickSlider.displayPosition)*(quickSlider.availableWidth-width)
                     y:(quickSlider.height-height)/2
                     width:10;height:40;radius:3;color:"transparent"
                     border.color:root.uiPrimary;border.width:2
@@ -2434,15 +2585,9 @@ ApplicationWindow {
                 from: 0
                 to: 1
                 Accessible.name:quickPopup.parameter.label || "Value"
-                function toValue(t) {
-                    let lo=quickPopup.kind.min ?? 0, hi=quickPopup.kind.max ?? 1
-                    let v=quickPopup.parameter.logarithmic && lo>0 ? lo*Math.pow(hi/lo,t) : lo+(hi-lo)*t
-                    return quickPopup.parameter.integer ? Math.round(v) : v
-                }
-                function fromValue(v) {
-                    let lo=quickPopup.kind.min ?? 0, hi=quickPopup.kind.max ?? 1
-                    return hi===lo ? 0 : quickPopup.parameter.logarithmic && lo>0 ? Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo) : (v-lo)/(hi-lo)
-                }
+                readonly property real displayPosition:pressed?fromValue(toValue(value)):position
+                function toValue(t){return root.sliderValue(quickPopup.parameter,t)}
+                function fromValue(v){return root.sliderFraction(quickPopup.parameter,v)}
                 value: fromValue(Number(quickPopup.current)||0)
                 onMoved: {
                     let next=toValue(value)
@@ -3421,10 +3566,10 @@ ApplicationWindow {
                                     x:numeric.leftPadding+5;y:(numeric.height-height)/2
                                     width:numeric.availableWidth-10;height:36
                                     descriptor:parameter.modelData
-                                    fraction:numeric.position
+                                    fraction:numeric.displayPosition
                                 }
                                 handle:Rectangle {
-                                    x:numeric.leftPadding+numeric.visualPosition*(numeric.availableWidth-width)
+                                    x:numeric.leftPadding+(numeric.mirrored?1-numeric.displayPosition:numeric.displayPosition)*(numeric.availableWidth-width)
                                     y:(numeric.height-height)/2
                                     width:10;height:40;radius:3;color:"transparent"
                                     border.color:root.uiPrimary;border.width:2
@@ -3434,14 +3579,9 @@ ApplicationWindow {
                                 Accessible.name:parameter.modelData.label
                                 property real lo:Number(parameter.kind.min ?? 0)
                                 property real hi:Number(parameter.kind.max ?? 1)
-                                property bool logarithmic:!!parameter.modelData.logarithmic && lo>0 && hi>lo
-                                function actual(t) {
-                                    let v=logarithmic?lo*Math.pow(hi/lo,t):lo+(hi-lo)*t
-                                    return parameter.modelData.integer?Math.round(v):v
-                                }
-                                function normalized(v) {
-                                    return hi<=lo?0:Math.max(0,Math.min(1,logarithmic?Math.log(Math.max(lo,v)/lo)/Math.log(hi/lo):(v-lo)/(hi-lo)))
-                                }
+                                readonly property real displayPosition:pressed?normalized(actual(value)):position
+                                function actual(t){return root.sliderValue(parameter.modelData,t)}
+                                function normalized(v){return root.sliderFraction(parameter.modelData,v)}
                                 from:0;to:1
                                 enabled:hi>lo
                                 value:normalized(Number(parameter.value)||0)

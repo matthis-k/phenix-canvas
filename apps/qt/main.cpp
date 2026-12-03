@@ -2,7 +2,9 @@
 #include "textured_mesh_item.h"
 #include "construction_icon_provider.h"
 #include <QQuickStyle>
+#include <QQmlEngine>
 #include <QQmlError>
+#include <QQmlExpression>
 #include <QLibraryInfo>
 #include <cstdio>
 #include <QEventLoop>
@@ -855,7 +857,11 @@ int main(int argc,char **argv) {
                 if(!capture("qt-applied-color"))return 8;
                 if(!capture("qt-brush-settings")||!invoke("collapseFullSettings","clicked")||visible("toolSettingsPanel"))return 8;
                 if(!invoke("quick-width","clicked")||!capture("qt-quick-size")||!invoke("preset-width-6","clicked")||!checkValue("width",12.))return 8;
-                if(!invoke("quick-opacity","clicked")||!capture("qt-quick-opacity")||!invoke("preset-opacity-2","clicked")||!checkValue("opacity",0.5))return 8;
+                if(!invoke("quick-opacity","clicked")||!capture("qt-quick-opacity"))return 8;
+                if(auto *slider=findUi("quickParameterSlider");!slider||
+                   !slider->setProperty("value",(.8-.01)/.99)||
+                   !invoke("quickParameterSlider","moved")||!checkValue("opacity",.75))return 8;
+                if(!invoke("preset-opacity-2","clicked")||!checkValue("opacity",0.5))return 8;
                 if(!canvas->shellParameterStroke()||!capture("qt-adjusted-stroke"))return 8;
                 if(!invoke("quick-color","clicked")||!capture("qt-quick-color")||!invoke("customColorButton","clicked"))return 8;
                 auto *hex=findUi("customHexField");
@@ -868,25 +874,46 @@ int main(int argc,char **argv) {
                 // the dock closed; restore the separate dock fixture below.
                 if(!visible("compactSettingsPanel")||!swipe("dockTool-phenix.ink.pen",-48)||
                    visible("compactSettingsPanel")||visible("toolFamilyRail")||visible("toolSettingsPanel"))return 8;
+                settle();
+                const auto bareRadialCanvas=window->grabWindow();
                 if(!canvas->requestRadial({window->width()/2.,window->height()/2.})||
                    !capture("qt-radial-quick-settings")||!visible("radialQuickSettings"))return 8;
                 auto *radialInput=qobject_cast<QQuickItem*>(findUi("radialSectorInput"));
-                if(!radialInput)return 8;
+                auto *radialPopup=findUi("radialQuickSettings");
+                if(!radialInput||!radialPopup)return 8;
+                const auto radialInner=radialPopup->property("innerRadius").toDouble();
+                const auto radialOuter=radialPopup->property("outerRadius").toDouble();
+                const auto radialThickness=radialPopup->property("ringThickness").toDouble();
+                const auto designCenter=radialPopup->property("center").toDouble();
+                const auto radialScale=radialPopup->property("wheelScale").toDouble();
                 auto radialPoint=[&](double angle,double radius){
                     const double a=(angle-90.)*3.14159265358979323846/180.;
-                    return radialInput->mapToScene({(180.+radius*std::cos(a))*radialInput->width()/360.,
-                                                   (180.+radius*std::sin(a))*radialInput->height()/360.});
+                    return radialInput->mapToScene({(designCenter+radius*std::cos(a))*radialScale,
+                                                   (designCenter+radius*std::sin(a))*radialScale});
                 };
-                const auto first=radialPoint(15.,105.),second=radialPoint(45.,150.);
+                const auto first=radialPoint(15.,(radialInner+radialOuter)/2.),
+                    second=radialPoint(45.,radialInner+(radialOuter-radialInner)*(102./114.));
                 event(QEvent::MouseButtonPress,first,Qt::LeftButton,Qt::LeftButton);
                 event(QEvent::MouseMove,second,Qt::NoButton,Qt::LeftButton);
                 event(QEvent::MouseButtonRelease,second,Qt::LeftButton,Qt::NoButton);
                 settle();
-                if(std::abs(value("width").toDouble()-.1*std::pow(1000.,102./114.))>.05||
+                if(value("width").toDouble()!=40.||
                    value("opacity")!=beforeRadialOpacity||!visible("radialQuickSettings")){
                     std::fprintf(stderr,"Radial value or latched-sector isolation failed\n");return 8;
                 }
                 if(!capture("qt-radial-adjusted"))return 8;
+                QQmlExpression snapPolicy(qmlContext(window),window,QStringLiteral(
+                    "(() => {"
+                    "const fixed={kind:{min:0,max:10,choices:[3,7,5]}};"
+                    "const integer={integer:true,kind:{min:1,max:10,choices:[]}};"
+                    "const continuous={kind:{min:0,max:1,choices:[]}};"
+                    "return sliderValue(fixed,.37)===3 && sliderValue(fixed,.53)===5 &&"
+                    " sliderValue(fixed,.9)===7 && sliderValue(integer,.56)===6 &&"
+                    " sliderValue(continuous,.625)===.625;"
+                    "})()"));
+                if(!snapPolicy.evaluate().toBool()||snapPolicy.hasError()){
+                    std::fprintf(stderr,"Shared slider snap policy failed: %s\n",qPrintable(snapPolicy.error().toString()));return 8;
+                }
                 const auto groups=canvas->menu(canvas->tool()).value("radial").toMap().value("groups").toList();
                 qsizetype groupIndex=-1,pencilIndex=-1;QVariantList members;
                 for(qsizetype i=0;i<groups.size();++i){
@@ -899,84 +926,153 @@ int main(int argc,char **argv) {
                 }
                 if(groupIndex<0||pencilIndex<0||groups.size()<2||members.size()<2)return 8;
                 const auto centerTap=radialPoint(0.,0.);
-                const auto groupTap=radialPoint((groupIndex+.5)*360./groups.size(),115.);
-                auto *radialPopup=findUi("radialQuickSettings");
-                if(!radialPopup)return 8;
-                auto sameRadialAnchor=[&](){
+                // The production catalog currently has two levels; the
+                // child arc is centered on its root folder, not the screen.
+                const double groupAngle=(groupIndex+.5)*360./groups.size();
+                const double boundary=radialInner+radialThickness, childRadius=boundary+radialThickness/2.;
+                const double target=radialPopup->property("navigationTarget").toDouble();
+                const double childStep=std::min(360./members.size(),std::max(24.,2.*std::asin(std::min(1.,target/(2.*childRadius)))*180./3.14159265358979323846));
+                const double rootRadius=radialInner+radialThickness/2.;
+                const auto groupTap=radialPoint(groupAngle,rootRadius);
+                const auto childCenter=radialPoint(groupAngle,childRadius);
+                const auto pencilTap=radialPoint(groupAngle+(pencilIndex-(members.size()-1)/2.)*childStep,childRadius);
+                // The production catalog has two levels; exercise a real
+                // third-level layout in the same live popup at all headings.
+                QQmlExpression deepRadialLabel(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "[0, 90, 180, 270].every(angle => {"
+                    "const deep = layoutRing([{}, {}], 2, { mid: angle });"
+                    "return Math.abs((deep[0].start + deep[1].end)/2 - angle) < 0.01 && deep.every(entry => {"
+                    "const box = navigationTextBox(entry);"
+                    "const glyphBottom = box.glyphCenter + box.glyphSize/2;"
+                    "return entry.outer-entry.inner === ringThickness && box.glyphSize === 20 &&"
+                    "box.halfWidth >= 10 && box.firstBaseline - 10 - glyphBottom >= 2.9;"
+                    "});"
+                    "})"));
+                if(!deepRadialLabel.evaluate().toBool()||deepRadialLabel.hasError()){
+                    std::fprintf(stderr,"Deep radial sectors lost their glyph and label\n");return 8;
+                }
+                auto state=[&](int depth){
                     const auto centerNow=radialPoint(0.,0.);
-                    const bool same=std::hypot(centerNow.x()-centerTap.x(),centerNow.y()-centerTap.y())<.5;
-                    if(!same)std::fprintf(stderr,"Radial navigation moved the wheel\n");
-                    return same;
+                    return visible("radialQuickSettings")&&radialPopup->property("page").toInt()==depth&&
+                        canvas->tool()=="phenix.ink.pen"&&QLineF(centerNow,centerTap).length()<.5;
                 };
-                auto navigationGesture=[&](QPointF from,QPointF to,int startPage,int endPage){
-                    event(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton);
-                    const bool unchanged=visible("radialQuickSettings")&&
-                        radialPopup->property("page").toInt()==startPage&&canvas->tool()=="phenix.ink.pen";
-                    if(from!=to)event(QEvent::MouseMove,to,Qt::NoButton,Qt::LeftButton);
-                    event(QEvent::MouseButtonRelease,to,Qt::LeftButton,Qt::NoButton);
-                    settle();
-                    const bool ok=unchanged&&visible("radialQuickSettings")&&
-                        radialPopup->property("page").toInt()==endPage&&canvas->tool()=="phenix.ink.pen"&&sameRadialAnchor();
-                    if(!ok)std::fprintf(stderr,"Radial navigation committed early or on a mismatched release\n");
-                    return ok;
+                auto press=[&](QPointF p){event(QEvent::MouseButtonPress,p,Qt::LeftButton,Qt::LeftButton);};
+                auto move=[&](QPointF p){event(QEvent::MouseMove,p,Qt::NoButton,Qt::LeftButton);};
+                auto release=[&](QPointF p){event(QEvent::MouseButtonRelease,p,Qt::LeftButton,Qt::NoButton);settle();};
+                // A stationary pointer-down must expose the root ring before
+                // any movement or release. A tap leaves it visible.
+                press(centerTap);
+                if(!state(1)||!capture("qt-radial-tool-groups"))return 8;
+                release(centerTap);
+                if(!state(1))return 8;
+                // A folder opens during contact; releasing on it does not
+                // select or close. Ancestor sectors remain rendered.
+                press(groupTap);
+                if(!state(2)||!capture("qt-radial-tool-family"))return 8;
+                const auto radialFamily=window->grabWindow();
+                const auto sameBackgroundAt=[&](QPointF scene){
+                    if(radialFamily.isNull()||radialFamily.size()!=bareRadialCanvas.size())return false;
+                    const QPoint pixel(qRound(scene.x()*radialFamily.width()/window->width()),
+                                       qRound(scene.y()*radialFamily.height()/window->height()));
+                    return radialFamily.rect().contains(pixel)&&radialFamily.pixel(pixel)==bareRadialCanvas.pixel(pixel);
                 };
-                // A gesture leaving its original navigation target must not
-                // navigate; successful navigation only commits on release.
-                if(!navigationGesture(centerTap,groupTap,0,0)||
-                   !navigationGesture(centerTap,centerTap,0,1)||
-                   !capture("qt-radial-tool-groups"))return 8;
-                if(!navigationGesture(groupTap,centerTap,1,1)||
-                   !navigationGesture(groupTap,groupTap,1,2)||
-                   !capture("qt-radial-tool-family"))return 8;
-                // Each center tap backs out precisely one level; exploring
-                // the tree never activates a different tool.
-                const auto pencilTap=radialPoint((pencilIndex+.5)*360./members.size(),115.);
-                if(!navigationGesture(pencilTap,centerTap,2,2)||
-                   !navigationGesture(centerTap,centerTap,2,1)||
-                   !navigationGesture(centerTap,centerTap,1,0)||
-                   !navigationGesture(centerTap,centerTap,0,1)||
-                   !navigationGesture(groupTap,groupTap,1,2))return 8;
-                event(QEvent::MouseButtonPress,pencilTap,Qt::LeftButton,Qt::LeftButton);
-                const bool stillPen=canvas->tool()=="phenix.ink.pen"&&
-                    visible("radialQuickSettings")&&radialPopup->property("page").toInt()==2;
-                event(QEvent::MouseButtonRelease,pencilTap,Qt::LeftButton,Qt::NoButton);
-                settle();
-                if(!stillPen){std::fprintf(stderr,"Radial tool activated before release\n");return 8;}
+                if(!sameBackgroundAt(centerTap)||!sameBackgroundAt(radialPoint(groupAngle+180.,childRadius))){
+                    std::fprintf(stderr,"Unused radial space painted over the canvas\n");return 8;
+                }
+                release(groupTap);
+                if(!state(2))return 8;
+                // Cross shallowly into the entry sector and immediately
+                // correct; a deep inward crossing closes only that ring.
+                press(childCenter);
+                move(radialPoint(groupAngle,boundary-2.));
+                if(!state(2))return 8;
+                move(childCenter);
+                if(!state(2))return 8;
+                // A shallow return that settles can pop via the grace
+                // timer. It still needs meaningful outward travel to reopen,
+                // even when that travel has to continue past the old rim.
+                move(radialPoint(groupAngle,boundary-2.));
+                {
+                    QEventLoop grace;
+                    QTimer::singleShot(130,&grace,&QEventLoop::quit);
+                    grace.exec();
+                }
+                if(!state(1))return 8;
+                move(radialPoint(groupAngle,boundary+2.));
+                if(!state(1))return 8;
+                move(childCenter);
+                if(!state(2))return 8;
+                // Travel tangentially in the outer ring, then cross inward
+                // through a different root sector: no sibling switch/pop.
+                for(int i=1;i<=12;++i)move(radialPoint(groupAngle+15.*i,childRadius));
+                move(radialPoint(groupAngle+180.,rootRadius));
+                if(!state(2))return 8;
+                // Sweep sideways at the parent radius. Entering the
+                // original parent from either side must close the child.
+                for(double angle=165.;angle>0.;angle-=15.)
+                    move(radialPoint(groupAngle+angle,rootRadius));
+                move(groupTap);
+                if(!state(1)){
+                    std::fprintf(stderr,"Radial backtracking through a side of the parent failed\n");return 8;
+                }
+                // A tiny outward turn at the middle of the parent must not
+                // reopen the child, even if it is made across several events.
+                for(int i=1;i<=4;++i){
+                    move(radialPoint(groupAngle+.15*i,rootRadius+i));
+                    if(!state(1)){
+                        std::fprintf(stderr,"Radial child reopened on outward jitter\n");return 8;
+                    }
+                }
+                move(radialPoint(groupAngle,boundary-2.));
+                if(!state(2)){
+                    std::fprintf(stderr,"Radial child did not reopen on deliberate outward travel\n");return 8;
+                }
+                move(childCenter);
+                move(groupTap);
+                if(!state(1))return 8;
+                release(groupTap);
+                if(!state(1))return 8;
+                // A new press is deliberate and need not travel first.
+                press(groupTap);
+                if(!state(2))return 8;
+                move(childCenter);
+                move(radialPoint(groupAngle+180./groups.size()+8.,childRadius));
+                move(radialPoint(groupAngle+180./groups.size()+8.,rootRadius));
+                if(!state(2))return 8;
+                move(groupTap);
+                if(!state(1))return 8;
+                release(centerTap);
+                if(!state(1))return 8;
+                // The inner edge is a valid route too, but the hub
+                // itself and a different sector do not close this child.
+                press(groupTap);
+                if(!state(2))return 8;
+                move(childCenter);
+                for(int i=1;i<=12;++i)move(radialPoint(groupAngle+15.*i,childRadius));
+                move(centerTap);
+                if(!state(2))return 8;
+                move(radialPoint(groupAngle,radialInner+radialPopup->property("boundarySlop").toDouble()+3.));
+                if(!state(1)){
+                    std::fprintf(stderr,"Radial backtracking through the inner edge of the parent failed\n");return 8;
+                }
+                release(centerTap);
+                if(!state(1))return 8;
+                // Select a leaf by the original contact across both rings,
+                // using the same stable anchor; no activation until release.
+                press(centerTap);
+                move(groupTap);
+                if(!state(2))return 8;
+                move(pencilTap);
+                if(!state(2))return 8;
+                release(pencilTap);
                 if(canvas->tool()!="phenix.ink.pencil"||visible("radialQuickSettings")){
-                    std::fprintf(stderr,"Radial family selection failed\n");return 8;
+                    std::fprintf(stderr,"Continuous radial leaf selection failed\\n");return 8;
                 }
                 if(!canvas->requestRadial({window->width()/2.,window->height()/2.})||
                    !capture("qt-radial-pencil-settings")||!visible("radialQuickSettings")||
                    radialPopup->property("page").toInt()!=0||
                    radialPopup->property("toolId").toString()!="phenix.ink.pencil"||
                    !invoke("radialQuickSettings","close"))return 8;
-                // The original tap path remains covered above. A center-out
-                // flick previews a sector, commits only at release, and can
-                // be canceled by returning to the center.
-                canvas->setTool("phenix.ink.pen");settle();
-                if(!canvas->requestRadial({window->width()/2.,window->height()/2.}))return 8;
-                settle();
-                if(!navigationGesture(centerTap,centerTap,0,1))return 8;
-                event(QEvent::MouseButtonPress,centerTap,Qt::LeftButton,Qt::LeftButton);
-                event(QEvent::MouseMove,groupTap,Qt::NoButton,Qt::LeftButton);
-                if(radialPopup->property("page").toInt()!=1||
-                   radialPopup->property("flickTarget").toInt()!=groupIndex||
-                   canvas->tool()!="phenix.ink.pen")return 8;
-                event(QEvent::MouseMove,centerTap,Qt::NoButton,Qt::LeftButton);
-                event(QEvent::MouseButtonRelease,centerTap,Qt::LeftButton,Qt::NoButton);
-                settle();
-                if(radialPopup->property("page").toInt()!=1||!sameRadialAnchor())return 8;
-                if(!navigationGesture(centerTap,groupTap,1,2))return 8;
-                event(QEvent::MouseButtonPress,centerTap,Qt::LeftButton,Qt::LeftButton);
-                event(QEvent::MouseMove,pencilTap,Qt::NoButton,Qt::LeftButton);
-                if(radialPopup->property("page").toInt()!=2||
-                   radialPopup->property("flickTarget").toInt()!=pencilIndex||
-                   canvas->tool()!="phenix.ink.pen")return 8;
-                event(QEvent::MouseButtonRelease,pencilTap,Qt::LeftButton,Qt::NoButton);
-                settle();
-                if(canvas->tool()!="phenix.ink.pencil"||visible("radialQuickSettings")){
-                    std::fprintf(stderr,"Radial flick selection failed\n");return 8;
-                }
                 if(visible("compactSettingsPanel")||visible("toolFamilyRail")||visible("toolSettingsPanel")){
                     std::fprintf(stderr,"Radial tool selection opened the closed dock\n");return 8;
                 }
@@ -1143,9 +1239,9 @@ int main(int argc,char **argv) {
                     if(!covered){std::fprintf(stderr,"Normal pen reference has an empty column at %d\n",x);return 8;}
                 }
                 auto *opacitySlider=findUi("full-slider-opacity");
-                if(!opacitySlider||!opacitySlider->setProperty("value",(.5-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.5)||!previewReady("full-live-stroke"))return 8;
+                if(!opacitySlider||!opacitySlider->setProperty("value",(.55-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.5)||!previewReady("full-live-stroke"))return 8;
                 if(findUi("full-live-stroke")->property("rendered").toString()==sampleBefore)return 8;
-                if(!opacitySlider->setProperty("value",(.75-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.75))return 8;
+                if(!opacitySlider->setProperty("value",(.8-.01)/.99)||!invoke("full-slider-opacity","moved")||!checkValue("opacity",.75))return 8;
                 if(!invoke("parameter-help-opacity","clicked")||!previewReady("help-preview-opacity")||
                    !capture("qt-opacity-visual-help"))return 8;
                 if(!invoke("parameter-help-opacity","clicked"))return 8;
@@ -1293,8 +1389,15 @@ int main(int argc,char **argv) {
                 auto *hardnessSlider=findUi("full-slider-hardness");
                 if(!hardnessMarks||!visible("full-marks-hardness")||!hardnessSlider)return 8;
                 if(!hardnessSlider->setProperty("value",.37)||!invoke("full-slider-hardness","moved"))return 8;
-                const auto hardness=canvas->menu("phenix.ink.pencil").value("panel").toMap().value("values").toMap().value("hardness").toDouble();
-                if(std::abs(hardness-.37)>1e-8||!previewReady("full-live-stroke")||!capture("qt-graphite-hardness-markers"))return 8;
+                auto graphiteHardness=[&]{return canvas->menu("phenix.ink.pencil").value("panel").toMap().value("values").toMap().value("hardness").toDouble();};
+                if(std::abs(graphiteHardness()-.25)>1e-8||!previewReady("full-live-stroke")||!capture("qt-graphite-hardness-markers")){
+                    std::fprintf(stderr,"Graphite slider did not snap to 3B\n");return 8;
+                }
+                auto *hardnessValue=findUi("full-input-hardness");
+                if(!hardnessValue||!hardnessValue->setProperty("text","37")||
+                   !invoke("full-input-hardness","accepted")||std::abs(graphiteHardness()-.37)>1e-8){
+                    std::fprintf(stderr,"Typed graphite hardness did not retain its exact value\n");return 8;
+                }
                 const auto graphiteValues=canvas->menu("phenix.ink.pencil").value("panel").toMap().value("values");
                 const auto grain=canvas->parameterPreview("phenix.ink.pencil","grain",graphiteValues,192,40).value("source").toString();
                 if(grain.isEmpty()||!grain.startsWith("data:image/png;base64,")||
