@@ -54,19 +54,21 @@ pub struct Object {
 pub struct Document {
     next_id: u64, layers: Arc<Vec<Layer>>, objects: Arc<Vec<Object>>,
     #[serde(default)] measurement:MeasurementSettings,
+    #[serde(default,skip_serializing_if="NamedPalette::is_empty")] named_palette:NamedPalette,
+    #[serde(default,skip_serializing_if="PaintCatalog::is_empty")] paint_catalog:PaintCatalog,
     #[serde(skip)] assets: Arc<BTreeMap<u64, Asset>>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asset { pub mime: String, pub bytes: std::sync::Arc<[u8]> }
 impl Default for Document {
     fn default() -> Self {
-        Self { next_id: 1, layers: Arc::new(vec![Layer { id: 0, name: "Layer 1".into(), visible: true, locked: false }]), objects: Default::default(), measurement:MeasurementSettings::default(), assets:Default::default() }
+        Self { next_id: 1, layers: Arc::new(vec![Layer { id: 0, name: "Layer 1".into(), visible: true, locked: false }]), objects: Default::default(), measurement:MeasurementSettings::default(), named_palette:NamedPalette::default(), paint_catalog:PaintCatalog::default(), assets:Default::default() }
     }
 }
 impl Document {
     pub fn objects(&self) -> &[Object] { &self.objects }
     fn same_snapshot(&self,other:&Self)->bool{
-        self.next_id==other.next_id&&self.measurement==other.measurement
+        self.next_id==other.next_id&&self.measurement==other.measurement&&self.named_palette.same_slots(&other.named_palette)&&self.paint_catalog==other.paint_catalog
             &&(Arc::ptr_eq(&self.layers,&other.layers)||self.layers==other.layers)
             &&(Arc::ptr_eq(&self.objects,&other.objects)||(self.objects.len()==other.objects.len()&&self.objects.iter().zip(other.objects.iter()).all(|(a,b)|a.same_content(b))))
             &&(Arc::ptr_eq(&self.assets,&other.assets)||(self.assets.len()==other.assets.len()&&self.assets.iter().zip(other.assets.iter()).all(|((id,a),(other,b))|id==other&&a.mime==b.mime&&(Arc::ptr_eq(&a.bytes,&b.bytes)||a.bytes==b.bytes))))
@@ -88,6 +90,26 @@ impl Document {
         let i=self.object_position(id).ok_or("unknown object")?;
         if !self.layers.iter().any(|l|l.id==self.objects[i].layer&&l.visible&&!l.locked){return Err("layer not editable".into());}
         Ok(i)
+    }
+    pub fn named_palette(&self)->&NamedPalette{&self.named_palette}
+    pub fn paint_catalog(&self)->&PaintCatalog{&self.paint_catalog}
+    pub fn set_paint_catalog(&mut self,catalog:PaintCatalog)->Result<()>{
+        catalog.validate()?;
+        if let Some(active)=catalog.active.as_ref(){
+            self.named_palette=catalog.presets[active].clone();
+        }else if self.paint_catalog.active.is_some(){
+            self.named_palette=NamedPalette::default();
+        }
+        self.paint_catalog=catalog;
+        Ok(())
+    }
+    pub fn set_named_palette(&mut self,palette:NamedPalette)->Result<()>{
+        palette.validate()?;
+        if let Some(active)=self.paint_catalog.active.as_ref(){
+            Arc::make_mut(&mut self.paint_catalog.presets).insert(active.clone(),palette.clone());
+        }
+        self.named_palette=palette;
+        Ok(())
     }
     pub fn measurement(&self)->MeasurementSettings{self.measurement}
     pub fn set_measurement(&mut self,value:MeasurementSettings)->Result<()>{value.validate()?;self.measurement=value;Ok(())}
@@ -275,6 +297,11 @@ impl Document {
     }
     pub fn validate(&self) -> Result<()> {
         self.measurement.validate()?;
+        self.named_palette.validate()?;
+        self.paint_catalog.validate()?;
+        if self.paint_catalog.active.as_ref().is_some_and(|key|!self.named_palette.same_slots(&self.paint_catalog.presets[key])){
+            return Err("active document palette does not match preset".into());
+        }
         let ordered=self.objects.windows(2).all(|p|p[0].id<p[1].id);
         // In allocation order, adjacency proves uniqueness. Only metadata
         // IDs need a set; noncanonical imports retain the full check.
@@ -350,6 +377,13 @@ pub trait ObjectType: Send + Sync {
     fn id(&self) -> &'static str;
     fn validate(&self, schema: u32, payload: &Value) -> Result<()>;
     fn render(&self, schema: u32, payload: &Value, out: &mut Vec<Primitive>) -> Result<()>;
+    /// Opt in for providers with a single primary paint color in their
+    /// portable primitives and optional native contacts. Literal payloads
+    /// return None; the binding/fallback are authored data, not cached RGB.
+    fn named_color_binding<'a>(&self,_schema:u32,_payload:&'a Value)->Option<NamedColorBinding<'a>>{None}
+    fn edit_named_color_binding(&self,_schema:u32,_payload:&Value,_key:Option<&str>)->Result<Value>{
+        Err("provider does not support named colors".into())
+    }
     /// Optional renderer-neutral swept-contact material. Backends explicitly
     /// negotiate its use; ordinary rendering remains the portable fallback.
     fn contact_segments(&self,_schema:u32,_payload:&Value)->Result<Option<Vec<canvas_render::textured::Contact>>>{Ok(None)}
@@ -403,7 +437,10 @@ pub trait ObjectType: Send + Sync {
     /// Optional local region with an independent physical calibration.
     fn measurement_region(&self,_schema:u32,_payload:&Value)->Result<Option<MeasurementRegion>>{Ok(None)}
 }
+mod palette;
+pub use palette::*;
 mod changes;
+pub mod paper;
 pub use changes::*;
 mod spatial;
 mod interaction;
@@ -600,9 +637,17 @@ impl Contributions {
     pub fn uniform_coverage(&self,o:&Object)->bool{
         self.objects.get(&o.type_id).is_some_and(|p|p.0.uniform_coverage(o.schema,&o.payload))
     }
-    pub fn contact_segments(&self,o:&Object)->Result<Option<Vec<canvas_render::textured::Contact>>>{
+    pub fn resolved_named_color(&self,o:&Object,palette:&NamedPalette)->Option<ResolvedNamedColor>{
+        if o.outline.is_some(){return None;}
+        let provider=self.objects.get(&o.type_id)?;
+        Some(palette.resolve(provider.0.named_color_binding(o.schema,&o.payload)?))
+    }
+    pub fn contact_segments(&self,o:&Object,palette:&NamedPalette)->Result<Option<Vec<canvas_render::textured::Contact>>>{
         if o.outline.is_some()||o.geometry_unavailable{return Ok(None);}
-        match self.objects.get(&o.type_id){Some(p)=>p.0.contact_segments(o.schema,&o.payload),None=>Ok(None)}
+        let Some(p)=self.objects.get(&o.type_id)else{return Ok(None);};
+        let Some(mut contacts)=p.0.contact_segments(o.schema,&o.payload)?else{return Ok(None);};
+        if let Some(resolved)=self.resolved_named_color(o,palette){resolved.paint_contacts(&mut contacts);}
+        Ok(Some(contacts))
     }
     fn object_paths(&self,o:&Object)->Result<Option<std::sync::Arc<Vec<Primitive>>>>{
         if o.geometry_unavailable{return Ok(None);}
@@ -668,6 +713,7 @@ impl Contributions {
     fn validate_known(&self, doc: &Document) -> Result<()> {self.validate_changes(doc,None)}
     fn validate_changes(&self,doc:&Document,previous:Option<&Document>)->Result<()>{
         if previous.is_some_and(|p|doc.next_id>=p.next_id&&Arc::ptr_eq(&p.objects,&doc.objects)&&Arc::ptr_eq(&p.layers,&doc.layers)&&Arc::ptr_eq(&p.assets,&doc.assets)){
+            doc.named_palette.validate()?;
             return doc.measurement.validate();
         }
         doc.validate()?;
@@ -692,7 +738,7 @@ impl Contributions {
 
 /// Bound retained reversible edits; the current document stays authoritative.
 const HISTORY_LIMIT:usize=64;
-pub struct Editor { last_changes:Option<std::sync::Arc<DocumentChanges>>, spatial:spatial::SpatialCaches, document_revision:u64, profile:InteractionProfile, input_precision:f64, screen_extent:[f64;2], document: Document, contributions: Contributions, undo: Vec<std::sync::Arc<DocumentChanges>>, redo: Vec<std::sync::Arc<DocumentChanges>>, view: Viewport, selection: BTreeSet<u64>, active_layer:u64, settings:BTreeMap<String,Value>, focus:Option<Attachment>, control_state:BTreeMap<u64,Value>, selection_pivot:Option<SelectionPivot>, requested_tool:Option<String>,clipboard:Option<ClipboardFragment> }
+pub struct Editor { paper_grid:paper::PaperGrid, last_changes:Option<std::sync::Arc<DocumentChanges>>, spatial:spatial::SpatialCaches, document_revision:u64, profile:InteractionProfile, input_precision:f64, screen_extent:[f64;2], document: Document, contributions: Contributions, undo: Vec<std::sync::Arc<DocumentChanges>>, redo: Vec<std::sync::Arc<DocumentChanges>>, view: Viewport, selection: BTreeSet<u64>, active_layer:u64, settings:BTreeMap<String,Value>, focus:Option<Attachment>, control_state:BTreeMap<u64,Value>, selection_pivot:Option<SelectionPivot>, requested_tool:Option<String>,clipboard:Option<ClipboardFragment> }
 /// Immutable read context for asynchronous parameter illustration work.
 /// Document clones retain persistent data, provider leases pin the exact
 /// plugin revision, and all derived caches are private to the snapshot.
@@ -711,7 +757,7 @@ impl ParameterPreviewSnapshot{
 impl Editor {
     pub fn parameter_preview_snapshot(&self)->ParameterPreviewSnapshot{
         ParameterPreviewSnapshot{editor:Self{
-            last_changes:None,spatial:spatial::SpatialCaches::default(),
+            paper_grid:self.paper_grid, last_changes:None,spatial:spatial::SpatialCaches::default(),
             document_revision:self.document_revision,profile:self.profile,
             input_precision:self.input_precision,screen_extent:self.screen_extent,
             document:self.document.clone(),contributions:self.contributions.detached(),
@@ -724,9 +770,45 @@ impl Editor {
     pub fn new(document: Document, contributions: Contributions) -> Result<Self> {
         contributions.validate_known(&document)?;
         let active_layer=document.layers().iter().rev().find(|l|l.visible&&!l.locked).unwrap_or(&document.layers()[0]).id;
-        Ok(Self { last_changes:None,spatial:spatial::SpatialCaches::default(),document_revision:0, profile:InteractionProfile::default(), input_precision:1., screen_extent:[1280.,800.], document, contributions, undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),selection_pivot:None,requested_tool:None,clipboard:None })
+        Ok(Self { paper_grid:paper::PaperGrid::default(), last_changes:None,spatial:spatial::SpatialCaches::default(),document_revision:0, profile:InteractionProfile::default(), input_precision:1., screen_extent:[1280.,800.], document, contributions, undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),selection_pivot:None,requested_tool:None,clipboard:None })
     }
     pub fn document(&self) -> &Document { &self.document }
+    pub fn set_paint_catalog(&mut self,catalog:PaintCatalog)->Result<bool>{
+        if *self.document.paint_catalog()==catalog{return Ok(false);}
+        let mut next=self.document.clone();
+        next.set_paint_catalog(catalog)?;
+        self.commit_document(next);
+        Ok(true)
+    }
+    pub fn set_named_palette(&mut self,palette:NamedPalette)->Result<bool>{
+        if self.document.named_palette.same_slots(&palette){return Ok(false);}
+        let mut next=self.document.clone();
+        next.set_named_palette(palette)?;
+        self.commit_document(next);
+        Ok(true)
+    }
+    /// Explicitly bind a provider-owned paint channel to an exact key.
+    /// No key means use the original authored literal color.
+    pub fn set_named_color_binding(&mut self,id:u64,key:Option<&str>)->Result<bool>{
+        if let Some(key)=key{validate_named_color_key(key)?;}
+        let object=self.document.editable_object(id).ok_or("object not editable")?;
+        let provider=self.contributions.objects.get(&object.type_id).ok_or("missing object provider")?;
+        let payload=provider.0.edit_named_color_binding(object.schema,&object.payload,key)?;
+        if *object.payload==payload{return Ok(false);}
+        provider.0.validate(object.schema,&payload)?;
+        let mut next=self.document.clone();
+        next.set_payload(id,payload)?;
+        self.commit_document(next);
+        Ok(true)
+    }
+    fn commit_document(&mut self,next:Document){
+        let changes=Arc::new(DocumentChanges::between(&self.document,&next,self.document_revision,self.document_revision.wrapping_add(1)));
+        self.document=next;
+        self.record_changes(changes.clone());
+        self.undo.push(changes);
+        if self.undo.len()>HISTORY_LIMIT {self.undo.remove(0);}
+        self.redo.clear();
+    }
     /// Runtime-only revision; changes on every successful document mutation,
     /// including undo/redo, but not on view, selection or tool settings.
     pub fn document_revision(&self)->u64{self.document_revision}
@@ -769,7 +851,7 @@ impl Editor {
     pub fn set_view(&mut self, view: Viewport) -> Result<()> { view.validate()?; self.view=view; Ok(()) }
     pub fn active_layer(&self)->u64 {self.active_layer}
     /// Read-only tool context, also available for host queries and diagnostics.
-    pub fn read(&self,id:&str) -> ToolRead<'_> { ToolRead { profile:self.profile,spatial:Some(&self.spatial),input_precision:self.input_precision,screen_extent:self.screen_extent, document: &self.document, contributions: &self.contributions, view: self.view, selection: &self.selection, active_layer:self.active_layer,settings:self.settings.get(id).unwrap_or(&Value::Null),focus:self.focus.as_ref(),control_state:&self.control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:self.clipboard.as_ref() } }
+    pub fn read(&self,id:&str) -> ToolRead<'_> { ToolRead { paper_grid:self.paper_grid,profile:self.profile,spatial:Some(&self.spatial),input_precision:self.input_precision,screen_extent:self.screen_extent, document: &self.document, contributions: &self.contributions, view: self.view, selection: &self.selection, active_layer:self.active_layer,settings:self.settings.get(id).unwrap_or(&Value::Null),focus:self.focus.as_ref(),control_state:&self.control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:self.clipboard.as_ref() } }
     pub fn parameter_sweep(&self,id:&str,key:&str,values:&Value,viewport:SweepViewport)->Result<Option<ParameterSweep>>{
         viewport.validate()?;
         // Settings illustrations have their own reference camera, not the
@@ -824,6 +906,7 @@ impl Editor {
     pub fn take_requested_tool(&mut self)->Option<String>{self.requested_tool.take()}
     pub fn clipboard(&self)->Option<&ClipboardFragment>{self.clipboard.as_ref()}
     pub fn set_clipboard(&mut self,value:Option<ClipboardFragment>){self.clipboard=value;}
+    pub fn set_paper_grid(&mut self,grid:paper::PaperGrid){self.paper_grid=grid;}
     pub fn context_menu(&self,id:&str,screen:Point)->Result<Option<ToolMenu>>{
         if !screen.x.is_finite()||!screen.y.is_finite(){return Err("invalid context point".into());}
         let Some(tool)=self.contributions.tools.get(id)else{return Ok(None);};
@@ -912,7 +995,7 @@ impl Editor {
         let mut focus=self.focus.clone();
         let mut control_state=self.control_state.clone();
         let mut clipboard=self.clipboard.clone();
-        edit(tool.0.as_ref(),&mut ToolContext { profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent, document: &mut next, contributions: &self.contributions, layer, view: &mut view, selection: &mut selection, active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard })?;
+        edit(tool.0.as_ref(),&mut ToolContext { paper_grid:self.paper_grid,profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent, document: &mut next, contributions: &self.contributions, layer, view: &mut view, selection: &mut selection, active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard })?;
         // Pure viewport/selection/settings operations do not change the
         // already-validated document. Avoid attachment scans, envelope
         // validation and provider lookups in these frequent transactions.
@@ -925,14 +1008,7 @@ impl Editor {
         view.validate()?;
         selection.retain(|id| next.editable_object(*id).is_some());
         let changed = document_changed && !next.same_snapshot(&self.document);
-        if changed {
-            let changes=std::sync::Arc::new(DocumentChanges::between(&self.document,&next,self.document_revision,self.document_revision.wrapping_add(1)));
-            self.document=next;
-            self.record_changes(changes.clone());
-            self.undo.push(changes);
-            if self.undo.len()>HISTORY_LIMIT {self.undo.remove(0);}
-            self.redo.clear();
-        }
+        if changed {self.commit_document(next);}
         self.view = view;
         if self.selection!=selection{self.selection_pivot=None;}
         self.selection = selection;
@@ -1014,7 +1090,7 @@ impl Editor {
               if let Some(command)=hit.command(a,b,self.view){
                 let mut next=self.document.clone();let mut view=self.view;let mut selection=self.selection.clone();
                 let mut active_layer=self.active_layer;let mut settings=self.settings.get(id).cloned().unwrap_or(Value::Null);let mut focus=self.focus.clone();let mut control_state=self.control_state.clone();let mut clipboard=self.clipboard.clone();
-                if apply_control(&mut ToolContext{profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&mut next,contributions:&self.contributions,layer:self.active_layer,view:&mut view,selection:&mut selection,active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard},&hit,command).is_ok()
+                if apply_control(&mut ToolContext{paper_grid:self.paper_grid,profile:self.profile,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&mut next,contributions:&self.contributions,layer:self.active_layer,view:&mut view,selection:&mut selection,active_layer:&mut active_layer,settings:&mut settings,focus:&mut focus,control_state:&mut control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:&mut clipboard},&hit,command).is_ok()
                     && reconcile_layout(&self.contributions,&self.document,&mut next,None,self.active_layer).is_ok()
                     && reconcile_geometry_bindings(&self.contributions,&self.document,&mut next).is_ok(){
                     // Render only changed groups. Unchanged objects stay in
@@ -1025,7 +1101,7 @@ impl Editor {
                     let scene=render_filtered(&next,&self.contributions,Some(&changed))?;
                     result.groups=scene.groups.into_iter().map(|(t,p,_)|(t,p)).collect();
                     result.replace_overlay=true;
-                    let read=ToolRead{profile:self.profile,spatial:None,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&next,contributions:&self.contributions,view,selection:&selection,active_layer,settings:&settings,focus:focus.as_ref(),control_state:&control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:clipboard.as_ref()};
+                    let read=ToolRead{paper_grid:self.paper_grid,profile:self.profile,spatial:None,input_precision:self.input_precision,screen_extent:self.screen_extent,document:&next,contributions:&self.contributions,view,selection:&selection,active_layer,settings:&settings,focus:focus.as_ref(),control_state:&control_state,selection_pivot:self.selection_pivot.as_ref(),clipboard:clipboard.as_ref()};
                     if selection_references{read.reference_overlay(&mut result.paths)?;}
                     draw_controls(&read,&mut result.paths)?;
                     draw_hover(&read,b,&mut result.paths)?;
@@ -1165,7 +1241,11 @@ fn render_filtered(document:&Document,contributions:&Contributions,ids:Option<&B
                         }
                     }
                     contributions.remember_hit_bounds(o,&primitives)?;
-                    scene.groups.push((o.transform, primitives.as_ref().clone(),Some(o.id)));
+                    let mut paths=primitives.as_ref().clone();
+                    if let Some(resolved)=contributions.resolved_named_color(o,document.named_palette()){
+                        resolved.paint_primitives(&mut paths);
+                    }
+                    scene.groups.push((o.transform, paths,Some(o.id)));
                 } else { scene.unavailable.push(o.id); }
             }
         }

@@ -1,6 +1,6 @@
 //! Shared application composition root and C ABI. The platform frontend consumes only
 //! gesture descriptors and render primitives; object behavior stays in plugins.
-use canvas_core::{Document, Editor, Object, PathCommand, PointerSample, Primitive, Result, Scene, Transform};
+use canvas_core::{Document, Editor, NamedPalette, Object, PathCommand, PointerSample, Primitive, Result, Scene, Transform};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap,BTreeSet};
 use std::{ffi::{c_char, CStr, CString}, path::PathBuf, panic::{catch_unwind, AssertUnwindSafe}, sync::Mutex};
@@ -11,6 +11,7 @@ struct Session {
     dirty: bool,
     published:BTreeMap<u64,Object>,
     published_revision:Option<u64>,
+    published_palette:NamedPalette,
     published_order:Vec<u64>,
     published_live:Vec<u64>,
     live:Option<LivePreview>,
@@ -27,9 +28,12 @@ impl Session {
         Ok(Self {
             editor: Editor::new(document, contributions)?,
             dirty: !file.exists(),
-            published:BTreeMap::new(),published_revision:None,published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,diagnostic:None,
+            published:BTreeMap::new(),published_revision:None,published_palette:NamedPalette::default(),published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,diagnostic:None,
             file,
         })
+    }
+    fn mark_recording_partial(&mut self, reason:&str){
+        if let Some(capture)=self.diagnostic.as_mut(){capture.mark_partial(reason);}
     }
     fn recording(&self)->bool{self.diagnostic.as_ref().is_some_and(|c|c.is_complete())}
     fn record<T>(&mut self,command:Option<canvas_core::SemanticCommand>,
@@ -97,16 +101,24 @@ impl Session {
             // A contiguous revision can consume the authoritative changes.
             // A skipped revision/reset still compares the retained snapshot.
             let changes=self.editor.last_changes().filter(|c|!reset&&!c.layers_changed&&Some(c.from_revision)==self.published_revision&&c.to_revision==revision);
+            let palette=self.editor.document().named_palette();
+            let contributions=self.editor.contributions();
+            let palette_changed=!self.published_palette.same_slots(palette);
+            let resolved_paint_changed=|o:&Object|{
+                if !palette_changed{return false;}
+                let color=|p|contributions.resolved_named_color(o,p).map(|p|p.color);
+                color(&self.published_palette)!=color(palette)
+            };
             let changed:BTreeSet<_>=if let Some(c)=changes{
                 let ids=c.render_ids();
-                visible.iter().filter(|o|ids.contains(&o.id)||self.published.get(&o.id).is_none_or(|p|p.layer!=o.layer)).map(|o|o.id).collect()
+                visible.iter().filter(|o|ids.contains(&o.id)||self.published.get(&o.id).is_none_or(|p|p.layer!=o.layer)||resolved_paint_changed(o)).map(|o|o.id).collect()
             }else{
-                visible.iter().filter(|o|self.published.get(&o.id).is_none_or(|p|!p.same_render(o)||p.layer!=o.layer)).map(|o|o.id).collect()
+                visible.iter().filter(|o|self.published.get(&o.id).is_none_or(|p|!p.same_render(o)||p.layer!=o.layer)||resolved_paint_changed(o)).map(|o|o.id).collect()
             };
             let mut portable=changed.clone();
             if self.contact_rendering&&buffer.is_some(){
                 for o in visible.iter().filter(|o|changed.contains(&o.id)){
-                    if let Some(mesh)=self.editor.contributions().contact_segments(o)?{
+                    if let Some(mesh)=contributions.contact_segments(o,palette)?{
                         portable.remove(&o.id);contacts.push((o.transform,mesh,Some(o.id)));
                     }
                 }
@@ -118,6 +130,7 @@ impl Session {
             let visible_ids:BTreeSet<_>=order.iter().copied().collect();
             self.published.retain(|id,_|visible_ids.contains(id));
             self.published.extend(visible.into_iter().filter(|o|changed.contains(&o.id)).map(|o|(o.id,o.clone())));
+            self.published_palette=palette.clone();
             self.published_order=order;
             self.published_live=live.into_iter().collect();
         }
@@ -897,6 +910,46 @@ pub unsafe extern "C" fn canvas_commit(id: *const c_char, samples: *const c_char
     })
 }
 #[no_mangle]
+pub extern "C" fn canvas_document_paint()->*mut c_char{
+    result_string(||session(|s|{
+        let doc=s.editor.document();
+        let catalog=doc.paint_catalog();
+        Ok(json!({"catalog":catalog,"slots":doc.named_palette(),
+            "paper_rgb":catalog.paper.as_ref().map(|p|p.resolve(doc.named_palette()))}))
+    }))
+}
+/// # Safety
+/// input must be a valid NUL-terminated UTF-8 JSON paint catalog.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_set_document_paint(input:*const c_char)->bool{
+    guard(false,||{
+        let catalog=serde_json::from_str(&unsafe{string(input)}?)?;
+        session(|s|{
+            let changed=s.editor.set_paint_catalog(catalog)?;
+            if changed{s.live=None;s.dirty=true;s.mark_recording_partial("document palette changed during recording");}
+            Ok(true)
+        })
+    })
+}
+/// # Safety
+/// tool and key must be valid NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_select_named_brush_color(tool:*const c_char,key:*const c_char)->bool{
+    guard(false,||{
+        let tool=unsafe{string(tool)}?;
+        let key=unsafe{string(key)}?;
+        session(|s|{
+            let current=s.editor.parameter_panel(&tool)?.ok_or("tool has no paint settings")?;
+            if current.values.get("color_slot").is_none(){return Err("tool does not support named swatches".into());}
+            let rgb=s.editor.document().named_palette().slots().get(&key).ok_or("unknown document swatch")?.rgb;
+            s.editor.apply(&tool,s.editor.active_layer(),json!({"settings":{"color":rgb,"color_slot":key}}))?;
+            s.live=None;
+            s.mark_recording_partial("named brush color changed during recording");
+            Ok(true)
+        })
+    })
+}
+#[no_mangle]
 pub extern "C" fn canvas_undo() -> bool { guard(false, || session(|s| { s.live=None;let command=s.recording().then_some(canvas_core::SemanticCommand::Undo);let changed=s.record(command,|e|Ok(e.undo()),|v|*v)?; s.dirty|=changed; Ok(changed) })) }
 #[no_mangle]
 pub extern "C" fn canvas_redo() -> bool { guard(false, || session(|s| { s.live=None;let command=s.recording().then_some(canvas_core::SemanticCommand::Redo);let changed=s.record(command,|e|Ok(e.redo()),|v|*v)?; s.dirty|=changed; Ok(changed) })) }
@@ -1020,6 +1073,35 @@ mod tests {
         assert!(trace.replay("fixture",canvas_standard::contributions()?).is_err());
         Ok(())
     }
+    #[test]
+    fn diagnostic_replays_an_existing_paper_grid_and_discloses_later_changes()->Result<()> {
+        let mut s=Session::open(std::env::temp_dir().join(format!("canvas-diagnostic-paper-{}.canvas",std::process::id())))?;
+        let tool="phenix.geometry.line-tool";
+        s.editor.set_paper_grid(canvas_core::paper::PaperGrid::new(1,24.,24.).unwrap());
+        s.editor.update_parameter(tool,"snap_to_paper",json!("lines"))?;
+        s.start_diagnostic("paper-fixture".into())?;
+        let samples=canvas_core::scenario_samples("pen",&[Point::new(33.,50.),Point::new(84.,50.)]);
+        s.commit(tool,&samples)?;
+        let last=s.editor.document().objects().last().ok_or("missing authored line")?;
+        assert_eq!(last.payload["start"],json!({"x":33.,"y":48.}));
+        assert_eq!(last.payload["end"],json!({"x":84.,"y":48.}));
+        let trace=s.stop_diagnostic()?;
+        let mut bytes=Vec::new();
+        trace.write(&mut bytes)?;
+        let replay=canvas_core::SemanticRecording::read(bytes.as_slice())?
+            .replay("paper-fixture",canvas_standard::contributions()?)?;
+        assert_eq!(replay.document(),s.editor.document());
+        let mut s=Session::open(std::env::temp_dir().join(format!("canvas-diagnostic-paper-partial-{}.canvas",std::process::id())))?;
+        s.start_diagnostic("paper-fixture".into())?;
+        s.editor.set_paper_grid(canvas_core::paper::PaperGrid::new(4,32.,32.).unwrap());
+        s.mark_recording_partial("paper grid changed during recording");
+        let partial=s.stop_diagnostic()?;
+        assert!(partial.truncated());
+        let err=partial.replay("paper-fixture",canvas_standard::contributions()?).err().ok_or("partial replay accepted")?;
+        assert!(err.to_string().contains("paper grid changed during recording"));
+        Ok(())
+    }
+
     #[test]
     fn scene_updates_only_render_changed_objects() -> Result<()>{
         let mut s=Session::open(std::env::temp_dir().join(format!("canvas-delta-test-{}.canvas",std::process::id())))?;
@@ -1164,6 +1246,29 @@ pub extern "C" fn canvas_interaction_profile(construction:bool)->bool{
         s.live=None;Ok(true)
     }))
 }
+#[no_mangle]
+pub extern "C" fn canvas_set_paper_grid(pattern:u32,x:f64,y:f64)->bool{
+    guard(false,||session(|s|{
+        let grid=canvas_core::paper::PaperGrid::new(pattern,x,y).ok_or("invalid paper grid")?;
+        s.live=None;
+        s.editor.set_paper_grid(grid);
+        s.mark_recording_partial("paper grid changed during recording");
+        Ok(true)
+    }))
+}
+
+/// Visit marks synchronously; the host retains the callback and user pointer.
+#[no_mangle]
+pub extern "C" fn canvas_paper_visit(pattern:u32,x:f64,y:f64,scale:f64,left:f64,top:f64,right:f64,bottom:f64,
+    emit:Option<extern "C" fn(*mut std::ffi::c_void,bool,f64,f64,f64,f64)>,user:*mut std::ffi::c_void){
+    use canvas_core::paper::{PaperGrid,PaperMark};
+    let (Some(grid),Some(emit))=(PaperGrid::new(pattern,x,y),emit)else{return;};
+    grid.marks([left,top,right,bottom],scale,|mark|match mark{
+        PaperMark::Line(a,b)=>emit(user,false,a.x,a.y,b.x,b.y),
+        PaperMark::Dot(p)=>emit(user,true,p.x,p.y,0.,0.),
+    });
+}
+
 #[no_mangle]
 pub extern "C" fn canvas_input_precision(factor:f64)->bool{
     guard(false,||session(|s|{
@@ -1422,3 +1527,6 @@ mod reference_preview_regression {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod palette_tests;

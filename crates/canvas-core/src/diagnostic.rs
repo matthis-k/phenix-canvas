@@ -109,14 +109,21 @@ struct RecordedEvent{
 struct Context{
     view:Viewport,selection:BTreeSet<u64>,active_layer:u64,
     construction:bool,precision:f64,extent:[f64;2],settings:BTreeMap<String,Value>,
+    #[serde(default="default_paper_grid")]
+    paper_grid:(u32,f64,f64),
 }
+fn default_paper_grid()->(u32,f64,f64){paper::PaperGrid::default().configuration()}
 impl Context{
     fn from_editor(e:&Editor)->Self{
         Self{view:e.view,selection:e.selection.clone(),active_layer:e.active_layer,
-            construction:e.profile.is_construction(),precision:e.input_precision,extent:e.screen_extent,settings:e.settings.clone()}
+            construction:e.profile.is_construction(),precision:e.input_precision,extent:e.screen_extent,settings:e.settings.clone(),paper_grid:e.paper_grid.configuration()}
     }
     fn validate(&self,d:&Document)->Result<()>{
         self.view.validate()?;
+        let (pattern,x,y)=self.paper_grid;
+        if paper::PaperGrid::new(pattern,x,y).is_none_or(|grid|grid.configuration()!=self.paper_grid){
+            return Err("invalid recorded paper grid".into());
+        }
         if !(1. ..=2.).contains(&self.precision)||self.extent.iter().any(|v|!v.is_finite()||*v<=0.)
             ||!d.layers().iter().any(|l|l.id==self.active_layer)
             ||self.selection.iter().any(|id|d.editable_object(*id).is_none()){
@@ -130,6 +137,8 @@ impl Context{
             return Err("unknown recorded tool settings".into());
         }
         e.set_view(self.view)?;
+        let (pattern,x,y)=self.paper_grid;
+        e.set_paper_grid(paper::PaperGrid::new(pattern,x,y).ok_or("invalid recorded paper grid")?);
         e.set_input_precision(self.precision)?;
         e.set_screen_extent(self.extent[0],self.extent[1])?;
         e.set_interaction_profile(if self.construction{InteractionProfile::Construction}else{InteractionProfile::Normal})?;
@@ -255,7 +264,8 @@ impl SemanticRecording{
         if self.truncated||self.initial!=Document::default()||self.initial_context.view!=Viewport::default()
             ||!self.initial_context.selection.is_empty()||self.initial_context.active_layer!=0
             ||self.initial_context.construction||self.initial_context.precision!=1.
-            ||self.initial_context.extent!=[1280.,800.]||!self.initial_context.settings.is_empty(){
+            ||self.initial_context.extent!=[1280.,800.]||!self.initial_context.settings.is_empty()
+            ||self.initial_context.paper_grid!=default_paper_grid(){
             return Err("recording needs its initial context; use semantic replay".into());
         }
         let mut steps=Vec::new();

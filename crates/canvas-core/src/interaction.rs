@@ -360,6 +360,7 @@ impl InteractionProfile {
 }
 
 pub struct ToolContext<'a> {
+    pub(crate) paper_grid:crate::paper::PaperGrid,
     pub profile:InteractionProfile,
     pub input_precision:f64,
     pub screen_extent:[f64;2],
@@ -377,10 +378,11 @@ pub struct ToolContext<'a> {
 }
 impl ToolContext<'_> {
     pub fn read(&self) -> ToolRead<'_> {
-        ToolRead { profile:self.profile,spatial:None,input_precision:self.input_precision,screen_extent:self.screen_extent, document: self.document, view: *self.view, selection: self.selection, contributions: self.contributions, active_layer:*self.active_layer,settings:self.settings,focus:self.focus.as_ref(),control_state:self.control_state,selection_pivot:self.selection_pivot,clipboard:self.clipboard.as_ref() }
+        ToolRead { paper_grid:self.paper_grid,profile:self.profile,spatial:None,input_precision:self.input_precision,screen_extent:self.screen_extent, document: self.document, view: *self.view, selection: self.selection, contributions: self.contributions, active_layer:*self.active_layer,settings:self.settings,focus:self.focus.as_ref(),control_state:self.control_state,selection_pivot:self.selection_pivot,clipboard:self.clipboard.as_ref() }
     }
 }
 pub struct ToolRead<'a> {
+    pub(crate) paper_grid:crate::paper::PaperGrid,
     pub profile:InteractionProfile,
     pub(crate) spatial:Option<&'a spatial::SpatialCaches>,
     pub input_precision:f64,

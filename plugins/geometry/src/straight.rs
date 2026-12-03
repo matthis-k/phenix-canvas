@@ -16,6 +16,7 @@ trait Shape:Send+Sync+'static{
     const ICON:&'static str;
     const HINT:&'static str;
     const LINKED_REFERENCE:Option<&'static str>=None;
+    const PAPER_CAPTURE:bool=false;
     fn vertices(e:Ends)->Vec<Point>;
     fn closed()->bool;
     fn valid(e:Ends)->bool;
@@ -27,6 +28,7 @@ impl Shape for Line{
     const TYPE:&'static str="phenix.geometry.line";
     const LINKED_REFERENCE:Option<&'static str>=Some("phenix.geometry.guide.line");
     const TOOL:&'static str=LINE_TOOL;
+    const PAPER_CAPTURE:bool=true;
     const LABEL:&'static str="Line";
     const HINT:&'static str="Drag start to end";
     const ICON:&'static str="M 4.5 19.5 L 19.5 4.5";
@@ -137,6 +139,7 @@ fn rectangle_axis_origin(s:&Value)->canvas_core::AxisCaptureOrigin{
 }
 impl<S:Shape> Construction for Provider<S>{
     fn scenario_position_only(&self)->bool{true}
+    fn paper_snap_opt_in(&self)->bool{S::PAPER_CAPTURE}
     fn linked_reference_type(&self)->Option<&'static str>{S::LINKED_REFERENCE}
     fn attachment_handles(&self,s:&Value)->Vec<(usize,&'static str)>{if !S::oriented()||(!crate::boundaries::enabled(s)&&s["free_orientation"].as_bool()!=Some(true)){vec![(0,"start"),(1,"end")]}else{vec![]}}
     fn defining_point_type(&self)->Option<&'static str>{GeometryProvider::defining_point_type(self)}

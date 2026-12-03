@@ -58,9 +58,16 @@ char *canvas_action_result(const char *tool, const char *input);
 char *canvas_object_properties(const char *tool, const char *object_id);
 bool canvas_view(const char *input);
 bool canvas_input_precision(double factor);
+bool canvas_set_paper_grid(uint32_t pattern,double x,double y);
+typedef void (*CanvasPaperMarkCallback)(void *user,bool dot,double ax,double ay,double bx,double by);
+void canvas_paper_visit(uint32_t pattern,double x,double y,double scale,double left,double top,double right,double bottom,
+    CanvasPaperMarkCallback emit_mark,void *user);
 bool canvas_interaction_profile(bool construction);
 bool canvas_screen_extent(double width,double height);
 bool canvas_navigate(const char *base, double from_x, double from_y, double to_x, double to_y, double factor, double rotation);
+char *canvas_document_paint(void);
+bool canvas_set_document_paint(const char *catalog_json);
+bool canvas_select_named_brush_color(const char *tool,const char *key);
 bool canvas_undo(void);
 bool canvas_redo(void);
 bool canvas_save(void);

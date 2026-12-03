@@ -11,6 +11,10 @@ permissions:
 concurrency:
   group: canvas-ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # The private review branch builds and smokes APKs without publishing them.
+  CANVAS_PRIVATE_TABLET_BUILD: ${{ github.ref_name == 'integration/tablet-paper-palette-review' || github.head_ref == 'integration/tablet-paper-palette-review' }}
+
 jobs:
   runner-check:
     runs-on: ubuntu-latest
@@ -277,7 +281,25 @@ jobs:
           PHENIX_GRADLE_HOME: ${{ runner.temp }}/phenix-gradle
           PHENIX_GRADLE_OFFLINE: ${{ steps.gradle-cache.outputs.cache-hit == 'true' && '1' || '0' }}
         run: nix develop .#qt-android --command bash nix/build-qt-android.sh "${{ matrix.abi }}"
+      - name: Enable KVM for local Qt emulator smoke
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true' && matrix.abi == 'x86_64'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          /usr/bin/python3 -c 'import PIL' || sudo apt-get install -y python3-pil
+      - name: Smoke test local Qt APK without uploading it
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true' && matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash nix/smoke-qt-android.sh dist/phenix-canvas-qt-preview.apk
       - uses: actions/upload-artifact@v4
+        if: env.CANVAS_PRIVATE_TABLET_BUILD != 'true'
         with:
           name: ${{ matrix.artifact }}
           path: |
@@ -285,6 +307,7 @@ jobs:
             dist/build-reference.txt
           if-no-files-found: error
   qt-android-smoke:
+    if: github.ref_name != 'integration/tablet-paper-palette-review' && github.head_ref != 'integration/tablet-paper-palette-review'
     needs: qt-android
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -358,7 +381,23 @@ jobs:
             cp result/phenix-canvas.apk dist/phenix-canvas.apk
             printf '%s\n' development > dist/signing.txt
           fi
+      - name: Enable KVM for local emulator smoke
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Smoke test local APK without uploading it
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: bash nix/smoke-android.sh dist/phenix-canvas.apk
       - uses: actions/upload-artifact@v4
+        if: env.CANVAS_PRIVATE_TABLET_BUILD != 'true'
         with:
           name: phenix-canvas-apk
           path: |
@@ -366,11 +405,13 @@ jobs:
             dist/signing.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: env.CANVAS_PRIVATE_TABLET_BUILD != 'true'
         with:
           name: phenix-canvas-unsigned-apk
           path: result-unsigned/phenix-canvas-unsigned.apk
           if-no-files-found: error
   smoke:
+    if: github.ref_name != 'integration/tablet-paper-palette-review' && github.head_ref != 'integration/tablet-paper-palette-review'
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 15

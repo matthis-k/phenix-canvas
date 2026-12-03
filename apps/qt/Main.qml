@@ -309,6 +309,21 @@ ApplicationWindow {
     function replacePalette(name,colors) {
         savePalettes(namedPalettes.map(p=>p.name===name?{name:name,colors:colors}:p),activePaletteName)
     }
+    readonly property var documentSlots:canvas.documentPaint.slots||({})
+    readonly property var documentSlotKeys:Object.keys(documentSlots)
+    function documentSlot(key) {
+        return Object.prototype.hasOwnProperty.call(documentSlots,key)?documentSlots[key]:null
+    }
+    function resolvedBrushColor(values,key) {
+        const slot=values&&key==="color"?documentSlot(values.color_slot||""):null
+        return slot?slot.rgb:values?values[key]:null
+    }
+    function paintDraft() {
+        return JSON.parse(JSON.stringify(canvas.documentPaint.catalog||{presets:{},active:null,paper:null}))
+    }
+    function parsePaintHex(value) {
+        return [parseInt(value.slice(1,3),16),parseInt(value.slice(3,5),16),parseInt(value.slice(5,7),16)]
+    }
     function primaryColorParameter(menu) {
         let parameters=menu && menu.panel ? menu.panel.parameters : []
         return parameters.find(p=>p.kind.type==="color" && p.key==="color")
@@ -317,11 +332,11 @@ ApplicationWindow {
     function toolColor(id, revision) {
         let menu=canvas.menu(id)
         let p=primaryColorParameter(menu)
-        return p ? menu.panel.values[p.key] : null
+        return p ? root.resolvedBrushColor(menu.panel.values,p.key) : null
     }
     readonly property var activeToolDescriptor:canvas.tools.find(t=>t.id===canvas.tool)||({})
     readonly property var activeColorParameter:primaryColorParameter(quickMenu)
-    readonly property var activeColor:activeColorParameter ? quickMenu.panel.values[activeColorParameter.key] : null
+    readonly property var activeColor:activeColorParameter ? root.resolvedBrushColor(quickMenu.panel.values,activeColorParameter.key) : null
     readonly property string activeColorHex:root.hex(activeColor)
     property var variants: ({})
     property bool preferencesReady: false
@@ -332,6 +347,12 @@ ApplicationWindow {
     // metrics when the minimum supported Qt exposes them.
     readonly property int safeBottomMargin: Qt.platform.os === "android" ? 80 : 8
     readonly property real safeHeight:Math.max(0,height-safeMargin-safeBottomMargin)
+    property var paperStyle: ({pattern:0, customColor:false, color:"#faf9f4", x:32, y:32})
+    function applyPaperStyle(style, save) {
+        paperStyle=style
+        canvas.setPaperStyle(style)
+        if(save)canvas.setUiPreference("paperStyle",JSON.stringify(style))
+    }
     function loadPreferences() {
         if (preferencesReady || canvas.tools.length === 0) return
         pins=JSON.parse(String(canvas.uiPreference("pins",JSON.stringify(canvas.defaultPins()))))
@@ -346,6 +367,10 @@ ApplicationWindow {
         directDockAccess=false
         expandedToolSettings=JSON.parse(String(canvas.uiPreference("expandedToolSettings","{}")))
         dockX=Number(canvas.uiPreference("dockX",0))>0.5?1:0
+        try {
+            const saved=JSON.parse(String(canvas.uiPreference("paperStyle","{}")))
+            applyPaperStyle(Object.assign({},paperStyle,saved),false)
+        } catch(e) { /* An unreadable preference leaves the default paper intact. */ }
         preferencesReady=true
         syncDockGestureEdge()
         refreshDockModel()
@@ -1092,6 +1117,7 @@ ApplicationWindow {
             Qt.callLater(root.syncToolSettings)
         }
         function onToolSettingsChanged() { root.colorRevision++;root.refreshQuick();root.refreshFullSettings() }
+        function onDocumentPaintChanged(){root.previewContext++;root.colorRevision++;root.refreshQuick();root.refreshFullSettings()}
         function onInteractionChanged() { root.refreshQuick() }
     }
     function groups() {
@@ -1138,7 +1164,7 @@ ApplicationWindow {
         auxiliaryInputExclusion:interactionStrip
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
-        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !inputSettings.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
+        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !inputSettings.opened && !paperSettings.opened && !documentPalette.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
         focus: true
         onRadialRequested:(tool,position)=>radialWheel.openFor(tool,position)
         onContextRequested: (sections, position) => { contextDialog.sections = sections; contextDialog.open() }
@@ -1234,6 +1260,7 @@ ApplicationWindow {
                 Layout.maximumWidth:root.compactRailWidth
                 IconButton {
                     visible: true
+                    objectName:"notebooksActionsButton"
                     label: "Notebooks and actions"
                     glyph: glyphs.folder
                     onClicked: fileMenu.open()
@@ -1843,6 +1870,19 @@ ApplicationWindow {
             Button{text:"Undo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.undo()}}
             Button{text:"Redo";visible:root.width<400;Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.redo()}}
             Button{text:root.dockX>0.5?"Dock on left":"Dock on right";Layout.fillWidth:true;onClicked:{fileMenu.close();root.changeDockSide()}}
+            Button{objectName:"documentPalettesButton";text:"Document colors";Layout.fillWidth:true;onClicked:{fileMenu.close();documentPalette.begin()}}
+            Button{objectName:"paperSettingsButton";text:"Canvas paper";Layout.fillWidth:true;onClicked:{
+                fileMenu.close()
+                paperPattern.currentIndex=root.paperStyle.pattern
+                customPaper.checked=root.paperStyle.customColor
+                const authored=canvas.documentPaint.catalog?.paper
+                paperSettings.slot=authored&&authored.slot?authored.slot:""
+                paperSettings.documentColor=!!authored
+                paperColor.text=authored?root.hex(authored.fallback):root.paperStyle.color
+                paperX.value=root.paperStyle.x
+                paperY.value=root.paperStyle.y
+                paperSettings.open()
+            }}
             Button{text:"Input bindings";Layout.fillWidth:true;onClicked:{fileMenu.close();inputSettings.draft=JSON.parse(JSON.stringify(canvas.bindings));inputSettings.open()}}
             CheckBox {
                 text:"Finger drawing";checked:canvas.fingerDraw
@@ -2078,6 +2118,7 @@ ApplicationWindow {
             parameter:entry.parameter,start:i*quickStep,end:(i+1)*quickStep,
             mid:(i+.5)*quickStep,inner:innerRadius,outer:outerRadius,key:"setting-"+i
         }))
+        readonly property var currentPaletteRgb:colorParameter?root.resolvedBrushColor(panel.values,colorParameter.key):null
         property var swatches:[]
         property bool paletteOverflow:false
         property bool paletteOpen:false
@@ -2335,7 +2376,8 @@ ApplicationWindow {
             colorParameter=menu.radial.palette||null
             const colors=colorParameter?root.paletteEntries(colorParameter):[]
             swatches=colors.slice(0,10)
-            paletteOverflow=colors.length>swatches.length
+            paletteOverflow=colors.length>swatches.length || (colorParameter?.key==="color" &&
+                panel.values.color_slot!==undefined && root.documentSlotKeys.length>0)
             if(!sectors.length&&!colorParameter&&!groups.length)return false
             activeSector=-1
             const at=root.contentItem.mapFromItem(null,position.x,position.y)
@@ -2391,7 +2433,7 @@ ApplicationWindow {
             }
             if(target.key==="custom"){
                 customColorMode=true
-                radialPicker.begin(panel.values[parameter.key])
+                radialPicker.begin(currentPaletteRgb)
             }else if(target.key==="all"){
                 close()
                 Qt.callLater(()=>root.openParameter(id,parameter,radialWheel.contentItem,false))
@@ -2519,7 +2561,7 @@ ApplicationWindow {
                     }
                     const palette=radialWheel.paletteParent
                     if(palette){
-                        const current=root.hex(radialWheel.panel.values[radialWheel.colorParameter.key])
+                        const current=root.hex(radialWheel.currentPaletteRgb)
                         const box=radialWheel.sectorTextBox(palette.start,palette.end,23,inner,outer)
                         wedge(palette.start+1,palette.end-1,inner,outer,radialWheel.paletteOpen?accent:"#37414d",
                               radialWheel.paletteOpen?"white":null)
@@ -2669,7 +2711,7 @@ ApplicationWindow {
         property rect anchorBox:Qt.rect(0,0,0,0)
         property bool fromSettings:false
         property real originX:0
-        property var current: menuData.panel && parameter.key ? menuData.panel.values[parameter.key] : null
+        property var current: menuData.panel && parameter.key ? root.resolvedBrushColor(menuData.panel.values,parameter.key) : null
         property var kind: parameter.kind || ({})
         function choose(v) { if(root.applyParameter(toolId,parameter.key,v))close() }
         function formatNumber(v) {
@@ -2711,7 +2753,7 @@ ApplicationWindow {
                     Layout.fillWidth:true
                     model:["Tool presets"].concat(root.namedPalettes.map(p=>p.name))
                     currentIndex:Math.max(0,root.namedPalettes.findIndex(p=>p.name===root.activePaletteName)+1)
-                    Accessible.name:"Active palette"
+                    Accessible.name:"Fixed swatch collection"
                     onActivated:root.savePalettes(root.namedPalettes,currentIndex===0?"":root.namedPalettes[currentIndex-1].name)
                 }
                 IconButton {
@@ -2776,8 +2818,49 @@ ApplicationWindow {
                             }
                         }
                         background: Rectangle {radius:quickPopup.kind.type==="color"?22:8;color:quickPopup.kind.type==="color"?root.rgb(presetButton.optionValue):(presetButton.highlighted?root.uiSelected:"#eeeeee");border.width:presetButton.highlighted?3:1;border.color:presetButton.highlighted?root.uiPrimary:"#c9ced4"}
-                        highlighted: JSON.stringify(optionValue)===JSON.stringify(quickPopup.current)
+                        highlighted: !(quickPopup.kind.type==="color"&&quickPopup.menuData.panel?.values.color_slot) && JSON.stringify(optionValue)===JSON.stringify(quickPopup.current)
                         onClicked: quickPopup.choose(optionValue)
+                    }
+                }
+            }
+            Label{
+                readonly property string slot:quickPopup.menuData.panel?.values.color_slot||""
+                visible:quickPopup.kind.type==="color"&&quickPopup.parameter.key==="color"&&!!slot&&!root.documentSlot(slot)
+                Layout.fillWidth:true;wrapMode:Text.WordWrap
+                text:"Linked key “"+slot+"” is missing. Using fallback "+root.hex(quickPopup.current)+"."
+            }
+            Label{
+                visible:linkedBrushSwatches.visible
+                text:"Linked document swatches";font.pixelSize:12;color:root.uiOnSurfaceVariant
+            }
+            Flow{
+                id:linkedBrushSwatches
+                visible:quickPopup.kind.type==="color"&&quickPopup.parameter.key==="color"&&quickPopup.menuData.panel?.values.color_slot!==undefined&&root.documentSlotKeys.length>0
+                Layout.fillWidth:true;spacing:4
+                Repeater{
+                    model:root.documentSlotKeys
+                    delegate:Button{
+                        required property string modelData
+                        id:linkedSwatch
+                        readonly property var swatch:root.documentSlot(modelData)
+                        objectName:"namedBrushSwatch-"+modelData
+                        text:swatch?swatch.label:""
+                        highlighted:modelData===quickPopup.menuData.panel?.values.color_slot
+                        Accessible.name:"Linked swatch "+text+" ("+modelData+")"
+                        leftPadding:24
+                        implicitHeight:root.touchTarget
+                        background:Rectangle{
+                            radius:10;color:linkedSwatch.highlighted?root.uiSelected:root.uiContainer
+                            border.color:linkedSwatch.highlighted?root.uiPrimary:root.uiOutline
+                        }
+                        contentItem:Label{text:linkedSwatch.text;color:root.uiOnSurface;verticalAlignment:Text.AlignVCenter}
+                        Rectangle{
+                            x:8;anchors.verticalCenter:parent.verticalCenter
+                            width:10;height:10;radius:5
+                            color:linkedSwatch.swatch?root.rgb(linkedSwatch.swatch.rgb):root.uiOutline
+                            border.color:root.uiOutline
+                        }
+                        onClicked:if(canvas.selectNamedBrushColor(quickPopup.toolId,modelData))quickPopup.close()
                     }
                 }
             }
@@ -3310,6 +3393,242 @@ ApplicationWindow {
             function onToolSettingsChanged(){if(objectInspector.opened)Qt.callLater(objectInspector.refresh)}
         }
     }
+    Dialog {
+        id:documentPalette
+        objectName:"documentPaletteEditor"
+        title:"Document colors"
+        focus:true
+        closePolicy:Popup.CloseOnEscape
+        Material.background:root.uiSurface
+        background:Rectangle{color:root.uiSurface;radius:20;border.color:root.uiOutline}
+        parent:Overlay.overlay
+        anchors.centerIn:parent
+        width:Math.min(460,root.width-2*root.safeMargin)
+        modal:true
+        onClosed:canvas.forceActiveFocus()
+        property var draft:({presets:{},active:null,paper:null})
+        property string editing:""
+        readonly property var presetNames:Object.keys(draft.presets||{})
+        readonly property var slots:draft.active&&draft.presets[draft.active]?draft.presets[draft.active]:({})
+        function has(map,key){return Object.prototype.hasOwnProperty.call(map,key)}
+        function put(map,key,value){
+            Object.defineProperty(map,key,{value:value,enumerable:true,configurable:true,writable:true})
+        }
+        function begin(){draft=root.paintDraft();presetName.text="";clearEditor();open()}
+        function clearEditor(){editing="";slotKey.text="";slotLabel.text="";slotHex.text="#202020"}
+        function selectPreset(name){draft=Object.assign({},draft,{active:name});clearEditor()}
+        function makePreset(){
+            const name=presetName.text.trim()
+            if(!name||has(draft.presets,name))return
+            const next=JSON.parse(JSON.stringify(draft))
+            put(next.presets,name,JSON.parse(JSON.stringify(slots)))
+            next.active=name;draft=next;presetName.text="";clearEditor()
+        }
+        function updateSlot(){
+            const key=editing||slotKey.text.trim()
+            if(!draft.active||!key||(!editing&&has(slots,key))||!slotHex.acceptableInput)return
+            const next=JSON.parse(JSON.stringify(draft))
+            put(next.presets[next.active],key,{label:slotLabel.text.trim()||key,rgb:root.parsePaintHex(slotHex.text)})
+            draft=next;clearEditor()
+        }
+        contentItem: ColumnLayout {
+            Label{Layout.fillWidth:true;wrapMode:Text.WordWrap;text:"Linked brushes and paper follow their keys. Fixed colors never change when you switch palettes."}
+            ComboBox{
+                objectName:"documentPaletteChooser"
+                Layout.fillWidth:true
+                Accessible.name:"Active document palette"
+                model:documentPalette.presetNames
+                currentIndex:documentPalette.presetNames.indexOf(documentPalette.draft.active)
+                onActivated:documentPalette.selectPreset(currentText)
+            }
+            RowLayout {
+                TextField{id:presetName;objectName:"documentPaletteName";Layout.fillWidth:true;placeholderText:"New palette name";maximumLength:64;Accessible.name:"New palette name"}
+                Button{
+                    objectName:"createDocumentPalette";text:"Create"
+                    enabled:!!presetName.text.trim()&&!documentPalette.has(documentPalette.draft.presets,presetName.text.trim())
+                    onClicked:documentPalette.makePreset()
+                }
+            }
+            ScrollView {
+                Layout.fillWidth:true
+                Layout.preferredHeight:Math.min(170,slotList.implicitHeight)
+                contentWidth:availableWidth
+                clip:true
+                Column {
+                    id:slotList
+                    width:parent.width
+                    spacing:2
+                    Repeater{
+                        model:Object.keys(documentPalette.slots)
+                        delegate:Button{
+                            required property string modelData
+                            width:slotList.width
+                            objectName:"editDocumentSwatch-"+modelData
+                            id:slotButton
+                            readonly property var swatch:documentPalette.slots[modelData]
+                            text:swatch.label===modelData?modelData+"  "+root.hex(swatch.rgb):swatch.label+" ("+modelData+")  "+root.hex(swatch.rgb)
+                            Rectangle{
+                                x:12;anchors.verticalCenter:parent.verticalCenter;width:16;height:16;radius:8
+                                color:root.rgb(slotButton.swatch.rgb);border.color:root.uiOutline
+                            }
+                            onClicked:{
+                                documentPalette.editing=modelData;slotKey.text=modelData
+                                const swatch=documentPalette.slots[modelData]
+                                slotLabel.text=swatch.label;slotHex.text=root.hex(swatch.rgb)
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout{
+                visible:!!documentPalette.draft.active
+                TextField{id:slotKey;objectName:"documentSwatchKey";Layout.fillWidth:true;Layout.preferredWidth:70;placeholderText:"Key";maximumLength:96;readOnly:!!documentPalette.editing;Accessible.name:"Swatch key"}
+                TextField{id:slotLabel;objectName:"documentSwatchLabel";Layout.fillWidth:true;placeholderText:"Label";maximumLength:96;Accessible.name:"Swatch label"}
+                TextField{
+                    id:slotHex;objectName:"documentSwatchHex";Layout.preferredWidth:96;placeholderText:"#000000";maximumLength:7
+                    validator:RegularExpressionValidator{regularExpression:/#[0-9a-fA-F]{6}/}
+                    Accessible.name:"Swatch RGB hex"
+                }
+            }
+            RowLayout {
+                visible:!!documentPalette.draft.active
+                Button{
+                    objectName:"storeDocumentSwatch"
+                    text:documentPalette.editing?"Update swatch":"Add swatch"
+                    enabled:slotHex.acceptableInput&&!!slotKey.text.trim()&&
+                        (!!documentPalette.editing||!documentPalette.has(documentPalette.slots,slotKey.text.trim()))
+                    onClicked:documentPalette.updateSlot()
+                }
+                Button{text:"New swatch";visible:!!documentPalette.editing;onClicked:documentPalette.clearEditor()}
+                Button{
+                    text:"Remove swatch";visible:!!documentPalette.editing
+                    onClicked:{
+                        const next=JSON.parse(JSON.stringify(documentPalette.draft))
+                        delete next.presets[next.active][documentPalette.editing]
+                        documentPalette.draft=next;documentPalette.clearEditor()
+                    }
+                }
+            }
+            RowLayout {
+                Item{Layout.fillWidth:true}
+                Button{objectName:"cancelDocumentPalette";text:"Cancel";onClicked:documentPalette.close()}
+                Button{
+                    id:commitDocumentPalette
+                    objectName:"applyDocumentPalette";text:"Save and activate"
+                    enabled:!!documentPalette.draft.active
+                    implicitHeight:root.touchTarget
+                    background:Rectangle{radius:16;color:commitDocumentPalette.enabled?root.uiPrimary:root.uiContainer}
+                    contentItem:Label{text:commitDocumentPalette.text;color:commitDocumentPalette.enabled?"white":root.uiOnSurface;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+                    onClicked:if(canvas.setDocumentPaint(documentPalette.draft))documentPalette.close()
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id:paperSettings
+        objectName:"paperSettings"
+        title:"Canvas paper"
+        Material.background:root.uiSurface
+        background:Rectangle{color:root.uiSurface;radius:20;border.color:root.uiOutline}
+        property bool documentColor:false
+        property string slot:""
+        parent:Overlay.overlay
+        anchors.centerIn:parent
+        width:Math.min(380,root.width-2*root.safeMargin)
+        modal:true
+        onClosed:canvas.forceActiveFocus()
+        contentItem:ColumnLayout {
+            Label{ text:"Paper is only visible on the canvas. Spacing is in canvas units."; wrapMode:Text.WordWrap; Layout.fillWidth:true }
+            ComboBox {
+                id:paperPattern
+                objectName:"paperPattern"
+                Accessible.name:"Paper pattern"
+                Layout.fillWidth:true
+                model:["Plain","Ruled","Rectangular grid","Hexagonal grid","Dot grid"]
+            }
+            GridLayout {
+                columns:2
+                visible:paperPattern.currentIndex>0
+                Label {
+                    visible:paperX.visible
+                    text:paperPattern.currentIndex===3?"Hex side length":"Horizontal spacing"
+                }
+                SpinBox {
+                    id:paperX
+                    objectName:"paperX"
+                    Accessible.name:paperPattern.currentIndex===3?"Hex side length":"Horizontal spacing"
+                    visible:paperPattern.currentIndex>1
+                    editable:true;from:8;to:512
+                }
+                Label{visible:paperY.visible;text:paperPattern.currentIndex===1?"Line spacing":"Vertical spacing"}
+                SpinBox {
+                    id:paperY
+                    objectName:"paperY"
+                    Accessible.name:paperPattern.currentIndex===1?"Line spacing":"Vertical spacing"
+                    visible:paperPattern.currentIndex!==3
+                    editable:true;from:8;to:512
+                }
+            }
+            ComboBox{
+                objectName:"paperPaintSource"
+                Accessible.name:"Paper color source"
+                Layout.fillWidth:true
+                model:["Device paper color","Fixed document RGB"].concat(root.documentSlotKeys.map(key=>root.documentSlot(key).label+" ("+key+")"),
+                    paperSettings.slot&&!root.documentSlot(paperSettings.slot)?["Unavailable ("+paperSettings.slot+")"]:[])
+                currentIndex:!paperSettings.documentColor?0:!paperSettings.slot?1:
+                    root.documentSlot(paperSettings.slot)?2+root.documentSlotKeys.indexOf(paperSettings.slot):model.length-1
+                onActivated:index=>{
+                    paperSettings.documentColor=index>0
+                    paperSettings.slot=index<2?"":(root.documentSlotKeys[index-2]||paperSettings.slot)
+                    const chosen=root.documentSlot(paperSettings.slot)
+                    if(chosen)paperColor.text=root.hex(chosen.rgb)
+                }
+            }
+            Label{
+                visible:paperSettings.documentColor&&!!paperSettings.slot&&!root.documentSlot(paperSettings.slot)
+                Layout.fillWidth:true;wrapMode:Text.WordWrap
+                text:"This palette lacks the selected Paper key. Using the saved fallback instead."
+            }
+            CheckBox{id:customPaper;objectName:"customPaper";visible:!paperSettings.documentColor;text:"Custom device color"}
+            TextField {
+                id:paperColor
+                objectName:"paperColor"
+                visible:paperSettings.documentColor||customPaper.checked
+                Accessible.name:paperSettings.slot?"Paper fallback RGB hex":"Paper RGB hex"
+                placeholderText:"#faf9f4"
+                validator:RegularExpressionValidator{regularExpression:/#[0-9a-fA-F]{6}/}
+                Layout.fillWidth:true
+            }
+            RowLayout {
+                Item{Layout.fillWidth:true}
+                Button{text:"Cancel";onClicked:paperSettings.close()}
+                Button {
+                    id:commitPaperStyle
+                    objectName:"applyPaperSettings"
+                    text:"Apply"
+                    enabled:(!paperSettings.documentColor&&!customPaper.checked)||paperColor.acceptableInput
+                    implicitHeight:root.touchTarget
+                    background:Rectangle{radius:16;color:commitPaperStyle.enabled?root.uiPrimary:root.uiContainer}
+                    contentItem:Label{text:commitPaperStyle.text;color:commitPaperStyle.enabled?"white":root.uiOnSurface;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+                    onClicked:{
+                        const draft=root.paintDraft()
+                        const paper=paperSettings.documentColor?{slot:paperSettings.slot||null,fallback:root.parsePaintHex(paperColor.text)}:null
+                        if(JSON.stringify(draft.paper)!==JSON.stringify(paper)){
+                            draft.paper=paper
+                            if(!canvas.setDocumentPaint(draft))return
+                        }
+                        root.applyPaperStyle({pattern:paperPattern.currentIndex,
+                            customColor:paperSettings.documentColor?root.paperStyle.customColor:customPaper.checked,
+                            color:paperSettings.documentColor?root.paperStyle.color:paperColor.text,
+                            x:paperX.value,y:paperY.value},true)
+                        paperSettings.close()
+                    }
+                }
+            }
+        }
+    }
+
     Dialog {
         id: inputSettings
         property var draft: []

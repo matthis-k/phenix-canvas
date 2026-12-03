@@ -61,3 +61,18 @@ If an AI assistant such as ChatGPT is added, treat it as an optional plugin/serv
 ## Performance policy
 
 Static geometry caches are bounded, keyed by immutable payload identity and style, independent of placement transform. Derived data is evictable and never persisted as canonical state. Only affected container layouts are reconciled. Keep rendering work proportional to visible/changed content, not notebook size; runtime widgets should invalidate their own regions rather than force entire scene regeneration.
+
+### Document named colors
+
+Document swatches have stable, exact keys and separately editable labels.
+Changing the active swatch map never rewrites paint, and missing keys use a
+stroke's authored literal RGB fallback. Keys are not inferred from color,
+position or theme. The Ink provider opts in for its single primary paint
+channel; legacy/literal strokes do not carry a key. Portable/export and native
+contact output resolve at the scene boundary. Only objects whose resolved
+RGB changed need new committed render groups.
+
+Copy/paste preserves an ink stroke's key and fallback, not the source
+document palette. The destination resolves only the same exact key when
+present. Otherwise it keeps the original fallback and remains unresolved
+until that key exists; paste never creates, overwrites, or guesses swatches.

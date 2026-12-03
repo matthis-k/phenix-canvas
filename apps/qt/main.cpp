@@ -1,3 +1,4 @@
+#include <QScopeGuard>
 #include "canvas_item.h"
 #include "textured_mesh_item.h"
 #include "construction_icon_provider.h"
@@ -418,7 +419,9 @@ int main(int argc,char **argv) {
     const bool smoke=args.contains("--smoke-test");
     const bool bench=args.contains("--benchmark");
     const bool iconTest=args.contains("--icon-test");
-    const bool shellTest=args.contains("--shell-test")||iconTest;
+    const bool paperTest=args.contains("--paper-test");
+    const bool paletteTest=args.contains("--palette-test");
+    const bool shellTest=args.contains("--shell-test")||iconTest||paperTest||paletteTest;
     const bool gallery=args.contains("--plugin-gallery");
     const int scenarioIndex=args.indexOf("--input-scenario");
     const bool scenario=scenarioIndex>=0 && scenarioIndex+1<args.size();
@@ -469,8 +472,8 @@ int main(int argc,char **argv) {
         if(!canvas){std::fprintf(stderr,"Canvas surface missing\n");return 2;}
         if(!canvas->smoke(dir.filePath("shell.canvas")))return 3;
         QCoreApplication::processEvents();
-        if(!artifacts.isEmpty()){
-            QDir().mkpath(artifacts);
+        if(paperTest||!artifacts.isEmpty()){
+            if(!artifacts.isEmpty())QDir().mkpath(artifacts);
             if(auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first())){
                 // Capture actual shell states, not just the primitive renderer.
                 // Process animation frames and the render loop before
@@ -544,6 +547,211 @@ int main(int argc,char **argv) {
                        !checkIcon("allToolsButton","qt-hidpi-library-icon")||
                        !checkIcon("fingerDrawButton","qt-hidpi-touch-icon")||
                        !invoke("allToolsButton","clicked")||!capture("qt-hidpi-tool-library"))return 8;
+                    return 0;
+                }
+                if(paletteTest){
+                    constexpr auto pen="phenix.ink.pen";
+                    const auto file=QUrl::fromLocalFile(dir.filePath("paint.canvas"));
+                    if(!canvas->open(file))return 8;
+                    canvas->setTool(pen);
+                    if(!canvas->setParameter(pen,"width",16.))return 8;
+                    auto field=[&](const char *name,const char *value){
+                        auto *item=findUi(name);return item&&item->setProperty("text",QString::fromUtf8(value));
+                    };
+                    auto openPalette=[&]{
+                        return invoke("notebooksActionsButton","clicked")&&invoke("documentPalettesButton","clicked")&&visible("documentPaletteEditor");
+                    };
+                    auto create=[&](const char *name){
+                        return field("documentPaletteName",name)&&invoke("createDocumentPalette","clicked");
+                    };
+                    auto swatch=[&](const char *key,const char *rgb,bool edit){
+                        if(edit){const auto name=QByteArray("editDocumentSwatch-")+key;if(!invoke(name.constData(),"clicked"))return false;}
+                        else if(!field("documentSwatchKey",key))return false;
+                        return field("documentSwatchHex",rgb)&&invoke("storeDocumentSwatch","clicked");
+                    };
+                    auto activate=[&](const char *box,int index){
+                        auto *item=findUi(box);
+                        return item&&item->setProperty("currentIndex",index)&&
+                            QMetaObject::invokeMethod(item,"activated",Qt::DirectConnection,Q_ARG(int,index));
+                    };
+                    auto openPaper=[&]{
+                        return invoke("notebooksActionsButton","clicked")&&invoke("paperSettingsButton","clicked")&&visible("paperSettings");
+                    };
+                    auto stroke=[&](int y){
+                        QPointF start(380,y),end(650,y);
+                        static ulong time=1000;
+                        auto event=[&](QEvent::Type type,QPointF p,Qt::MouseButton button,Qt::MouseButtons buttons){
+                            time+=32;
+                            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                              window,time,p,QPointF(window->mapToGlobal(p.toPoint())),buttons,button,type,Qt::NoModifier);
+                        };
+                        event(QEvent::MouseButtonPress,start,Qt::LeftButton,Qt::LeftButton);
+                        event(QEvent::MouseMove,end,Qt::NoButton,Qt::LeftButton);
+                        event(QEvent::MouseButtonRelease,end,Qt::LeftButton,Qt::NoButton);
+                        settle();
+                    };
+                    auto pixel=[&](QPoint p,const char *rgb){
+                        const auto img=window->grabWindow();
+                        if(img.isNull())return false;
+                        p=QPoint(p.x()*img.width()/window->width(),p.y()*img.height()/window->height());
+                        const auto color=img.pixelColor(p),expected=QColor(rgb);
+                        if(std::abs(color.red()-expected.red())<=4&&std::abs(color.green()-expected.green())<=4&&std::abs(color.blue()-expected.blue())<=4)return true;
+                        std::fprintf(stderr,"Document color pixel %d,%d: expected %s got %s\n",p.x(),p.y(),rgb,qPrintable(color.name()));
+                        return false;
+                    };
+                    if(!openPalette()||!create("Day")||!swatch("A","#b92d2d",false)||!swatch("B","#3852ad",false)||!swatch("C","#faf0d0",false)||
+                       !capture("qt-document-colors-editor")||!invoke("applyDocumentPalette","clicked"))return 8;
+                    if(!openPaper()||!activate("paperPaintSource",4)||!invoke("applyPaperSettings","clicked"))return 8;
+                    if(!invoke("quick-color","clicked")||!invoke("namedBrushSwatch-A","clicked"))return 8;
+                    stroke(250);
+                    if(!invoke("quick-color","clicked")||!capture("qt-document-colors-brush-choices")||
+                       !invoke("preset-color-2","clicked"))return 8;
+                    stroke(330);
+                    if(!pixel({500,250},"#b92d2d")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#faf0d0")||
+                       !capture("qt-document-colors-day"))return 8;
+                    const auto beforeDraft=canvas->documentPaint();
+                    if(!openPalette()||!create("Discard me")||!invoke("cancelDocumentPalette","clicked")||
+                       canvas->documentPaint()!=beforeDraft)return 8;
+                    // Keep the brush bound across the Day -> Night switch.
+                    // The wheel must use the resolved RGB, not its saved fallback.
+                    if(!invoke("quick-color","clicked")||!invoke("namedBrushSwatch-A","clicked"))return 8;
+                    if(!openPalette()||!create("Night")||!swatch("A","#329b55",true)||!swatch("C","#24385b",true)||
+                       !invoke("applyDocumentPalette","clicked"))return 8;
+                    if(!pixel({500,250},"#329b55")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#24385b")||
+                       !capture("qt-document-colors-night"))return 8;
+                    if(!canvas->requestRadial({700,450}))return 8;
+                    settle();
+                    auto *wheel=findUi("radialQuickSettings");
+                    if(!wheel||!visible("radialQuickSettings"))return 8;
+                    QQmlExpression rgb(qmlContext(wheel),wheel,QStringLiteral("JSON.stringify(currentPaletteRgb)"));
+                    if(rgb.evaluate().toString()!="[50,155,85]"||!capture("qt-document-colors-linked-radial")||
+                       !invoke("radialQuickSettings","close"))return 8;
+                    canvas->undo();settle();
+                    const bool undoInk=pixel({500,250},"#b92d2d"),undoPaper=pixel({800,210},"#faf0d0");
+                    if(!undoInk||!undoPaper){
+                        QImage probe(window->size(),QImage::Format_ARGB32_Premultiplied);probe.fill(canvas->fillColor());
+                        {QPainter painter(&probe);canvas->paint(&painter);}
+                        std::fprintf(stderr,"Palette undo painter ink=%s paper=%s snapshot: %s\n",
+                            qPrintable(probe.pixelColor(500,250).name()),qPrintable(probe.pixelColor(800,210).name()),
+                            canvas_detail::payload(canvas->documentPaint()).constData());return 8;
+                    }
+                    canvas->redo();settle();
+                    if(!openPaper()||!activate("paperPaintSource",1)||!field("paperColor","#ffffff")||
+                       !invoke("applyPaperSettings","clicked")||!pixel({800,210},"#ffffff"))return 8;
+                    if(!canvas->save()||!canvas->open(file))return 8;
+                    settle();
+                    if(!pixel({500,250},"#329b55")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#ffffff"))return 8;
+                    if(!capture("qt-document-colors-fixed-paper-reopened"))return 8;
+                    std::fprintf(stderr,"Document palette and paper UI replay: PASS\n");return 0;
+                }
+                if(paperTest) {
+                    using namespace canvas_paper;
+                    // Verify pattern phase stays in document space under a
+                    // rotated/panned view, including negative coordinates.
+                    const auto view=QTransform::fromTranslate(90,60).rotate(27).scale(1.5,1.5);
+                    const QRectF sampleBounds(0,0,200,180);
+                    Style probe;probe.pattern=Pattern::Dots;probe.x=24.;probe.y=16.;
+                    int dotted=0,lined=0;
+                    bool expectedMark=false;
+                    auto inspectDot=[&](QPointF p){
+                        ++dotted;
+                        expectedMark|=QLineF(p,view.map(QPointF(-24,16))).length()<1e-8;
+                    };
+                    auto inspectLine=[&](QPointF,QPointF){++lined;};
+                    visit(probe,view,sampleBounds,inspectLine,inspectDot);
+                    if(!expectedMark||dotted<10||lined)return 8;
+                    dotted=0;
+                    visit(probe,QTransform::fromScale(.1,.1),sampleBounds,inspectLine,inspectDot);
+                    if(dotted||lined)return 8;
+                    probe.pattern=Pattern::Ruled;
+                    visit(probe,view,sampleBounds,[&](QPointF a,QPointF b){
+                        const auto inv=view.inverted();
+                        if(std::abs(inv.map(a).y()-inv.map(b).y())>1e-8)expectedMark=false;
+                        ++lined;
+                    },inspectDot);
+                    if(dotted||lined<3||!expectedMark)return 8;
+                    // Drive the production dialog, then check the persisted
+                    // preference and rendered scene (not only a model value).
+                    const QVariant previous=canvas->uiPreference("paperStyle",QString("{}"));
+                    const auto restore=qScopeGuard([&]{canvas->setUiPreference("paperStyle",previous);});
+                    auto openPaper=[&]{
+                        return invoke("notebooksActionsButton","clicked")&&invoke("paperSettingsButton","clicked")&&visible("paperSettings");
+                    };
+                    if(!openPaper())return 8;
+                    if(!artifacts.isEmpty()&&!capture("qt-canvas-paper-settings"))return 8;
+                    auto *pattern=findUi("paperPattern");
+                    auto *customPaper=findUi("customPaper");
+                    auto *paperColor=findUi("paperColor");
+                    if(!pattern||!customPaper||!paperColor||!customPaper->setProperty("checked",true)||
+                       !paperColor->setProperty("text","#384c6a"))return 8;
+                    for(const auto &[index,name]:std::vector<std::pair<int,QString>>{
+                            {1,"ruled"},{2,"rectangular"},{3,"hexagonal"},{4,"dots"}}) {
+                        if(index!=1&&!openPaper())return 8;
+                        if(!pattern->setProperty("currentIndex",index)||!invoke("applyPaperSettings","clicked"))return 8;
+                        const auto style=QJsonDocument::fromJson(canvas->uiPreference("paperStyle",QString()).toString().toUtf8()).object();
+                        if(style.value("pattern").toInt()!=index)return 8;
+                        // The generic tool controls consume this descriptor.
+                        // It must offer only modes supported by the selected paper.
+                        const QString lineTool="phenix.geometry.line-tool";
+                        const auto params=canvas->menu(lineTool).value("panel").toMap().value("parameters").toList();
+                        QStringList modes;
+                        for(const auto &parameter:params){
+                            const auto p=parameter.toMap();
+                            if(p.value("key").toString()!="snap_to_paper")continue;
+                            for(const auto &choice:p.value("kind").toMap().value("choices").toList())
+                                modes.append(choice.toList().value(1).toString());
+                        }
+                        const QStringList expected=index==1?QStringList{"off","lines"}:
+                            index==4?QStringList{"off","points"}:QStringList{"off","lines","points","both"};
+                        if(modes!=expected){
+                            std::fprintf(stderr,"Paper snap descriptor mismatch for %s: %s\n",qPrintable(name),qPrintable(modes.join(",")));
+                            return 8;
+                        }
+                        const auto frame=window->grabWindow();
+                        if(frame.isNull())return 8;
+                        const QRect region=frame.rect().adjusted(frame.width()/3,frame.height()/3,
+                                                               -frame.width()/3,-frame.height()/3);
+                        const auto applied=canvas_paper::Style::fromPreferences(style.toVariantMap());
+                        if(applied.color!=QColor("#384c6a"))return 8;
+                        const int delta=applied.mark().red()-applied.color.red();
+                        int marks=0,base=0;
+                        for(int y=region.top();y<=region.bottom();++y)
+                            for(int x=region.left();x<=region.right();++x)
+                                {
+                                    const auto pixel=frame.pixelColor(x,y);
+                                    const int diff=pixel.red()-applied.color.red();
+                                    if(pixel==applied.color)++base;
+                                    else if(diff>=delta/4&&diff<=delta &&
+                                            pixel.blue()-applied.color.blue()>0 &&
+                                            pixel.blue()-applied.color.blue()<=delta)++marks;
+                                }
+                        if(marks<20||base<region.width()*region.height()/2){
+                            std::fprintf(stderr,"Paper did not paint %s: %d mark pixels\n",qPrintable(name),marks);
+                            return 8;
+                        }
+                        if(!artifacts.isEmpty()&&!capture(QString("qt-canvas-paper-")+name))return 8;
+                    }
+                    // Select ruled paper through the real dialog and commit a
+                    // line through the same typed bridge used for pointer input.
+                    if(!openPaper()||!pattern->setProperty("currentIndex",1)||!invoke("applyPaperSettings","clicked"))return 8;
+                    constexpr auto lineTool="phenix.geometry.line-tool";
+                    if(!canvas->setParameter(lineTool,"snap_to_paper","lines"))return 8;
+                    const std::array<CanvasPointerSample,2> samples{
+                        canvas_detail::pointerSample(QPointF(90,98),.5,0),
+                        canvas_detail::pointerSample(QPointF(185,98),.5,50),
+                    };
+                    if(!canvas_commit_samples(lineTool,samples.data(),samples.size()))return 8;
+                    const auto scene=canvas_detail::object(canvas_scene(lineTool));
+                    bool snappedLine=false;
+                    for(const auto &group:scene.value("groups").toArray()){
+                        if(group.toObject().value("object").isNull())continue;
+                        for(const auto &path:group.toObject().value("paths").toArray()){
+                            const auto commands=path.toObject().value("commands").toArray();
+                            if(commands.size()==2&&commands.at(0).toArray()==QJsonArray{"M",90,96}&&
+                                commands.at(1).toArray()==QJsonArray{"L",185,96})snappedLine=true;
+                        }
+                    }
+                    if(!snappedLine){std::fprintf(stderr,"Native Line did not snap to the selected ruled paper\n");return 8;}
                     return 0;
                 }
                 // Check semantic theme roles, not screenshot-dependent
