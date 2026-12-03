@@ -17,6 +17,9 @@ pub enum SemanticCommand{
     Gesture{tool:String,samples:Vec<PointerSample>},
     Parameter{tool:String,key:String,value:Value},
     View{view:Viewport},
+    Profile{construction:bool},
+    Precision{factor:f64},
+    Extent{width:f64,height:f64},
     Undo,
     Redo,
 }
@@ -36,6 +39,10 @@ impl SemanticCommand{
                 Ok(0)
             }
             Self::View{view}=>{view.validate()?;Ok(0)}
+            Self::Profile{..}=>Ok(0),
+            Self::Precision{factor} if (1. ..=2.).contains(factor)=>Ok(0),
+            Self::Extent{width,height} if width.is_finite()&&height.is_finite()&&*width>0.&&*height>0.=>Ok(0),
+            Self::Precision{..}|Self::Extent{..}=>Err("invalid recorded input configuration".into()),
             Self::Undo|Self::Redo=>Ok(0),
         }
     }
@@ -44,6 +51,13 @@ impl SemanticCommand{
             Self::Gesture{tool,samples}=>editor.apply_gesture(tool,editor.active_layer(),samples),
             Self::Parameter{tool,key,value}=>Ok(editor.update_parameter(tool,key,value.clone())?.changed),
             Self::View{view}=>{let changed=editor.view()!=*view;editor.set_view(*view)?;Ok(changed)}
+            Self::Profile{construction}=>{
+                let profile=if *construction{InteractionProfile::Construction}else{InteractionProfile::Normal};
+                let changed=editor.interaction_profile()!=profile;
+                editor.set_interaction_profile(profile)?;Ok(changed)
+            }
+            Self::Precision{factor}=>{let changed=editor.input_precision!=*factor;editor.set_input_precision(*factor)?;Ok(changed)}
+            Self::Extent{width,height}=>{let changed=editor.screen_extent!=[*width,*height];editor.set_screen_extent(*width,*height)?;Ok(changed)}
             Self::Undo=>Ok(editor.undo()),
             Self::Redo=>Ok(editor.redo()),
         }
@@ -65,11 +79,47 @@ struct RecordedEvent{
     outcome:Outcome,revision:u64,
 }
 
+/// Session state needed by normalized geometry and parameter evaluation.
+/// Prior history, clipboard and transient interaction drafts are not
+/// serializable in this initial slice; capture must start outside them.
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Context{
+    view:Viewport,selection:BTreeSet<u64>,active_layer:u64,
+    construction:bool,precision:f64,extent:[f64;2],settings:BTreeMap<String,Value>,
+}
+impl Context{
+    fn from_editor(e:&Editor)->Self{
+        Self{view:e.view,selection:e.selection.clone(),active_layer:e.active_layer,
+            construction:e.profile.is_construction(),precision:e.input_precision,extent:e.screen_extent,settings:e.settings.clone()}
+    }
+    fn validate(&self,d:&Document)->Result<()>{
+        self.view.validate()?;
+        if !(1. ..=2.).contains(&self.precision)||self.extent.iter().any(|v|!v.is_finite()||*v<=0.)
+            ||!d.layers().iter().any(|l|l.id==self.active_layer)
+            ||self.selection.iter().any(|id|d.editable_object(*id).is_none()){
+            return Err("invalid diagnostic context".into());
+        }
+        Ok(())
+    }
+    fn restore(&self,e:&mut Editor)->Result<()>{
+        self.validate(e.document())?;
+        if self.settings.keys().any(|id|e.contributions.tools().all(|t|t.id()!=id)){
+            return Err("unknown recorded tool settings".into());
+        }
+        e.set_view(self.view)?;
+        e.set_input_precision(self.precision)?;
+        e.set_screen_extent(self.extent[0],self.extent[1])?;
+        e.set_interaction_profile(if self.construction{InteractionProfile::Construction}else{InteractionProfile::Normal})?;
+        e.settings=self.settings.clone();e.selection=self.selection.clone();e.active_layer=self.active_layer;
+        Ok(())
+    }
+}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SemanticRecording{
-    schema:u32,build:String,initial:Document,events:Vec<RecordedEvent>,
-    truncated:bool,final_document:Document,final_view:Viewport,final_selection:BTreeSet<u64>,
+    schema:u32,build:String,initial:Document,initial_context:Context,events:Vec<RecordedEvent>,
+    truncated:bool,partial_reason:Option<String>,final_document:Document,final_context:Context,
 }
 impl SemanticRecording{
     pub fn event_count(&self)->usize{self.events.len()}
@@ -82,7 +132,9 @@ impl SemanticRecording{
             if d.assets().next().is_some(){return Err("diagnostic v1 cannot capture assets".into());}
             d.validate()?;
         }
-        self.final_view.validate()?;
+        self.initial_context.validate(&self.initial)?;
+        self.final_context.validate(&self.final_document)?;
+        if self.truncated!=self.partial_reason.is_some(){return Err("invalid diagnostic completeness marker".into());}
         let mut samples=0usize;
         let mut previous=0u64;
         for (i,e) in self.events.iter().enumerate(){
@@ -124,8 +176,9 @@ impl SemanticRecording{
     pub fn replay(&self,build:&str,contributions:Contributions)->Result<Editor>{
         self.validate()?;
         if self.build!=build{return Err("diagnostic build mismatch".into());}
-        if self.truncated{return Err("truncated diagnostic cannot verify complete replay".into());}
+        if let Some(reason)=&self.partial_reason{return Err(format!("partial diagnostic cannot verify complete replay: {reason}").into());}
         let mut editor=Editor::new(self.initial.clone(),contributions)?;
+        self.initial_context.restore(&mut editor)?;
         for e in &self.events{
             let result=e.command.execute(&mut editor);
             let actual=Outcome::from_result(&result);
@@ -133,7 +186,7 @@ impl SemanticRecording{
                 return Err(format!("diagnostic divergence at event {}: expected {:?} revision {}, got {:?} revision {}",e.sequence,e.outcome,e.revision,actual,editor.document_revision()).into());
             }
         }
-        if editor.document()!=&self.final_document||editor.view()!=self.final_view||editor.selection()!=&self.final_selection{
+        if editor.document()!=&self.final_document||Context::from_editor(&editor)!=self.final_context{
             return Err("diagnostic final state diverged".into());
         }
         editor.render()?;
@@ -141,35 +194,74 @@ impl SemanticRecording{
     }
 }
 
-/// Initial slice: construct a new editor from a resource-free snapshot,
-/// with fresh settings/history. All mutations pass through execute.
-/// Native capture will attach to the existing session in a later slice.
-pub struct SemanticRecorder{
-    editor:Editor,initial:Document,build:String,events:Vec<RecordedEvent>,
-    samples:usize,truncated:bool,started:Instant,
+/// Independent, opt-in capture attached to an existing editor. The live
+/// editor remains authoritative; observations never execute a command twice.
+pub struct SemanticCapture{
+    initial:Document,initial_context:Context,initial_revision:u64,build:String,events:Vec<RecordedEvent>,
+    samples:usize,partial_reason:Option<String>,started:Instant,
 }
 fn micros(t:std::time::Duration)->u64{t.as_micros().min(u64::MAX as u128) as u64}
+impl SemanticCapture{
+    pub fn start(editor:&Editor,build:String)->Result<Self>{
+        if editor.document.assets().next().is_some(){return Err("diagnostic v1 cannot capture assets".into());}
+        if build.is_empty()||build.len()>128{return Err("invalid diagnostic build".into());}
+        if !editor.undo.is_empty()||!editor.redo.is_empty()||editor.clipboard.is_some()||editor.focus.is_some()
+            ||!editor.control_state.is_empty()||editor.selection_pivot.is_some(){
+            return Err("diagnostic v1 needs a reopened or new notebook without prior history, clipboard or active handles".into());
+        }
+        for tool in editor.contributions.tools(){
+            if editor.interaction_status(tool.id())?.is_some_and(|s|s.pending){
+                return Err("finish the active draft before recording".into());
+            }
+        }
+        let initial_context=Context::from_editor(editor);
+        initial_context.validate(editor.document())?;
+        Ok(Self{initial:editor.document.clone(),initial_context,initial_revision:editor.document_revision(),
+            build,events:vec![],samples:0,partial_reason:None,started:Instant::now()})
+    }
+    pub fn mark_partial(&mut self,reason:&str){
+        if self.partial_reason.is_none(){self.partial_reason=Some(reason.chars().take(256).collect());}
+    }
+    pub fn is_complete(&self)->bool{self.partial_reason.is_none()}
+    /// Caller supplies the result of the actual editor operation and its
+    /// start time. Unsupported input stops complete replay, not editing.
+    pub fn observe(&mut self,editor:&Editor,command:SemanticCommand,started:Instant,result:&Result<bool>){
+        if !self.is_complete(){return;}
+        let Ok(count)=command.validate()else{self.mark_partial("unsupported semantic command");return;};
+        if self.events.len()>=MAX_EVENTS||count>MAX_SAMPLES-self.samples{
+            self.mark_partial("recording budget exceeded");return;
+        }
+        let Some(revision)=editor.document_revision().checked_sub(self.initial_revision)else{
+            self.mark_partial("editor revision reset");return;
+        };
+        let elapsed_us=micros(started.saturating_duration_since(self.started));
+        self.samples+=count;
+        self.events.push(RecordedEvent{sequence:self.events.len(),elapsed_us,duration_us:micros(started.elapsed()),
+            command,outcome:Outcome::from_result(result),revision});
+    }
+    pub fn finish(self,editor:&Editor)->SemanticRecording{
+        SemanticRecording{schema:SCHEMA,build:self.build,initial:self.initial,initial_context:self.initial_context,events:self.events,
+            truncated:self.partial_reason.is_some(),partial_reason:self.partial_reason,
+            final_document:editor.document.clone(),final_context:Context::from_editor(editor)}
+    }
+}
+
+/// Standalone harness for CI and regression conversion, using the same
+/// capture implementation as the host.
+pub struct SemanticRecorder{editor:Editor,capture:SemanticCapture}
 impl SemanticRecorder{
     pub fn new(initial:Document,contributions:Contributions,build:String)->Result<Self>{
-        if initial.assets().next().is_some(){return Err("diagnostic v1 cannot capture assets".into());}
-        if build.is_empty()||build.len()>128{return Err("invalid diagnostic build".into());}
-        Ok(Self{editor:Editor::new(initial.clone(),contributions)?,initial,build,events:vec![],samples:0,truncated:false,started:Instant::now()})
+        let editor=Editor::new(initial,contributions)?;
+        let capture=SemanticCapture::start(&editor,build)?;
+        Ok(Self{editor,capture})
     }
     pub fn editor(&self)->&Editor{&self.editor}
     pub fn execute(&mut self,command:SemanticCommand)->Result<bool>{
-        let count=command.validate()?;
+        command.validate()?;
         let started=Instant::now();
-        let elapsed_us=micros(started.duration_since(self.started));
         let result=command.execute(&mut self.editor);
-        if !self.truncated&&self.events.len()<MAX_EVENTS&&count<=MAX_SAMPLES-self.samples{
-            self.samples+=count;
-            self.events.push(RecordedEvent{sequence:self.events.len(),elapsed_us,duration_us:micros(started.elapsed()),
-                command,outcome:Outcome::from_result(&result),revision:self.editor.document_revision()});
-        }else{self.truncated=true;}
+        self.capture.observe(&self.editor,command,started,&result);
         result
     }
-    pub fn finish(self)->SemanticRecording{
-        SemanticRecording{schema:SCHEMA,build:self.build,initial:self.initial,events:self.events,truncated:self.truncated,
-            final_document:self.editor.document().clone(),final_view:self.editor.view(),final_selection:self.editor.selection().clone()}
-    }
+    pub fn finish(self)->SemanticRecording{self.capture.finish(&self.editor)}
 }
