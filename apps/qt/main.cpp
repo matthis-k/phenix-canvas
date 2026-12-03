@@ -587,6 +587,47 @@ int main(int argc,char **argv) {
                         int(visible("toolFamilyRail")),int(visible("compactSettingsPanel")),
                         qPrintable(window->property("openDockBranch").toString()));return 8;
                 }
+                // Each brush publishes a distinct vector body and in-place color
+                // sample. Live color writes must only affect that brush.
+                const QList<QString> brushIds{"phenix.ink.pen","phenix.ink.fineline","phenix.ink.highlighter","phenix.ink.pencil"};
+                const QList<QVariantList> brushColors{{171,23,96},{24,113,179},{255,255,255},{41,47,51}};
+                QList<QVariant> previousColors;
+                for(qsizetype i=0;i<brushIds.size();++i){
+                    previousColors.push_back(canvas->menu(brushIds[i]).value("panel").toMap().value("values").toMap().value("color"));
+                    if(!canvas->setParameter(brushIds[i],"color",brushColors[i]))return 8;
+                }
+                settle();
+                QSet<QString> bodies,samples;
+                auto checkBrushGlyph=[&](const QString &name,const QVariantList &rgb){
+                    auto *glyph=qobject_cast<QQuickItem*>(findUi(qPrintable(name)));
+                    const QColor color(rgb[0].toInt(),rgb[1].toInt(),rgb[2].toInt());
+                    const int dockSize=name.startsWith("glyph-familyTool-")?30:name.startsWith("glyph-dockTool-")?24:0;
+                    if(!glyph||!glyph->isVisible()||!glyph->property("colorSampleVisible").toBool()||
+                       (dockSize&&glyph->width()!=dockSize)||glyph->property("sampleColorHex").toString()!=color.name()||
+                       glyph->property("sampleInk").value<QColor>()!=color){
+                        std::fprintf(stderr,"Brush glyph %s did not retain its selected color\n",qPrintable(name));
+                        return false;
+                    }
+                    bodies.insert(glyph->property("svg").toString());samples.insert(glyph->property("colorSample").toString());
+                    for(auto *child:glyph->parentItem()->childItems()){
+                        if(child->objectName()=="toolColorIndicator"&&child->isVisible()){
+                            std::fprintf(stderr,"Brush glyph %s unexpectedly kept an independent color badge\n",qPrintable(name));
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+                for(qsizetype i=0;i<brushIds.size();++i){
+                    if(!checkBrushGlyph("glyph-familyTool-"+brushIds[i],brushColors[i]))return 8;
+                }
+                const auto *whiteGlyph=findUi("glyph-familyTool-phenix.ink.highlighter");
+                if(bodies.size()!=4||samples.size()!=4||!whiteGlyph||!whiteGlyph->property("sampleOutline").toBool()||
+                   !checkBrushGlyph("glyph-dockTool-phenix.ink.pen",brushColors[0])||!capture("qt-colored-brush-glyphs")){
+                    std::fprintf(stderr,"Distinct brush glyphs or contrasting color accents missing\n");return 8;
+                }
+                for(qsizetype i=0;i<brushIds.size();++i)
+                    if(!canvas->setParameter(brushIds[i],"color",previousColors[i]))return 8;
+                settle();
                 if(!pointerSwipe("dockTool-phenix.ink.pen",{QPointF(18,0),QPointF(48,0),QPointF(2,0)})||
                    !visible("toolFamilyRail")||!pointerSwipe("familyTool-phenix.ink.pen",{QPointF(-18,0),QPointF(-42,0),QPointF(-100,0)})||
                    visible("toolFamilyRail")){
@@ -978,6 +1019,10 @@ int main(int argc,char **argv) {
                 };
                 if(!sameBackgroundAt(centerTap)||!sameBackgroundAt(radialPoint(groupAngle+180.,childRadius))){
                     std::fprintf(stderr,"Unused radial space painted over the canvas\n");return 8;
+                }
+                for(const auto &brushId:brushIds){
+                    const auto rgb=canvas->menu(brushId).value("panel").toMap().value("values").toMap().value("color").toList();
+                    if(rgb.size()!=3||!checkBrushGlyph("radialGlyph-"+brushId,rgb))return 8;
                 }
                 release(groupTap);
                 if(!state(2))return 8;

@@ -507,6 +507,19 @@ ApplicationWindow {
         id: glyphShape
         property string svg: ""
         property color ink: root.uiOnSurface
+        property string colorSample: ""
+        property string sampleColorHex: ""
+        readonly property bool colorSampleVisible:colorSample.length>0&&sampleColorHex.length>0
+        property color sampleBackdrop:root.uiSurface
+        readonly property color sampleInk:colorSampleVisible?sampleColorHex:"transparent"
+        function luminance(c) {
+            function linear(v){return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)}
+            return 0.2126*linear(c.r)+0.7152*linear(c.g)+0.0722*linear(c.b)
+        }
+        readonly property real sampleLuminance:luminance(sampleInk)
+        readonly property real backdropLuminance:luminance(sampleBackdrop)
+        readonly property bool sampleOutline:colorSampleVisible&&
+            (Math.max(sampleLuminance,backdropLuminance)+0.05)/(Math.min(sampleLuminance,backdropLuminance)+0.05)<2.2
         implicitWidth: 24; implicitHeight: 24
         width:24; height:24
         // CurveRenderer provides analytic antialiasing on the GPU, with
@@ -514,6 +527,21 @@ ApplicationWindow {
         // No low-DPI texture or full-window multisampling is needed.
         preferredRendererType:Shape.CurveRenderer
         antialiasing:true
+        // Layered glyphs share the same 24-unit viewbox, including in
+        // small radial sectors. Leave legacy outline placement unchanged.
+        transform:Scale {
+            xScale:glyphShape.colorSample.length>0?glyphShape.width/24:1
+            yScale:glyphShape.colorSample.length>0?glyphShape.height/24:1
+        }
+        ShapePath {
+            // Keep the fill equal to the selected color; add only a fine
+            // neutral keyline when it would disappear into the backdrop.
+            strokeWidth:glyphShape.sampleOutline?0.8:0
+            strokeColor:glyphShape.sampleOutline?(glyphShape.backdropLuminance>0.18?"#526173":"#f2f4f7"):"transparent"
+            joinStyle:ShapePath.RoundJoin
+            fillColor:glyphShape.sampleInk
+            PathSvg{path:glyphShape.colorSample}
+        }
         ShapePath {
             strokeColor:glyphShape.ink
             strokeWidth:2
@@ -870,6 +898,7 @@ ApplicationWindow {
         property bool stackedVariantLabel:false
         property bool compactRootLabel:false
         property var toolColor:null
+        property string glyphColorSample:""
         readonly property string toolColorHex:root.hex(toolColor)
         implicitWidth:root.touchTarget;implicitHeight:root.touchTarget
         hoverEnabled:true
@@ -883,12 +912,26 @@ ApplicationWindow {
             anchors.top:parent.top
             width:iconButton.stackedVariantLabel?Math.min(root.touchTarget,parent.width):iconButton.showVariantLabel?Math.min(root.touchTarget,parent.width):parent.width
             height:iconButton.compactRootLabel?32:iconButton.stackedVariantLabel?width:iconButton.showVariantLabel?36:parent.height
-            ToolGlyph {anchors.centerIn:parent;svg:iconButton.glyph;visible:svg.length>0;ink:iconButton.checked?root.uiPrimary:root.uiOnSurface}
+            ToolGlyph {
+                id:buttonGlyph
+                objectName:"glyph-"+iconButton.objectName
+                anchors.centerIn:parent
+                svg:iconButton.glyph
+                colorSample:iconButton.glyphColorSample
+                // The expanded family tile has room for a legible brush
+                // silhouette; don't grow the compact root or other icons.
+                width:iconButton.stackedVariantLabel&&!iconButton.compactRootLabel&&colorSample.length>0?30:24
+                height:width
+                sampleColorHex:iconButton.toolColorHex
+                sampleBackdrop:iconButton.checked?root.uiSelected:root.uiSurface
+                visible:svg.length>0
+                ink:colorSample.length>0?root.uiOnSurface:(iconButton.checked?root.uiPrimary:root.uiOnSurface)
+            }
             Label {anchors.centerIn:parent;text:iconButton.label.slice(0,2);visible:!iconButton.glyph;color:root.uiOnSurface}
             // Independent corner overlays, with no hit targets or layout width.
             Rectangle {
                 objectName:"toolColorIndicator"
-                visible:iconButton.toolColor!==null && iconButton.toolColor!==undefined
+                visible:!buttonGlyph.colorSampleVisible&&iconButton.toolColor!==null&&iconButton.toolColor!==undefined
                 anchors.left:parent.left;anchors.bottom:parent.bottom
                 anchors.leftMargin:2;anchors.bottomMargin:2
                 width:12;height:8;radius:1
@@ -1177,7 +1220,9 @@ ApplicationWindow {
                                     // The root uses the remembered tool's sharp vector
                                     // glyph just like the child rail; the corner cue
                                     // and group caption distinguish expandable families.
-                                    glyph: root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData))).icon || ""
+                                    readonly property var remembered:root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData)))
+                                    glyph:remembered.icon||""
+                                    glyphColorSample:remembered.icon_color_sample||""
                                     label: root.dockMembers(toolSlot.modelData).length>1
                                         ? (toolSlot.modelData.group.id==="canvas.construction.references"?"Guides":toolSlot.modelData.group.label)
                                         : toolSlot.modelData.label
@@ -1187,7 +1232,7 @@ ApplicationWindow {
                                     implicitHeight:56
                                     checked: root.dockKey(root.activeToolDescriptor)===root.dockKey(toolSlot.modelData)
                                     hasVariants:root.dockMembers(toolSlot.modelData).length>1
-                                    toolColor:root.toolColor(root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData))).id,root.colorRevision)
+                                    toolColor:root.toolColor(remembered.id,root.colorRevision)
                                     Accessible.description:"Tap to activate"+(hasVariants?"; swipe inward for variants":"")+(root.rememberedMember(toolSlot.modelData,root.branchState(root.dockKey(toolSlot.modelData))).menu?"; hold for settings":"")+(toolColor?"; color "+root.hex(toolColor):"")
                                     onClicked: root.selectDockRoot(toolSlot.modelData)
                                     onPressAndHold: root.toggleDockSettings(toolSlot.modelData,true,true)
@@ -1261,6 +1306,7 @@ ApplicationWindow {
                             stackedVariantLabel:true
                             previewed:root.dockPreviewTarget===modelData.id
                             glyph:modelData.icon||""
+                            glyphColorSample:modelData.icon_color_sample||""
                             label:modelData.label
                             checked:canvas.tool===modelData.id
                             toolColor:root.toolColor(modelData.id,root.colorRevision)
@@ -1890,7 +1936,9 @@ ApplicationWindow {
                                         ToolGlyph {
                                             anchors.horizontalCenter:parent.horizontalCenter
                                             svg:toolTile.modelData.icon||""
-                                            ink:toolTile.selected?root.uiPrimary:root.uiOnSurface
+                                            colorSample:toolTile.modelData.icon_color_sample||""
+                                            sampleColorHex:colorSample?root.hex(root.toolColor(toolTile.modelData.id,root.colorRevision)):""
+                                            ink:colorSample?root.uiOnSurface:(toolTile.selected?root.uiPrimary:root.uiOnSurface)
                                         }
                                         Label {width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:toolTile.modelData.label;font.pixelSize:13;font.weight:toolTile.selected?Font.Medium:Font.Normal;color:root.uiOnSurface}
                                     }
@@ -2351,6 +2399,8 @@ ApplicationWindow {
                 anchors.centerIn:parent
                 visible:radialWheel.page===0&&!radialPreview.renderedPreview
                 svg:radialWheel.toolDescriptor.icon||""
+                colorSample:radialWheel.toolDescriptor.icon_color_sample||""
+                sampleColorHex:colorSample?root.hex(root.toolColor(radialWheel.toolId,root.colorRevision)):""
                 ink:"#303842"
                 width:28*radialWheel.wheelScale;height:width
             }
@@ -2363,7 +2413,13 @@ ApplicationWindow {
                     width:radialWheel.wheelScale*labelBox.glyphSize;height:width
                     x:labelBox.x*radialWheel.wheelScale-width/2
                     y:labelBox.glyphCenter*radialWheel.wheelScale-height/2
+                    readonly property var toolDescriptor:canvas.tools.find(t=>t.id===modelData.node.id)||({})
+                    objectName:"radialGlyph-"+modelData.node.id
                     svg:modelData.node.icon||""
+                    colorSample:toolDescriptor.icon_color_sample||""
+                    sampleColorHex:colorSample?root.hex(root.toolColor(toolDescriptor.id,root.colorRevision)):""
+                    sampleBackdrop:radialWheel.containsTool(modelData.node)||radialWheel.branch.some(e=>e.key===modelData.key)||
+                        radialWheel.highlighted===modelData.key?root.uiFocus:"#37414d"
                     ink:"white"
                 }
             }
@@ -3181,6 +3237,8 @@ ApplicationWindow {
                 Layout.leftMargin:12
                 Layout.alignment:Qt.AlignVCenter
                 svg:settings.toolDescriptor.icon||""
+                colorSample:settings.toolDescriptor.icon_color_sample||""
+                sampleColorHex:colorSample?root.hex(root.toolColor(settings.toolId,root.colorRevision)):""
                 visible:svg.length>0
             }
             Label {
@@ -3333,6 +3391,7 @@ ApplicationWindow {
                             Layout.preferredHeight:64
                             showVariantLabel:true
                             glyph:modelData.icon||"";label:modelData.label||""
+                            glyphColorSample:modelData.icon_color_sample||""
                             checked:settings.toolId===modelData.id
                             toolColor:root.toolColor(modelData.id,root.colorRevision)
                             onClicked:{
