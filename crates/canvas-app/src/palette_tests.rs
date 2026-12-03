@@ -112,3 +112,39 @@ fn named_graphite_palette_changes_contact_rgb_only_and_clipboard_preserves_key()
     assert_eq!(contacts(&dst,id)?.unwrap()[0].material[..3],BLUE.map(|x|x as f32/255.));
     Ok(())
 }
+
+#[test]
+fn named_active_preset_switch_reverses_paper_and_preview_without_changing_authored_color()->Result<()>{
+    let mut s=Session::open(fresh_path("presets"))?;
+    let make=|active:&str|->Result<canvas_core::PaintCatalog>{
+        Ok(canvas_core::PaintCatalog{
+            presets:std::sync::Arc::new(BTreeMap::from([
+                ("Day".into(),palette(&[("A","Ink",RED),("C","Paper",[250,240,208])])?),
+                ("Night".into(),palette(&[("A","Ink",GREEN),("C","Paper",[36,56,91])])?),
+            ])),
+            active:Some(active.into()),paper:Some(canvas_core::PaperPaint{slot:Some("C".into()),fallback:[255;3]}),
+        })
+    };
+    let samples=[PointerSample::new(Point::new(10.,20.),0.7),PointerSample::new(Point::new(60.,27.),0.8)];
+    s.editor.set_paint_catalog(make("Day")?)?;
+    s.editor.apply(canvas_ink::TOOL,0,json!({"settings":{"color":RED,"color_slot":"A"}}))?;
+    s.commit(canvas_ink::TOOL,&samples)?;
+    let linked=s.editor.document().objects()[0].id;
+    s.editor.update_parameter(canvas_ink::TOOL,"color",json!(RED))?;
+    s.commit(canvas_ink::TOOL,&samples)?;
+    let fixed=&s.editor.document().objects()[1];
+    assert!(fixed.payload.get("color_slot").is_none());
+    assert_eq!(s.editor.document().object(linked).unwrap().payload["color_slot"],"A");
+    assert_eq!(s.editor.document().object(linked).unwrap().payload["color"],json!(RED));
+    s.scene_update(canvas_ink::TOOL,true)?;
+    s.editor.set_paint_catalog(make("Night")?)?;
+    assert_eq!(render_ids(&s.scene_update(canvas_ink::TOOL,false)?),[linked]);
+    let paper=|editor:&Editor|editor.document().paint_catalog().paper.as_ref().unwrap().resolve(editor.document().named_palette());
+    assert_eq!(paper(&s.editor),[36,56,91]);
+    assert_eq!(render_rgb(&s.editor,linked)?,vec![Color(15,175,45)]);
+    assert!(s.editor.undo());
+    assert_eq!(render_ids(&s.scene_update(canvas_ink::TOOL,false)?),[linked]);
+    assert_eq!(paper(&s.editor),[250,240,208]);
+    assert_eq!(render_rgb(&s.editor,linked)?,vec![Color(220,27,52)]);
+    Ok(())
+}

@@ -394,8 +394,8 @@ public:
         m_save.stop();
         return true;
     }
-    Q_INVOKABLE void undo() { cancel(); if (canvas_undo()) {refreshDocumentPaint();changed();emit toolSettingsChanged();} }
-    Q_INVOKABLE void redo() { cancel(); if (canvas_redo()) {refreshDocumentPaint();changed();emit toolSettingsChanged();} }
+    Q_INVOKABLE void undo() { cancel(); if (canvas_undo()) {const bool paint=refreshDocumentPaint();changed();if(paint)repaintDocumentPaint();emit toolSettingsChanged();} }
+    Q_INVOKABLE void redo() { cancel(); if (canvas_redo()) {const bool paint=refreshDocumentPaint();changed();if(paint)repaintDocumentPaint();emit toolSettingsChanged();} }
     Q_SIGNAL void contextRequested(const QVariantList &sections,QPointF position);
     Q_SIGNAL void radialRequested(const QString &tool,QPointF position);
     Q_INVOKABLE bool requestRadial(QPointF pos){
@@ -517,8 +517,9 @@ public:
     Q_INVOKABLE bool setDocumentPaint(const QVariantMap &catalog){
         cancel();
         if(!canvas_set_document_paint(payload(catalog).constData()))return fail("Could not save document palette");
-        refreshDocumentPaint();
+        const bool paint=refreshDocumentPaint();
         changed();
+        if(paint)repaintDocumentPaint();
         emit toolSettingsChanged();
         return true;
     }
@@ -3698,16 +3699,23 @@ private:
         if(m_documentPaper.isValid())style.color=m_documentPaper;
         return style;
     }
-    void refreshDocumentPaint(){
+    // Request a complete item paint after the new background and scene
+    // arrive together; the retained Rust delta and geometry remain exact.
+    void repaintDocumentPaint(){
+        update(boundingRect().toAlignedRect());
+        if(window())window()->update();
+    }
+    bool refreshDocumentPaint(){
         const auto data=object(canvas_document_paint());
         const auto next=data.toVariantMap();
-        if(next==m_documentPaint)return;
+        if(next==m_documentPaint)return false;
         const auto rgb=data.value("paper_rgb").toArray();
         m_documentPaper=rgb.size()==3?QColor(rgb[0].toInt(),rgb[1].toInt(),rgb[2].toInt()):QColor();
         m_documentPaint=next;
         setFillColor(effectivePaper().color);
         update();
         emit documentPaintChanged();
+        return true;
     }
     void changed() { reload(); m_save.start(); }
     void reload(bool reset = false) {

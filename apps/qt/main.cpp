@@ -589,12 +589,22 @@ int main(int argc,char **argv) {
                     stroke(330);
                     if(!pixel({500,250},"#b92d2d")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#faf0d0")||
                        !capture("qt-document-colors-day"))return 8;
+                    const auto beforeDraft=canvas->documentPaint();
+                    if(!openPalette()||!create("Discard me")||!invoke("cancelDocumentPalette","clicked")||
+                       canvas->documentPaint()!=beforeDraft)return 8;
                     if(!openPalette()||!create("Night")||!swatch("A","#329b55",true)||!swatch("C","#24385b",true)||
                        !invoke("applyDocumentPalette","clicked"))return 8;
                     if(!pixel({500,250},"#329b55")||!pixel({500,330},"#b92d2d")||!pixel({800,210},"#24385b")||
                        !capture("qt-document-colors-night"))return 8;
                     canvas->undo();settle();
-                    if(!pixel({500,250},"#b92d2d")||!pixel({800,210},"#faf0d0"))return 8;
+                    const bool undoInk=pixel({500,250},"#b92d2d"),undoPaper=pixel({800,210},"#faf0d0");
+                    if(!undoInk||!undoPaper){
+                        QImage probe(window->size(),QImage::Format_ARGB32_Premultiplied);probe.fill(canvas->fillColor());
+                        {QPainter painter(&probe);canvas->paint(&painter);}
+                        std::fprintf(stderr,"Palette undo painter ink=%s paper=%s snapshot: %s\n",
+                            qPrintable(probe.pixelColor(500,250).name()),qPrintable(probe.pixelColor(800,210).name()),
+                            canvas_detail::payload(canvas->documentPaint()).constData());return 8;
+                    }
                     canvas->redo();settle();
                     if(!openPaper()||!activate("paperPaintSource",1)||!field("paperColor","#ffffff")||
                        !invoke("applyPaperSettings","clicked")||!pixel({800,210},"#ffffff"))return 8;

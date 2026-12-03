@@ -2421,6 +2421,12 @@ ApplicationWindow {
                 }
             }
             Label{
+                readonly property string slot:quickPopup.menuData.panel?.values.color_slot||""
+                visible:quickPopup.kind.type==="color"&&quickPopup.parameter.key==="color"&&!!slot&&!root.documentSlot(slot)
+                Layout.fillWidth:true;wrapMode:Text.WordWrap
+                text:"Linked key “"+slot+"” is missing. Using fallback "+root.hex(quickPopup.current)+"."
+            }
+            Label{
                 visible:linkedBrushSwatches.visible
                 text:"Linked document swatches";font.pixelSize:12;color:root.uiOnSurfaceVariant
             }
@@ -2439,6 +2445,12 @@ ApplicationWindow {
                         highlighted:modelData===quickPopup.menuData.panel?.values.color_slot
                         Accessible.name:"Linked swatch "+text+" ("+modelData+")"
                         leftPadding:24
+                        implicitHeight:root.touchTarget
+                        background:Rectangle{
+                            radius:10;color:linkedSwatch.highlighted?root.uiSelected:root.uiContainer
+                            border.color:linkedSwatch.highlighted?root.uiPrimary:root.uiOutline
+                        }
+                        contentItem:Label{text:linkedSwatch.text;color:root.uiOnSurface;verticalAlignment:Text.AlignVCenter}
                         Rectangle{
                             x:8;anchors.verticalCenter:parent.verticalCenter
                             width:10;height:10;radius:5
@@ -2973,6 +2985,8 @@ ApplicationWindow {
         id:documentPalette
         objectName:"documentPaletteEditor"
         title:"Document colors"
+        focus:true
+        closePolicy:Popup.CloseOnEscape
         Material.background:root.uiSurface
         background:Rectangle{color:root.uiSurface;radius:20;border.color:root.uiOutline}
         parent:Overlay.overlay
@@ -3085,10 +3099,14 @@ ApplicationWindow {
             }
             RowLayout {
                 Item{Layout.fillWidth:true}
-                Button{text:"Cancel";onClicked:documentPalette.close()}
+                Button{objectName:"cancelDocumentPalette";text:"Cancel";onClicked:documentPalette.close()}
                 Button{
-                    objectName:"applyDocumentPalette";text:"Save and activate";highlighted:true
+                    id:commitDocumentPalette
+                    objectName:"applyDocumentPalette";text:"Save and activate"
                     enabled:!!documentPalette.draft.active
+                    implicitHeight:root.touchTarget
+                    background:Rectangle{radius:16;color:commitDocumentPalette.enabled?root.uiPrimary:root.uiContainer}
+                    contentItem:Label{text:commitDocumentPalette.text;color:commitDocumentPalette.enabled?"white":root.uiOnSurface;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
                     onClicked:if(canvas.setDocumentPaint(documentPalette.draft))documentPalette.close()
                 }
             }
@@ -3155,6 +3173,11 @@ ApplicationWindow {
                     if(chosen)paperColor.text=root.hex(chosen.rgb)
                 }
             }
+            Label{
+                visible:paperSettings.documentColor&&!!paperSettings.slot&&!root.documentSlot(paperSettings.slot)
+                Layout.fillWidth:true;wrapMode:Text.WordWrap
+                text:"This palette lacks the selected Paper key. Using the saved fallback instead."
+            }
             CheckBox{id:customPaper;objectName:"customPaper";visible:!paperSettings.documentColor;text:"Custom device color"}
             TextField {
                 id:paperColor
@@ -3169,9 +3192,13 @@ ApplicationWindow {
                 Item{Layout.fillWidth:true}
                 Button{text:"Cancel";onClicked:paperSettings.close()}
                 Button {
+                    id:commitPaperStyle
                     objectName:"applyPaperSettings"
-                    text:"Apply";highlighted:true
+                    text:"Apply"
                     enabled:(!paperSettings.documentColor&&!customPaper.checked)||paperColor.acceptableInput
+                    implicitHeight:root.touchTarget
+                    background:Rectangle{radius:16;color:commitPaperStyle.enabled?root.uiPrimary:root.uiContainer}
+                    contentItem:Label{text:commitPaperStyle.text;color:commitPaperStyle.enabled?"white":root.uiOnSurface;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
                     onClicked:{
                         const draft=root.paintDraft()
                         const paper=paperSettings.documentColor?{slot:paperSettings.slot||null,fallback:root.parsePaintHex(paperColor.text)}:null
