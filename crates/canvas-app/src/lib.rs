@@ -16,6 +16,7 @@ struct Session {
     live:Option<LivePreview>,
     invocation:Option<(String,Value)>,
     contact_rendering:bool,
+    diagnostic:Option<canvas_core::SemanticCapture>,
 }
 
 struct LivePreview{epoch:i64,tool:String,samples:Vec<PointerSample>,history:Option<canvas_core::PreviewHistory>,wire:Option<Scene>,contacts:BTreeMap<Option<u64>,ContactHistory>}
@@ -26,16 +27,47 @@ impl Session {
         Ok(Self {
             editor: Editor::new(document, contributions)?,
             dirty: !file.exists(),
-            published:BTreeMap::new(),published_revision:None,published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,
+            published:BTreeMap::new(),published_revision:None,published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,diagnostic:None,
             file,
         })
+    }
+    fn recording(&self)->bool{self.diagnostic.as_ref().is_some_and(|c|c.is_complete())}
+    fn record<T>(&mut self,command:Option<canvas_core::SemanticCommand>,
+        operation:impl FnOnce(&mut Editor)->Result<T>,changed:impl FnOnce(&T)->bool)->Result<T>{
+        let started=command.as_ref().map(|_|std::time::Instant::now());
+        let result=operation(&mut self.editor);
+        if let Some(capture)=self.diagnostic.as_mut(){
+            if let (Some(command),Some(started))=(command,started){
+                let outcome:Result<bool>=match &result{Ok(v)=>Ok(changed(v)),Err(e)=>Err(e.to_string().into())};
+                capture.observe(&self.editor,command,started,&outcome);
+            }else if capture.is_complete(){capture.mark_partial("operation not yet supported by semantic capture");}
+        }
+        result
+    }
+    fn set_view(&mut self,view:canvas_core::Viewport)->Result<()>{
+        self.live=None;
+        let command=self.recording().then_some(canvas_core::SemanticCommand::View{view});
+        self.record(command,|e|{let changed=e.view()!=view;e.set_view(view)?;Ok(changed)},|v|*v)?;
+        Ok(())
+    }
+    fn start_diagnostic(&mut self,build:String)->Result<()>{
+        if self.diagnostic.is_some(){return Err("diagnostic already recording".into());}
+        if self.live.is_some()||self.invocation.is_some(){return Err("finish the active gesture before recording".into());}
+        self.diagnostic=Some(canvas_core::SemanticCapture::start(&self.editor,build)?);
+        Ok(())
+    }
+    fn stop_diagnostic(&mut self)->Result<canvas_core::SemanticRecording>{
+        let capture=self.diagnostic.take().ok_or("no diagnostic recording")?;
+        Ok(capture.finish(&self.editor))
     }
     fn commit(&mut self, id: &str, samples: &[PointerSample]) -> Result<()> {
         let live=self.live.take();
         let history=live.as_ref().filter(|l|l.tool==id&&samples.starts_with(&l.samples)).and_then(|l|l.history.as_ref());
         let invocation=self.invocation.take().filter(|(tool,_)|tool==id).map_or(Value::Null,|(_,v)|v);
-        self.dirty |= self.editor.with_gesture_settings(id,&invocation,|editor|
-            editor.apply_gesture_incremental(id,editor.active_layer(),samples,history))?;
+        let command=(self.recording()&&invocation.is_null()).then(||canvas_core::SemanticCommand::Gesture{tool:id.into(),samples:samples.to_vec()});
+        let changed=self.record(command,|editor|editor.with_gesture_settings(id,&invocation,|editor|
+            editor.apply_gesture_incremental(id,editor.active_layer(),samples,history)),|v|*v)?;
+        self.dirty|=changed;
         Ok(())
     }
     fn scene_update(&mut self,id:&str,reset:bool)->Result<Value>{
@@ -365,7 +397,7 @@ pub unsafe extern "C" fn canvas_open(path: *const c_char) -> bool {
         let path=PathBuf::from(unsafe { string(path) }?);
         let _save=SAVE_LOCK.lock().map_err(|_|"save lock poisoned")?;
         let mut session=SESSION.lock().map_err(|_| "session poisoned")?;
-        if let Some(old)=session.as_mut() { old.save()?; }
+        if let Some(old)=session.as_mut() { if old.diagnostic.is_some(){return Err("stop diagnostic recording before switching notebooks".into());} old.save()?; }
         let mut opened=Session::open(path)?;
         if let Some(old)=session.as_ref(){opened.editor.set_clipboard(old.editor.clipboard().cloned());}
         *session = Some(opened);
@@ -861,9 +893,26 @@ pub unsafe extern "C" fn canvas_commit(id: *const c_char, samples: *const c_char
     })
 }
 #[no_mangle]
-pub extern "C" fn canvas_undo() -> bool { guard(false, || session(|s| { s.live=None;let changed=s.editor.undo(); s.dirty|=changed; Ok(changed) })) }
+pub extern "C" fn canvas_undo() -> bool { guard(false, || session(|s| { s.live=None;let command=s.recording().then_some(canvas_core::SemanticCommand::Undo);let changed=s.record(command,|e|Ok(e.undo()),|v|*v)?; s.dirty|=changed; Ok(changed) })) }
 #[no_mangle]
-pub extern "C" fn canvas_redo() -> bool { guard(false, || session(|s| { s.live=None;let changed=s.editor.redo(); s.dirty|=changed; Ok(changed) })) }
+pub extern "C" fn canvas_redo() -> bool { guard(false, || session(|s| { s.live=None;let command=s.recording().then_some(canvas_core::SemanticCommand::Redo);let changed=s.record(command,|e|Ok(e.redo()),|v|*v)?; s.dirty|=changed; Ok(changed) })) }
+/// Explicit opt-in; build identifies the compatible native/app revision.
+/// SAFETY: build is valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_diagnostic_start(build:*const c_char)->bool{
+    guard(false,||{let build=unsafe{string(build)}?;session(|s|{s.start_diagnostic(build)?;Ok(true)})})
+}
+/// Stop and return an owned JSON trace. No disk writes or source notebook
+/// changes; serialization occurs outside the session mutex. The host
+/// must release the string using canvas_free_string.
+#[no_mangle]
+pub extern "C" fn canvas_diagnostic_stop()->*mut c_char{
+    guard(std::ptr::null_mut(),||{
+        let trace=session(Session::stop_diagnostic)?;
+        let mut bytes=Vec::new();trace.write(&mut bytes)?;
+        Ok(CString::new(bytes)?.into_raw())
+    })
+}
 #[no_mangle]
 pub extern "C" fn canvas_save() -> bool {
     guard(false,||{
@@ -893,6 +942,25 @@ pub unsafe extern "C" fn canvas_free_string(ptr: *mut c_char) {
 mod tests {
     use super::*;
     use canvas_core::Point;
+    #[test]
+    fn native_session_diagnostic_observes_commits_without_reexecution()->Result<()>{
+        let mut s=Session::open(std::env::temp_dir().join(format!("canvas-diagnostic-session-test-{}.canvas",std::process::id())))?;
+        s.set_view(canvas_core::Viewport{offset:Point::new(8.,11.),scale:1.5,rotation:0.})?;
+        s.start_diagnostic("fixture".into())?;
+        let samples=canvas_core::scenario_samples("pen",&[Point::new(10.,20.),Point::new(90.,30.)]);
+        s.commit(canvas_ink::TOOL,&samples)?;
+        assert_eq!(s.editor.document().objects().len(),1);
+        s.set_view(canvas_core::Viewport::default())?;
+        let trace=s.stop_diagnostic()?;
+        assert_eq!(trace.event_count(),2);
+        let mut bytes=vec![];trace.write(&mut bytes)?;
+        let loaded=canvas_core::SemanticRecording::read(bytes.as_slice())?;
+        let replay=loaded.replay("fixture",canvas_standard::contributions()?)?;
+        assert_eq!(replay.document(),s.editor.document());
+        assert_eq!(replay.view(),s.editor.view());
+        assert!(s.start_diagnostic("fixture".into()).is_err());
+        Ok(())
+    }
     #[test]
     fn scene_updates_only_render_changed_objects() -> Result<()>{
         let mut s=Session::open(std::env::temp_dir().join(format!("canvas-delta-test-{}.canvas",std::process::id())))?;
@@ -959,7 +1027,8 @@ pub unsafe extern "C" fn canvas_set_parameter(id:*const c_char,key:*const c_char
         let id=unsafe{string(id)}?;let key=unsafe{string(key)}?;
         let value:Value=serde_json::from_str(&unsafe{string(value)}?)?;
         let result=session(|s|{
-            let outcome=s.editor.update_parameter(&id,&key,value)?;
+            let command=s.recording().then(||canvas_core::SemanticCommand::Parameter{tool:id.clone(),key:key.clone(),value:value.clone()});
+            let outcome=s.record(command,|e|e.update_parameter(&id,&key,value),|v|v.changed)?;
             if outcome.changed{s.live=None;}
             s.dirty|=outcome.document_changed;
             Ok(outcome)
@@ -971,7 +1040,7 @@ pub unsafe extern "C" fn canvas_set_parameter(id:*const c_char,key:*const c_char
     })
 }
 fn perform_action(id:&str,input:Value)->Result<()>{
-    session(|s|{s.live=None;s.dirty|=s.editor.apply(id,s.editor.active_layer(),input)?;Ok(())})
+    session(|s|{s.live=None;let changed=s.record(None,|e|e.apply(id,e.active_layer(),input),|v|*v)?;s.dirty|=changed;Ok(())})
 }
 #[no_mangle]
 pub unsafe extern "C" fn canvas_action(id:*const c_char,input:*const c_char)->bool {
@@ -1000,7 +1069,7 @@ pub unsafe extern "C" fn canvas_object_properties(tool:*const c_char,id:*const c
 pub unsafe extern "C" fn canvas_view(input:*const c_char)->bool {
     guard(false,||{
         let view=serde_json::from_str(&unsafe{string(input)}?)?;
-        session(|s|{s.live=None;s.editor.set_view(view)?; Ok(true)})
+        session(|s|{s.set_view(view)?; Ok(true)})
     })
 }
 /// Apply a normalized navigation gesture against an explicit starting view.
@@ -1010,23 +1079,33 @@ pub unsafe extern "C" fn canvas_navigate(base:*const c_char,from_x:f64,from_y:f6
     guard(false,||{
         let view:canvas_core::Viewport=serde_json::from_str(&unsafe{string(base)}?)?;
         let next=view.reanchor_rotated(canvas_core::Point::new(from_x,from_y),canvas_core::Point::new(to_x,to_y),factor,rotation)?;
-        session(|s|{s.live=None;s.editor.set_view(next)?;Ok(true)})
+        session(|s|{s.set_view(next)?;Ok(true)})
     })
 }
 #[no_mangle]
 pub extern "C" fn canvas_screen_extent(width:f64,height:f64)->bool{
-    guard(false,||session(|s|{s.editor.set_screen_extent(width,height)?;Ok(true)}))
+    guard(false,||session(|s|{
+        let command=s.recording().then_some(canvas_core::SemanticCommand::Extent{width,height});
+        s.record(command,|e|{let changed=e.screen_extent()!=[width,height];e.set_screen_extent(width,height)?;Ok(changed)},|v|*v)?;
+        Ok(true)
+    }))
 }
 #[no_mangle]
 pub extern "C" fn canvas_interaction_profile(construction:bool)->bool{
     guard(false,||session(|s|{
         let profile=if construction{canvas_core::InteractionProfile::Construction}else{canvas_core::InteractionProfile::Normal};
-        s.editor.set_interaction_profile(profile)?;s.live=None;Ok(true)
+        let command=s.recording().then_some(canvas_core::SemanticCommand::Profile{construction});
+        s.record(command,|e|{let changed=e.interaction_profile()!=profile;e.set_interaction_profile(profile)?;Ok(changed)},|v|*v)?;
+        s.live=None;Ok(true)
     }))
 }
 #[no_mangle]
 pub extern "C" fn canvas_input_precision(factor:f64)->bool{
-    guard(false,||session(|s|{s.editor.set_input_precision(factor)?;Ok(true)}))
+    guard(false,||session(|s|{
+        let command=s.recording().then_some(canvas_core::SemanticCommand::Precision{factor});
+        s.record(command,|e|{let changed=e.input_precision()!=factor;e.set_input_precision(factor)?;Ok(changed)},|v|*v)?;
+        Ok(true)
+    }))
 }
 #[no_mangle]
 pub unsafe extern "C" fn canvas_export(path:*const c_char)->bool {
