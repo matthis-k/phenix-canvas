@@ -29,3 +29,26 @@ fn semantic_diagnostic_roundtrip_preserves_pen_dynamics_and_history()->canvas_co
     assert!(SemanticRecording::read(&bytes[..bytes.len()/2]).is_err());
     Ok(())
 }
+
+#[test]
+fn diagnostic_bundle_import_and_exact_scenario_conversion()->canvas_core::Result<()>{
+    use canvas_core::{DiagnosticBundle,Editor,run_tool_scenario};
+    let mut recorder=SemanticRecorder::new(Document::default(),canvas_standard::contributions()?,"test-build".into())?;
+    recorder.execute(SemanticCommand::Gesture{tool:canvas_ink::TOOL.into(),
+        samples:scenario_samples("pen",&[Point::new(4.,5.),Point::new(44.,55.)])})?;
+    let expected=recorder.editor().document().clone();
+    let trace=recorder.finish();
+    let bundle=serde_json::json!({"bundle_schema":1,"semantic":trace,"native":{"metadata":{},"truncated":false,
+        "events":[{"kind":"tablet","sequence":0,"elapsed_us":12},{"kind":"commit","sequence":1,"elapsed_us":35}]}});
+    let imported=DiagnosticBundle::read(serde_json::to_vec(&bundle)?.as_slice())?;
+    let mut checkpoints=Vec::new();
+    imported.semantic.replay_observed("test-build",canvas_standard::contributions()?,|i,_|{checkpoints.push(i);Ok(())})?;
+    assert_eq!(checkpoints,vec![0,1]);
+    let scenario=imported.semantic.to_tool_scenario("diagnostic/pen".into(),"pen".into())?;
+    let mut editor=Editor::new(Document::default(),canvas_standard::contributions()?)?;
+    run_tool_scenario(&mut editor,canvas_ink::TOOL,&scenario)?;
+    assert_eq!(editor.document(),&expected);
+    let mut bad=bundle;bad["native"]["events"][1]["sequence"]=serde_json::json!(4);
+    assert!(DiagnosticBundle::read(serde_json::to_vec(&bad)?.as_slice()).is_err());
+    Ok(())
+}

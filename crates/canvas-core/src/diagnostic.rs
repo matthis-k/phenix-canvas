@@ -10,6 +10,8 @@ const SCHEMA:u32=1;
 const MAX_BYTES:usize=32*1024*1024;
 const MAX_EVENTS:usize=10_000;
 const MAX_SAMPLES:usize=250_000;
+const MAX_BUNDLE_BYTES:usize=64*1024*1024;
+const MAX_NATIVE_EVENTS:usize=40_000;
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
@@ -124,6 +126,8 @@ pub struct SemanticRecording{
 }
 impl SemanticRecording{
     pub fn event_count(&self)->usize{self.events.len()}
+    pub fn build(&self)->&str{&self.build}
+    pub fn partial_reason(&self)->Option<&str>{self.partial_reason.as_deref()}
     pub fn truncated(&self)->bool{self.truncated}
     fn validate(&self)->Result<()>{
         if self.schema!=SCHEMA{return Err("unsupported diagnostic schema".into());}
@@ -166,26 +170,32 @@ impl SemanticRecording{
         Ok(())
     }
     pub fn read(input:impl Read)->Result<Self>{
-        let mut bytes=Vec::new();
-        input.take(MAX_BYTES as u64+1).read_to_end(&mut bytes)?;
-        if bytes.len()>MAX_BYTES{return Err("diagnostic byte budget exceeded".into());}
+        let bytes=read_bounded(input,MAX_BYTES)?;
         let trace:Self=serde_json::from_slice(&bytes)?;
         trace.validate()?;Ok(trace)
     }
     /// A replay owns a fresh editor and never writes a notebook. Timing is
     /// evidence, not an equality assertion. The exact build is required.
     pub fn replay(&self,build:&str,contributions:Contributions)->Result<Editor>{
+        self.replay_observed(build,contributions,|_,_|Ok(()))
+    }
+    /// Observe the initial state (0), then each successfully verified event.
+    /// A debugger can inspect checkpoints without applying commands twice.
+    pub fn replay_observed(&self,build:&str,contributions:Contributions,
+        mut checkpoint:impl FnMut(usize,&Editor)->Result<()>)->Result<Editor>{
         self.validate()?;
         if self.build!=build{return Err("diagnostic build mismatch".into());}
         if let Some(reason)=&self.partial_reason{return Err(format!("partial diagnostic cannot verify complete replay: {reason}").into());}
         let mut editor=Editor::new(self.initial.clone(),contributions)?;
         self.initial_context.restore(&mut editor)?;
+        checkpoint(0,&editor)?;
         for e in &self.events{
             let result=e.command.execute(&mut editor);
             let actual=Outcome::from_result(&result);
             if actual!=e.outcome||editor.document_revision()!=e.revision{
                 return Err(format!("diagnostic divergence at event {}: expected {:?} revision {}, got {:?} revision {}",e.sequence,e.outcome,e.revision,actual,editor.document_revision()).into());
             }
+            checkpoint(e.sequence+1,&editor)?;
         }
         if editor.document()!=&self.final_document||Context::from_editor(&editor)!=self.final_context{
             return Err("diagnostic final state diverged".into());
@@ -193,8 +203,69 @@ impl SemanticRecording{
         editor.render()?;
         Ok(editor)
     }
+    /// Convert only exact, successful gesture-only recordings from the
+    /// default editor context into the existing portable scenario vocabulary.
+    /// Rich recordings keep the semantic replay path instead of lossy conversion.
+    pub fn to_tool_scenario(&self,method:String,device:String)->Result<ToolScenario>{
+        self.validate()?;
+        if self.truncated||self.initial!=Document::default()||self.initial_context.view!=Viewport::default()
+            ||!self.initial_context.selection.is_empty()||self.initial_context.active_layer!=0
+            ||self.initial_context.construction||self.initial_context.precision!=1.
+            ||self.initial_context.extent!=[1280.,800.]||!self.initial_context.settings.is_empty(){
+            return Err("recording needs its initial context; use semantic replay".into());
+        }
+        let mut steps=Vec::new();
+        for event in &self.events{
+            let (SemanticCommand::Gesture{tool,samples},Outcome::Success{..})=(&event.command,&event.outcome)else{
+                return Err("non-gesture or failed operation needs semantic replay".into());
+            };
+            steps.push(ScenarioStep::Gesture{tool:Some(tool.clone()),samples:samples.clone()});
+        }
+        if steps.is_empty(){return Err("empty regression recording".into());}
+        steps.push(ScenarioStep::Expect(ScenarioExpectation{objects:Some(self.final_document.objects().len()),
+            selection:Some(self.final_context.selection.len()),document:Some(self.final_document.clone()),..Default::default()}));
+        Ok(ToolScenario{method,device,steps})
+    }
 }
 
+fn read_bounded(input:impl Read,limit:usize)->Result<Vec<u8>>{
+    let mut bytes=Vec::new();
+    input.take(limit as u64+1).read_to_end(&mut bytes)?;
+    if bytes.len()>limit{return Err("diagnostic byte budget exceeded".into());}
+    Ok(bytes)
+}
+/// Frontend trace is evidence, never executable input to semantic replay.
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeDiagnosticTrace{
+    pub metadata:Value,pub truncated:bool,pub events:Vec<Value>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticBundle{
+    bundle_schema:u32,pub semantic:SemanticRecording,pub native:NativeDiagnosticTrace,
+}
+impl DiagnosticBundle{
+    pub fn read(input:impl Read)->Result<Self>{
+        let bytes=read_bounded(input,MAX_BUNDLE_BYTES)?;
+        let bundle:Self=serde_json::from_slice(&bytes)?;
+        if bundle.bundle_schema!=1{return Err("unsupported diagnostic bundle schema".into());}
+        bundle.semantic.validate()?;
+        if !bundle.native.metadata.is_object()||bundle.native.events.len()>MAX_NATIVE_EVENTS{
+            return Err("invalid native diagnostic envelope".into());
+        }
+        let mut previous=0u64;
+        for (i,event) in bundle.native.events.iter().enumerate(){
+            let elapsed=event["elapsed_us"].as_u64().ok_or("missing native timestamp")?;
+            if !event["kind"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=64)
+                ||event["sequence"].as_u64()!=Some(i as u64)||elapsed<previous{
+                return Err("invalid native diagnostic event order".into());
+            }
+            previous=elapsed;
+        }
+        Ok(bundle)
+    }
+}
 /// Independent, opt-in capture attached to an existing editor. The live
 /// editor remains authoritative; observations never execute a command twice.
 pub struct SemanticCapture{
