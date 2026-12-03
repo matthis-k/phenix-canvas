@@ -185,8 +185,9 @@ impl Document {
         // whether parent and child appear in increasing paint order.
         let mut children:std::collections::HashMap<u64,Vec<u64>>=Default::default();
         for o in self.objects.iter(){
-            if let Some(a)=&o.attachment{children.entry(a.parent).or_default().push(o.id);}
-            if let Some(source)=o.path_source{children.entry(source).or_default().push(o.id);}
+            for (_,source) in o.relation_sources(RelationRole::cascades_on_removal){
+                children.entry(source).or_default().push(o.id);
+            }
         }
         if !children.is_empty(){
             let mut pending:Vec<_>=ids.iter().copied().collect();
@@ -196,10 +197,14 @@ impl Document {
                 }
             }
         }
-        if self.objects.iter().any(|o|!removed.contains(&o.id)&&o.intersection.as_ref().is_some_and(|r|r.curves.iter().any(|a|removed.contains(&a.object_id)))){
+        let remaining_sources=|kind|self.objects.iter().filter(|o|!removed.contains(&o.id))
+            .flat_map(move |o|o.relation_sources(move |role|role==kind));
+        // Keep intersection diagnostics ahead of region diagnostics even if
+        // a region appears earlier in paint order.
+        if remaining_sources(RelationRole::Intersection).any(|(_,id)|removed.contains(&id)){
             return Err("construction has a dependent intersection; detach or remove that point first".into());
         }
-        if self.objects.iter().any(|o|!removed.contains(&o.id)&&o.region_source.as_ref().is_some_and(|r|r.sources().any(|id|removed.contains(&id)))){
+        if remaining_sources(RelationRole::Region).any(|(_,id)|removed.contains(&id)){
             return Err("construction has a dependent segment or area; detach or remove it first".into());
         }
         if self.objects.iter().any(|o|removed.contains(&o.id)&&self.layers.iter().any(|l|l.id==o.layer&&l.locked)){return Err("child layer locked".into());}
@@ -229,7 +234,9 @@ impl Document {
             return Ok(vec![id]);
         }
         let original=self.objects[index].clone();
-        if original.attachment.is_some()||original.path_source.is_some()||original.has_geometry_dependencies()||self.objects.iter().any(|o|o.path_source==Some(id)||o.attachment.as_ref().is_some_and(|a|a.parent==id)||o.intersection.as_ref().is_some_and(|r|r.curves.iter().any(|a|a.object_id==id))||o.region_source.as_ref().is_some_and(|r|r.sources().any(|s|s==id))){
+        if original.attachment.is_some()||original.has_geometry_dependencies()
+            ||self.objects.iter().flat_map(|o|o.relation_sources(RelationRole::blocks_source_split))
+                .any(|(_,source)|source==id){
             return Err("splitting attached or associated content requires an explicit policy".into());
         }
         let extra=u64::try_from(payloads.len()-1)?;
@@ -432,6 +439,8 @@ pub use sequence::*;
 mod layout;
 pub use layout::*;
 mod clipboard;
+mod relations;
+use relations::RelationRole;
 pub use clipboard::*;
 fn render_object(provider:&dyn ObjectType,o:&Object,out:&mut Vec<Primitive>)->Result<()>{
     if o.geometry_unavailable{return Ok(());}
