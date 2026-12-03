@@ -19,6 +19,7 @@ pub enum SemanticCommand{
     Gesture{tool:String,samples:Vec<PointerSample>},
     InvokedGesture{tool:String,samples:Vec<PointerSample>,settings:Value},
     Parameter{tool:String,key:String,value:Value},
+    Action{tool:String,input:Value},
     View{view:Viewport},
     Profile{construction:bool},
     Precision{factor:f64},
@@ -45,6 +46,10 @@ impl SemanticCommand{
                 }
                 Ok(0)
             }
+            Self::Action{tool,input}=>{
+                if !id(tool)||serde_json::to_vec(input)?.len()>16*1024{return Err("invalid or oversized recorded action".into());}
+                Ok(0)
+            }
             Self::View{view}=>{view.validate()?;Ok(0)}
             Self::Profile{..}=>Ok(0),
             Self::Precision{factor} if (1. ..=2.).contains(factor)=>Ok(0),
@@ -58,6 +63,10 @@ impl SemanticCommand{
             Self::Gesture{tool,samples}=>editor.apply_gesture(tool,editor.active_layer(),samples),
             Self::InvokedGesture{tool,samples,settings}=>editor.with_gesture_settings(tool,settings,|e|e.apply_gesture(tool,e.active_layer(),samples)),
             Self::Parameter{tool,key,value}=>Ok(editor.update_parameter(tool,key,value.clone())?.changed),
+            Self::Action{tool,input}=>{
+                if !editor.diagnostic_action_allowed(tool,input){return Err("diagnostic action not authorized".into());}
+                editor.apply(tool,editor.active_layer(),input.clone())
+            }
             Self::View{view}=>{let changed=editor.view()!=*view;editor.set_view(*view)?;Ok(changed)}
             Self::Profile{construction}=>{
                 let profile=if *construction{InteractionProfile::Construction}else{InteractionProfile::Normal};
@@ -193,6 +202,13 @@ impl SemanticRecording{
         if self.build!=build{return Err("diagnostic build mismatch".into());}
         if let Some(reason)=&self.partial_reason{return Err(format!("partial diagnostic cannot verify complete replay: {reason}").into());}
         let mut editor=Editor::new(self.initial.clone(),contributions)?;
+        // Authorization is checked before executing any imported actions,
+        // including those claiming an expected failure.
+        for e in &self.events{
+            if let SemanticCommand::Action{tool,input}=&e.command{
+                if !editor.diagnostic_action_allowed(tool,input){return Err(format!("unauthorized diagnostic action at event {}",e.sequence).into());}
+            }
+        }
         self.initial_context.restore(&mut editor)?;
         checkpoint(0,&editor)?;
         for e in &self.events{
@@ -272,6 +288,11 @@ impl DiagnosticBundle{
         Ok(bundle)
     }
 }
+impl Editor{
+    pub fn diagnostic_action_allowed(&self,tool:&str,input:&Value)->bool{
+        self.contributions.tools.get(tool).is_some_and(|t|t.0.diagnostic_action(input))
+    }
+}
 /// Independent, opt-in capture attached to an existing editor. The live
 /// editor remains authoritative; observations never execute a command twice.
 pub struct SemanticCapture{
@@ -315,6 +336,9 @@ impl SemanticCapture{
             self.mark_partial("redo crossed recording start");return;
         }
         if !matches!(&command,SemanticCommand::Undo|SemanticCommand::Redo)&&editor.redo.is_empty(){self.initial_redo=0;}
+        if let SemanticCommand::Action{tool,input}=&command{
+            if !editor.diagnostic_action_allowed(tool,input){self.mark_partial("action not authorized for diagnostic replay");return;}
+        }
         let Ok(count)=command.validate()else{self.mark_partial("unsupported semantic command");return;};
         if self.events.len()>=MAX_EVENTS||count>MAX_SAMPLES-self.samples{
             self.mark_partial("recording budget exceeded");return;

@@ -1073,7 +1073,13 @@ pub unsafe extern "C" fn canvas_set_parameter(id:*const c_char,key:*const c_char
     })
 }
 fn perform_action(id:&str,input:Value)->Result<()>{
-    session(|s|{s.live=None;let changed=s.record(None,|e|e.apply(id,e.active_layer(),input),|v|*v)?;s.dirty|=changed;Ok(())})
+    session(|s|{
+        s.live=None;
+        let command=(s.recording()&&s.editor.diagnostic_action_allowed(id,&input))
+            .then(||canvas_core::SemanticCommand::Action{tool:id.into(),input:input.clone()});
+        let changed=s.record(command,|e|e.apply(id,e.active_layer(),input),|v|*v)?;
+        s.dirty|=changed;Ok(())
+    })
 }
 #[no_mangle]
 pub unsafe extern "C" fn canvas_action(id:*const c_char,input:*const c_char)->bool {
