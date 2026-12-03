@@ -80,8 +80,9 @@ struct RecordedEvent{
 }
 
 /// Session state needed by normalized geometry and parameter evaluation.
-/// Prior history, clipboard and transient interaction drafts are not
-/// serializable in this initial slice; capture must start outside them.
+/// Prior history and clipboard are omitted; crossing the history boundary
+/// or performing unsupported actions explicitly marks the trace partial.
+/// Transient drafts must be completed before capture starts.
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Context{
@@ -199,15 +200,15 @@ impl SemanticRecording{
 pub struct SemanticCapture{
     initial:Document,initial_context:Context,initial_revision:u64,build:String,events:Vec<RecordedEvent>,
     samples:usize,partial_reason:Option<String>,started:Instant,
+    initial_undo:usize,initial_redo:usize,
 }
 fn micros(t:std::time::Duration)->u64{t.as_micros().min(u64::MAX as u128) as u64}
 impl SemanticCapture{
     pub fn start(editor:&Editor,build:String)->Result<Self>{
         if editor.document.assets().next().is_some(){return Err("diagnostic v1 cannot capture assets".into());}
         if build.is_empty()||build.len()>128{return Err("invalid diagnostic build".into());}
-        if !editor.undo.is_empty()||!editor.redo.is_empty()||editor.clipboard.is_some()||editor.focus.is_some()
-            ||!editor.control_state.is_empty()||editor.selection_pivot.is_some(){
-            return Err("diagnostic v1 needs a reopened or new notebook without prior history, clipboard or active handles".into());
+        if editor.clipboard.is_some()||editor.focus.is_some()||!editor.control_state.is_empty()||editor.selection_pivot.is_some(){
+            return Err("diagnostic v1 requires no clipboard or active handles".into());
         }
         for tool in editor.contributions.tools(){
             if editor.interaction_status(tool.id())?.is_some_and(|s|s.pending){
@@ -217,7 +218,7 @@ impl SemanticCapture{
         let initial_context=Context::from_editor(editor);
         initial_context.validate(editor.document())?;
         Ok(Self{initial:editor.document.clone(),initial_context,initial_revision:editor.document_revision(),
-            build,events:vec![],samples:0,partial_reason:None,started:Instant::now()})
+            build,events:vec![],samples:0,partial_reason:None,started:Instant::now(),initial_undo:editor.undo.len(),initial_redo:editor.redo.len()})
     }
     pub fn mark_partial(&mut self,reason:&str){
         if self.partial_reason.is_none(){self.partial_reason=Some(reason.chars().take(256).collect());}
@@ -227,6 +228,16 @@ impl SemanticCapture{
     /// start time. Unsupported input stops complete replay, not editing.
     pub fn observe(&mut self,editor:&Editor,command:SemanticCommand,started:Instant,result:&Result<bool>){
         if !self.is_complete(){return;}
+        // History before the start is not copied. Undo/redo after recording
+        // began is reproducible until it crosses the initial boundary.
+        // On a successful new commit the live editor clears its old redo.
+        if matches!(&command,SemanticCommand::Undo)&&matches!(result,Ok(true))&&editor.undo.len()<self.initial_undo{
+            self.mark_partial("undo crossed recording start");return;
+        }
+        if matches!(&command,SemanticCommand::Redo)&&matches!(result,Ok(true))&&editor.redo.len()<self.initial_redo{
+            self.mark_partial("redo crossed recording start");return;
+        }
+        if !matches!(&command,SemanticCommand::Undo|SemanticCommand::Redo)&&editor.redo.is_empty(){self.initial_redo=0;}
         let Ok(count)=command.validate()else{self.mark_partial("unsupported semantic command");return;};
         if self.events.len()>=MAX_EVENTS||count>MAX_SAMPLES-self.samples{
             self.mark_partial("recording budget exceeded");return;

@@ -958,7 +958,21 @@ mod tests {
         let replay=loaded.replay("fixture",canvas_standard::contributions()?)?;
         assert_eq!(replay.document(),s.editor.document());
         assert_eq!(replay.view(),s.editor.view());
-        assert!(s.start_diagnostic("fixture".into()).is_err());
+        // Start again on the existing drawing with prior history. The
+        // first new edit is replayable without copying the historical stack.
+        s.start_diagnostic("fixture".into())?;
+        s.commit(canvas_ink::TOOL,&samples)?;
+        let trace=s.stop_diagnostic()?;
+        assert!(!trace.truncated());
+        let replay=trace.replay("fixture",canvas_standard::contributions()?)?;
+        assert_eq!(replay.document(),s.editor.document());
+        // Crossing the initial undo boundary must not be misrepresented.
+        s.start_diagnostic("fixture".into())?;
+        let command=Some(canvas_core::SemanticCommand::Undo);
+        assert!(s.record(command,|e|Ok(e.undo()),|v|*v)?);
+        let trace=s.stop_diagnostic()?;
+        assert!(trace.truncated());
+        assert!(trace.replay("fixture",canvas_standard::contributions()?).is_err());
         Ok(())
     }
     #[test]
