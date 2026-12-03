@@ -1042,17 +1042,70 @@ int main(int argc,char **argv) {
                 if(value("color")!=colorBeforeArc)return 8;
                 colorRelease(swatchPoint);
                 if(visible("radialQuickSettings")||!checkValue("color",firstSwatch))return 8;
-                // Tap-to-open also works, and the independent Custom slot
-                // uses the existing precise picker for this brush only.
+                // Custom replaces the home ring at the same anchor.
                 const QPointF wheelOrigin(window->width()/2.,window->height()/2.);
                 if(!canvas->requestRadial(wheelOrigin))return 8;
                 settle();
                 colorPress(colorParent);colorRelease(colorParent);
                 if(!expandedPalette())return 8;
-                colorPress(customPoint);colorRelease(customPoint);
-                if(!visible("advancedColorPopup")||!capture("qt-radial-color-custom")||
-                   !invoke("advancedColorPopup","close")||!checkValue("color",firstSwatch))return 8;
+                auto chooseCustom=[&]{
+                    colorPress(customPoint);colorRelease(customPoint);
+                    return visible("radialCustomPicker")&&visible("radialQuickSettings");
+                };
+                if(!chooseCustom()||!capture("qt-radial-color-custom")||
+                   !checkValue("color",firstSwatch))return 8;
+                auto *picker=findUi("radialCustomPicker");
+                if(!picker||QLineF(radialPoint(0.,0.),wheelOrigin).length()>1.)return 8;
+                const auto huePoint=radialPoint(115.,170.);
+                const auto shadePoint=radialPoint(59.,75.);
+                const auto backPoint=radialPoint(153.,221.);
+                const auto hexPoint=radialPoint(180.,221.);
+                const auto applyPoint=radialPoint(207.,221.);
+                const auto saturationBeforeHue=picker->property("saturation").toDouble();
+                colorPress(huePoint);colorMove(shadePoint);colorRelease(shadePoint);
+                if(picker->property("saturation").toDouble()!=saturationBeforeHue||
+                   !checkValue("color",firstSwatch))return 8;
+                colorPress(shadePoint);colorRelease(shadePoint);
+                if(picker->property("saturation").toDouble()==saturationBeforeHue||
+                   !checkValue("color",firstSwatch)||!capture("qt-radial-color-draft"))return 8;
+                colorPress(backPoint);colorRelease(backPoint);
+                if(visible("radialCustomPicker")||!expandedPalette()||
+                   !checkValue("color",firstSwatch)||!chooseCustom())return 8;
+                colorPress(hexPoint);colorRelease(hexPoint);
+                auto *radialHex=findUi("radialPickerHex");
+                if(!visible("radialPickerHex")||!radialHex||
+                   !radialHex->setProperty("text","#248E74")||
+                   !invoke("radialPickerHex","accepted")||!checkValue("color",firstSwatch))return 8;
+                colorPress(applyPoint);colorRelease(applyPoint);
+                if(visible("radialQuickSettings")||!checkValue("color",QVariantList{36,142,116}))return 8;
                 if(!canvas->setParameter("phenix.ink.pen","color",colorBeforeArc)||
+                   !canvas->requestRadial(wheelOrigin))return 8;
+                settle();
+
+                // Named modes expose all states rather than a radial slider.
+                const auto choiceBefore=value("snap_property");
+                QQmlExpression choiceAngle(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "sectors.find(entry=>entry.parameter.key==='snap_property').mid"));
+                const auto modeAngle=choiceAngle.evaluate().toDouble();
+                const auto modeParent=radialPoint(modeAngle,colorParentRadius);
+                colorPress(modeParent);colorRelease(modeParent);
+                QQmlExpression allStates(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "choiceItems.length>=2 && choiceItems.length===choiceParent.parameter.kind.choices.length &&"
+                    " choiceItems.every(item=>!!item.label && !!item.icon)"));
+                if(!allStates.evaluate().toBool()||allStates.hasError()||
+                   !visible("radialChoiceIcon-choice-0")||!capture("qt-radial-toggle-states"))return 8;
+                QQmlExpression alternative(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "choiceItems.find(item=>item.value!==panel.values.snap_property).mid"));
+                QQmlExpression alternativeValue(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "choiceItems.find(item=>item.value!==panel.values.snap_property).value"));
+                const auto modeTarget=radialPoint(alternative.evaluate().toDouble(),swatchRadius);
+                const auto expectedMode=alternativeValue.evaluate();
+                colorPress(modeTarget);
+                if(!checkValue("snap_property",choiceBefore))return 8;
+                colorRelease(modeTarget);
+                if(!checkValue("snap_property",expectedMode)||!visible("radialQuickSettings")||
+                   !invoke("radialQuickSettings","close")||
+                   !canvas->setParameter("phenix.ink.pen","snap_property",choiceBefore)||
                    !canvas->requestRadial(wheelOrigin))return 8;
                 settle();
                 const auto groups=canvas->menu(canvas->tool()).value("radial").toMap().value("groups").toList();

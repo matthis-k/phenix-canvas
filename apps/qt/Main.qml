@@ -2075,11 +2075,15 @@ ApplicationWindow {
         // sampled on open. Paint and pointer selection use the same sectors.
         readonly property real quickStep:360/Math.max(1,quickControls.length+(colorParameter?1:0))
         readonly property var sectors:quickControls.map((entry,i)=>({
-            parameter:entry.parameter,start:i*quickStep,end:(i+1)*quickStep
+            parameter:entry.parameter,start:i*quickStep,end:(i+1)*quickStep,
+            mid:(i+.5)*quickStep,inner:innerRadius,outer:outerRadius,key:"setting-"+i
         }))
         property var swatches:[]
         property bool paletteOverflow:false
         property bool paletteOpen:false
+        property var choiceParent:null
+        readonly property var choiceItems:choiceParent?layoutChoices(choiceParent):[]
+        property bool customColorMode:false
         readonly property real paletteStep:16.5
         readonly property real paletteAngle:360-quickStep/2
         readonly property real paletteCustomAngle:paletteAngle+(swatches.length+(paletteOverflow?1:0))*paletteStep/2
@@ -2131,7 +2135,7 @@ ApplicationWindow {
         readonly property real navigationTarget:66
         // Reserve stable space for the deepest ring before the gesture.
         // Fit the whole wheel on compact displays, not individual rings.
-        readonly property real designDiameter:2*(Math.max(outerRadius+(colorParameter?ringThickness:0),ringBoundary(navigationDepth))+8)
+        readonly property real designDiameter:2*(Math.max(outerRadius+((colorParameter||sectors.some(e=>e.parameter.kind.type==="choice"))?ringThickness:0),ringBoundary(navigationDepth))+8)
         readonly property real wheelScale:width/designDiameter
         readonly property real center:designDiameter/2
         // One layout for the navigation glyph and its painted label, in
@@ -2210,25 +2214,43 @@ ApplicationWindow {
             if(!ring||!ring.length||pos.r<ring[0].inner||pos.r>ring[0].outer)return null
             return ring.find(e=>inAngle(e,pos.angle))||null
         }
-        function currentHit(pos){return hitRing(pos,paletteOpen?paletteItems:rings[rings.length-1])}
-        function returnParent(){return paletteOpen?paletteParent:branch[branch.length-1]}
-        function expandable(entry){return entry&&(entry.key==="palette"||children(entry.node).length)}
+        function layoutChoices(entry){
+            const options=entry.parameter.kind.choices,icons=entry.parameter.kind.icons||[]
+            const step=Math.min(360/options.length,24)
+            return options.map((option,i)=>{
+                const mid=entry.mid+(i-(options.length-1)/2)*step
+                return {key:"choice-"+i,label:option[0],value:option[1],icon:icons[i]||null,
+                        start:mid-step/2,end:mid+step/2,mid,
+                        inner:outerRadius,outer:outerRadius+ringThickness}
+            })
+        }
+        function currentHit(pos){return hitRing(pos,paletteOpen?paletteItems:choiceParent?choiceItems:rings[rings.length-1])}
+        function returnParent(){return paletteOpen?paletteParent:choiceParent||branch[branch.length-1]}
+        function expandable(entry){return entry&&(entry.key==="palette"||entry.parameter?.kind.type==="choice"||(entry.node&&children(entry.node).length))}
         function entryHit(pos){
-            if(page===0)return !paletteOpen&&insideSector(paletteParent,pos)?paletteParent:null
+            if(page===0){
+                if(paletteOpen||choiceParent)return null
+                if(insideSector(paletteParent,pos))return paletteParent
+                return sectors.find(e=>e.parameter.kind.type==="choice"&&insideSector(e,pos))||null
+            }
             return currentHit(pos)
         }
         function clearBack(){backGrace.stop();pendingBack=null}
         function resetNavigation(){
-            clearBack();reopenGuard=null;rings=[];branch=[];paletteOpen=false;navigating=false;lastPosition=null;highlighted=""
+            clearBack();reopenGuard=null;rings=[];branch=[];paletteOpen=false;choiceParent=null;customColorMode=false;navigating=false;lastPosition=null;highlighted=""
         }
         function enterSelection(){
             if(!groups.length)return false
-            paletteOpen=false;rings=[layoutRing(groups,0,null)];branch=[]
+            paletteOpen=false;choiceParent=null;rings=[layoutRing(groups,0,null)];branch=[]
             return true
         }
         function expand(entry){
             if(entry.key==="palette"){
                 clearBack();reopenGuard=null;paletteOpen=true
+                return
+            }
+            if(entry.parameter?.kind.type==="choice"){
+                clearBack();reopenGuard=null;choiceParent=entry
                 return
             }
             const members=children(entry.node)
@@ -2249,6 +2271,7 @@ ApplicationWindow {
             const entry=returnParent()
             clearBack()
             if(paletteOpen)paletteOpen=false
+            else if(choiceParent)choiceParent=null
             else {
                 branch=branch.slice(0,-1)
                 rings=rings.slice(0,-1)
@@ -2341,21 +2364,13 @@ ApplicationWindow {
             return true
         }
         function fraction(parameter){
-            if(parameter.kind.type==="choice"){
-                const index=root.choiceIndex(parameter,panel.values[parameter.key])
-                return (Math.max(0,index)+1)/parameter.kind.choices.length
-            }
             return root.sliderFraction(parameter,panel.values[parameter.key])
         }
         function chooseNumber(index,radius){
             if(index<0||index>=sectors.length)return
             const p=sectors[index].parameter
             const f=Math.max(0,Math.min(1,(radius-innerRadius)/(outerRadius-innerRadius)))
-            let value
-            if(p.kind.type==="choice"){
-                const choices=p.kind.choices
-                value=choices[Math.min(choices.length-1,Math.floor(f*choices.length))][1]
-            }else value=root.sliderValue(p,f)
+            const value=root.sliderValue(p,f)
             if(JSON.stringify(value)===JSON.stringify(panel.values[p.key]))return
             const values=Object.assign({},panel.values)
             values[p.key]=value
@@ -2373,7 +2388,7 @@ ApplicationWindow {
             const pos=positionAt(px,py)
             // A stationary pointer-down in the hub switches modes before
             // any motion or release. The MouseArea retains the same grab.
-            if(page!==0||(pos.r<innerRadius&&enterSelection())||paletteOpen||insideSector(paletteParent,pos)){
+            if(page!==0||(pos.r<innerRadius&&enterSelection())||paletteOpen||choiceParent||entryHit(pos)){
                 navigating=true;lastPosition=pos;clearBack();reopenGuard=null
                 navigateTo(pos,null,true)
                 wheelPaint.requestPaint();return
@@ -2393,13 +2408,8 @@ ApplicationWindow {
                 return
             }
             if(target.key==="custom"){
-                const current=panel.values[parameter.key]
-                advancedColor.targetTool=id
-                advancedColor.targetKey=parameter.key
-                advancedColor.anchorBox=root.popupRect(radialWheel)
-                if(current&&current.length===3)root.loadColor(current)
-                close()
-                Qt.callLater(()=>advancedColor.open())
+                customColorMode=true
+                radialPicker.begin(panel.values[parameter.key])
             }else if(target.key==="all"){
                 close()
                 Qt.callLater(()=>root.openParameter(id,parameter,radialWheel.contentItem,false))
@@ -2421,7 +2431,15 @@ ApplicationWindow {
                 const target=currentHit(pos)
                 // Never activate a hidden ancestor, folder or empty space.
                 if(target&&paletteOpen)applyPaletteTarget(target)
-                else if(target&&!children(target.node).length){
+                else if(target&&choiceParent){
+                    const key=choiceParent.parameter.key
+                    if(root.applyParameter(toolId,key,target.value)){
+                        const values=Object.assign({},panel.values)
+                        values[key]=target.value
+                        panel=Object.assign({},panel,{values})
+                        choiceParent=null
+                    }
+                }else if(target&&!children(target.node).length){
                     const id=target.node.id
                     close()
                     Qt.callLater(()=>canvas.activate(id))
@@ -2442,6 +2460,7 @@ ApplicationWindow {
         contentItem:Item{
             Canvas {
                 id:wheelPaint
+                visible:!radialWheel.customColorMode
                 anchors.fill:parent
                 renderTarget:Canvas.Image
                 antialiasing:true
@@ -2517,17 +2536,22 @@ ApplicationWindow {
                     for(let i=0;i<sectors.length;i++){
                         const sector=sectors[i],p=sector.parameter,a=sector.start,b=sector.end
                         wedge(a+1,b-1,inner,outer,"#37414d")
-                        wedge(a+1,b-1,inner,inner+(outer-inner)*radialWheel.fraction(p),accent)
+                        if(p.kind.type==="number")
+                            wedge(a+1,b-1,inner,inner+(outer-inner)*radialWheel.fraction(p),accent)
+                        else if(radialWheel.choiceParent?.key===sector.key)
+                            wedge(a+1,b-1,inner,outer,accent,"white")
                         if(radialWheel.activeSector===i){
                             ctx.beginPath();ctx.arc(c,c,outer-1,radians(a+1),radians(b-1));ctx.strokeStyle="white";ctx.lineWidth=2;ctx.stroke()
                         }
-                        if(p.kind.type==="choice"){
-                            for(let j=1;j<p.kind.choices.length;j++){
-                                const r=inner+(outer-inner)*j/p.kind.choices.length
-                                ctx.beginPath();ctx.arc(c,c,r,radians(a+1),radians(b-1));ctx.strokeStyle="#222831";ctx.lineWidth=1;ctx.stroke()
-                            }
-                        }
                         sectorLabel(a,b,p.label,root.parameterLabel(p,radialWheel.panel.values[p.key]))
+                    }
+                    if(radialWheel.choiceParent)for(const item of radialWheel.choiceItems){
+                        const p=radialWheel.choiceParent.parameter
+                        const selected=JSON.stringify(item.value)===JSON.stringify(radialWheel.panel.values[p.key])
+                        const hot=radialWheel.highlighted===item.key
+                        wedge(item.start+1,item.end-1,item.inner,item.outer,selected||hot?accent:"#37414d",
+                              selected||hot?"white":null)
+                        sectorLabel(item.start,item.end,item.label,undefined,!!item.icon,item)
                     }
                     const palette=radialWheel.paletteParent
                     if(palette){
@@ -2572,12 +2596,12 @@ ApplicationWindow {
                 width:76*radialWheel.wheelScale;height:40*radialWheel.wheelScale
                 sample:true;sampleHeight:Math.round(height)
                 toolId:radialWheel.toolId;values:radialWheel.panel.values||({})
-                visible:radialWheel.page===0
+                visible:radialWheel.page===0&&!radialWheel.customColorMode
                 previewEnabled:radialWheel.visible&&visible
             }
             ToolGlyph{
                 anchors.centerIn:parent
-                visible:radialWheel.page===0&&!radialPreview.renderedPreview
+                visible:radialWheel.page===0&&!radialWheel.customColorMode&&!radialPreview.renderedPreview
                 svg:radialWheel.toolDescriptor.icon||""
                 colorSample:radialWheel.toolDescriptor.icon_color_sample||""
                 sampleColorHex:colorSample?root.hex(root.toolColor(radialWheel.toolId,root.colorRevision)):""
@@ -2603,14 +2627,48 @@ ApplicationWindow {
                     ink:"white"
                 }
             }
+            Repeater {
+                model:radialWheel.choiceItems
+                delegate:Rectangle {
+                    required property var modelData
+                    readonly property var box:radialWheel.navigationTextBox(modelData)
+                    visible:!!modelData.icon&&box.glyphSize>0
+                    width:22*radialWheel.wheelScale;height:width;radius:width/4;color:"#f4f6f7"
+                    x:box.x*radialWheel.wheelScale-width/2
+                    y:box.glyphCenter*radialWheel.wheelScale-height/2
+                    ChoiceGlyph {
+                        objectName:"radialChoiceIcon-"+modelData.key
+                        anchors.centerIn:parent;width:parent.width-2;height:width
+                        presentation:modelData.icon
+                    }
+                }
+            }
             MouseArea {
                 objectName:"radialSectorInput"
+                enabled:!radialWheel.customColorMode
                 anchors.fill:parent
                 preventStealing:true
                 onPressed:mouse=>radialWheel.startAt(mouse.x,mouse.y)
                 onPositionChanged:mouse=>{if(pressed)radialWheel.dragAt(mouse.x,mouse.y)}
                 onReleased:mouse=>radialWheel.finishAt(mouse.x,mouse.y)
                 onCanceled:radialWheel.cancelAt()
+            }
+            RadialColorPicker {
+                id:radialPicker
+                objectName:"radialCustomPicker"
+                anchors.fill:parent
+                visible:radialWheel.customColorMode
+                origin:radialWheel.center
+                scaleFactor:radialWheel.wheelScale
+                accent:root.uiFocus
+                onBack:{
+                    radialWheel.customColorMode=false
+                    wheelPaint.requestPaint()
+                }
+                onApply:rgb=>{
+                    if(root.applyParameter(radialWheel.toolId,radialWheel.colorParameter.key,rgb))
+                        radialWheel.close()
+                }
             }
         }
     }
