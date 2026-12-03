@@ -899,84 +899,72 @@ int main(int argc,char **argv) {
                 }
                 if(groupIndex<0||pencilIndex<0||groups.size()<2||members.size()<2)return 8;
                 const auto centerTap=radialPoint(0.,0.);
-                const auto groupTap=radialPoint((groupIndex+.5)*360./groups.size(),115.);
+                // The production catalog currently has two levels; the
+                // child arc is centered on its root folder, not the screen.
+                const double groupAngle=(groupIndex+.5)*360./groups.size();
+                const double boundary=105., childRadius=(boundary+162.)/2.;
+                const double target=48.*360./radialInput->width();
+                const double childStep=std::min(360./members.size(),std::max(24.,2.*std::asin(std::min(1.,target/(2.*childRadius)))*180./3.14159265358979323846));
+                const auto groupTap=radialPoint(groupAngle,80.);
+                const auto childCenter=radialPoint(groupAngle,childRadius);
+                const auto pencilTap=radialPoint(groupAngle+(pencilIndex-(members.size()-1)/2.)*childStep,childRadius);
                 auto *radialPopup=findUi("radialQuickSettings");
                 if(!radialPopup)return 8;
-                auto sameRadialAnchor=[&](){
+                auto state=[&](int depth){
                     const auto centerNow=radialPoint(0.,0.);
-                    const bool same=std::hypot(centerNow.x()-centerTap.x(),centerNow.y()-centerTap.y())<.5;
-                    if(!same)std::fprintf(stderr,"Radial navigation moved the wheel\n");
-                    return same;
+                    return visible("radialQuickSettings")&&radialPopup->property("page").toInt()==depth&&
+                        canvas->tool()=="phenix.ink.pen"&&QLineF(centerNow,centerTap).length()<.5;
                 };
-                auto navigationGesture=[&](QPointF from,QPointF to,int startPage,int endPage){
-                    event(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton);
-                    const bool unchanged=visible("radialQuickSettings")&&
-                        radialPopup->property("page").toInt()==startPage&&canvas->tool()=="phenix.ink.pen";
-                    if(from!=to)event(QEvent::MouseMove,to,Qt::NoButton,Qt::LeftButton);
-                    event(QEvent::MouseButtonRelease,to,Qt::LeftButton,Qt::NoButton);
-                    settle();
-                    const bool ok=unchanged&&visible("radialQuickSettings")&&
-                        radialPopup->property("page").toInt()==endPage&&canvas->tool()=="phenix.ink.pen"&&sameRadialAnchor();
-                    if(!ok)std::fprintf(stderr,"Radial navigation committed early or on a mismatched release\n");
-                    return ok;
-                };
-                // A gesture leaving its original navigation target must not
-                // navigate; successful navigation only commits on release.
-                if(!navigationGesture(centerTap,groupTap,0,0)||
-                   !navigationGesture(centerTap,centerTap,0,1)||
-                   !capture("qt-radial-tool-groups"))return 8;
-                if(!navigationGesture(groupTap,centerTap,1,1)||
-                   !navigationGesture(groupTap,groupTap,1,2)||
-                   !capture("qt-radial-tool-family"))return 8;
-                // Each center tap backs out precisely one level; exploring
-                // the tree never activates a different tool.
-                const auto pencilTap=radialPoint((pencilIndex+.5)*360./members.size(),115.);
-                if(!navigationGesture(pencilTap,centerTap,2,2)||
-                   !navigationGesture(centerTap,centerTap,2,1)||
-                   !navigationGesture(centerTap,centerTap,1,0)||
-                   !navigationGesture(centerTap,centerTap,0,1)||
-                   !navigationGesture(groupTap,groupTap,1,2))return 8;
-                event(QEvent::MouseButtonPress,pencilTap,Qt::LeftButton,Qt::LeftButton);
-                const bool stillPen=canvas->tool()=="phenix.ink.pen"&&
-                    visible("radialQuickSettings")&&radialPopup->property("page").toInt()==2;
-                event(QEvent::MouseButtonRelease,pencilTap,Qt::LeftButton,Qt::NoButton);
-                settle();
-                if(!stillPen){std::fprintf(stderr,"Radial tool activated before release\n");return 8;}
+                auto press=[&](QPointF p){event(QEvent::MouseButtonPress,p,Qt::LeftButton,Qt::LeftButton);};
+                auto move=[&](QPointF p){event(QEvent::MouseMove,p,Qt::NoButton,Qt::LeftButton);};
+                auto release=[&](QPointF p){event(QEvent::MouseButtonRelease,p,Qt::LeftButton,Qt::NoButton);settle();};
+                // A stationary pointer-down must expose the root ring before
+                // any movement or release. A tap leaves it visible.
+                press(centerTap);
+                if(!state(1)||!capture("qt-radial-tool-groups"))return 8;
+                release(centerTap);
+                if(!state(1))return 8;
+                // A folder opens during contact; releasing on it does not
+                // select or close. Ancestor sectors remain rendered.
+                press(groupTap);
+                if(!state(2)||!capture("qt-radial-tool-family"))return 8;
+                release(groupTap);
+                if(!state(2))return 8;
+                // Cross shallowly into the entry sector and immediately
+                // correct; a deep inward crossing closes only that ring.
+                press(childCenter);
+                move(radialPoint(groupAngle,boundary-2.));
+                if(!state(2))return 8;
+                move(childCenter);
+                if(!state(2))return 8;
+                // Travel tangentially in the outer ring, then cross inward
+                // through a different root sector: no sibling switch/pop.
+                for(int i=1;i<=12;++i)move(radialPoint(groupAngle+15.*i,childRadius));
+                move(radialPoint(groupAngle+180.,80.));
+                if(!state(2))return 8;
+                release(radialPoint(groupAngle+180.,80.));
+                if(!state(2))return 8;
+                press(childCenter);
+                move(groupTap);
+                if(!state(1))return 8;
+                release(centerTap);
+                if(!state(1))return 8;
+                // Select a leaf by the original contact across both rings,
+                // using the same stable anchor; no activation until release.
+                press(centerTap);
+                move(groupTap);
+                if(!state(2))return 8;
+                move(pencilTap);
+                if(!state(2))return 8;
+                release(pencilTap);
                 if(canvas->tool()!="phenix.ink.pencil"||visible("radialQuickSettings")){
-                    std::fprintf(stderr,"Radial family selection failed\n");return 8;
+                    std::fprintf(stderr,"Continuous radial leaf selection failed\\n");return 8;
                 }
                 if(!canvas->requestRadial({window->width()/2.,window->height()/2.})||
                    !capture("qt-radial-pencil-settings")||!visible("radialQuickSettings")||
                    radialPopup->property("page").toInt()!=0||
                    radialPopup->property("toolId").toString()!="phenix.ink.pencil"||
                    !invoke("radialQuickSettings","close"))return 8;
-                // The original tap path remains covered above. A center-out
-                // flick previews a sector, commits only at release, and can
-                // be canceled by returning to the center.
-                canvas->setTool("phenix.ink.pen");settle();
-                if(!canvas->requestRadial({window->width()/2.,window->height()/2.}))return 8;
-                settle();
-                if(!navigationGesture(centerTap,centerTap,0,1))return 8;
-                event(QEvent::MouseButtonPress,centerTap,Qt::LeftButton,Qt::LeftButton);
-                event(QEvent::MouseMove,groupTap,Qt::NoButton,Qt::LeftButton);
-                if(radialPopup->property("page").toInt()!=1||
-                   radialPopup->property("flickTarget").toInt()!=groupIndex||
-                   canvas->tool()!="phenix.ink.pen")return 8;
-                event(QEvent::MouseMove,centerTap,Qt::NoButton,Qt::LeftButton);
-                event(QEvent::MouseButtonRelease,centerTap,Qt::LeftButton,Qt::NoButton);
-                settle();
-                if(radialPopup->property("page").toInt()!=1||!sameRadialAnchor())return 8;
-                if(!navigationGesture(centerTap,groupTap,1,2))return 8;
-                event(QEvent::MouseButtonPress,centerTap,Qt::LeftButton,Qt::LeftButton);
-                event(QEvent::MouseMove,pencilTap,Qt::NoButton,Qt::LeftButton);
-                if(radialPopup->property("page").toInt()!=2||
-                   radialPopup->property("flickTarget").toInt()!=pencilIndex||
-                   canvas->tool()!="phenix.ink.pen")return 8;
-                event(QEvent::MouseButtonRelease,pencilTap,Qt::LeftButton,Qt::NoButton);
-                settle();
-                if(canvas->tool()!="phenix.ink.pencil"||visible("radialQuickSettings")){
-                    std::fprintf(stderr,"Radial flick selection failed\n");return 8;
-                }
                 if(visible("compactSettingsPanel")||visible("toolFamilyRail")||visible("toolSettingsPanel")){
                     std::fprintf(stderr,"Radial tool selection opened the closed dock\n");return 8;
                 }
