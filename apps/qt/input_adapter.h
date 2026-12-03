@@ -11,6 +11,26 @@
 #include <QSet>
 #include <QString>
 
+// Classify a barrel click from button/contact lifetimes, not hold time.
+// A press used for contact can never become a radial-menu click on release.
+class PenBarrelGesture {
+public:
+    bool update(bool down,bool contact,bool eligible) {
+        const bool click=!down&&pressed_&&!used_&&!contact&&eligible;
+        if(down) {
+            if(!pressed_) used_=contact||!eligible;
+            else if(contact||!eligible) used_=true;
+        } else used_=false;
+        pressed_=down;
+        return click;
+    }
+    bool pressed()const{return pressed_;}
+    void cancel(){if(pressed_)used_=true;}
+    void reset(){pressed_=false;used_=false;}
+private:
+    bool pressed_=false,used_=false;
+};
+
 // Qt only translates physical input into namespaced activeSignals. The Rust
 // router owns precedence, chord matching, edge detection and modes.
 class InputAdapter {
@@ -59,6 +79,10 @@ public:
         if(e->buttons()&Qt::RightButton) pointer.insert("stylus.primary");
         if(e->buttons()&Qt::MiddleButton) pointer.insert("stylus.secondary");
         if(e->buttons()&Qt::LeftButton) pointer.insert("stylus.tip");
+    }
+    void penHover(bool primary,Qt::KeyboardModifiers mods){
+        device="pen";modifiers=mods;pointer.clear();
+        if(primary)pointer.insert("stylus.primary");
     }
     void touch(Qt::KeyboardModifiers mods){ device="touch"; modifiers=mods; pointer.clear(); }
     int touchTap(int phase,quint64 time,const QJsonArray &contacts){
