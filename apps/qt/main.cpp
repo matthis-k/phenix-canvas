@@ -891,8 +891,20 @@ int main(int argc,char **argv) {
                     return radialInput->mapToScene({(designCenter+radius*std::cos(a))*radialScale,
                                                    (designCenter+radius*std::sin(a))*radialScale});
                 };
-                const auto first=radialPoint(15.,(radialInner+radialOuter)/2.),
-                    second=radialPoint(45.,radialInner+(radialOuter-radialInner)*(102./114.));
+                QQmlExpression evenHome(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "(() => {"
+                    "const close=(a,b)=>Math.abs(a-b)<.001;"
+                    "return sectors.length===4 && !!paletteParent && close(quickStep,72) &&"
+                    " sectors.every((s,i)=>close(s.start,i*quickStep)&&close(s.end,(i+1)*quickStep)) &&"
+                    " close(paletteParent.start,sectors[3].end)&&close(paletteParent.end,360)&&"
+                    " close(paletteParent.end-paletteParent.start,quickStep);"
+                    "})()"));
+                if(!evenHome.evaluate().toBool()||evenHome.hasError()){
+                    std::fprintf(stderr,"Radial home sectors do not divide the full ring evenly\n");return 8;
+                }
+                const auto quickStep=radialPopup->property("quickStep").toDouble();
+                const auto first=radialPoint(quickStep/2.,(radialInner+radialOuter)/2.),
+                    second=radialPoint(quickStep*1.5,radialInner+(radialOuter-radialInner)*(102./114.));
                 event(QEvent::MouseButtonPress,first,Qt::LeftButton,Qt::LeftButton);
                 event(QEvent::MouseMove,second,Qt::NoButton,Qt::LeftButton);
                 event(QEvent::MouseButtonRelease,second,Qt::LeftButton,Qt::NoButton);
@@ -914,6 +926,141 @@ int main(int argc,char **argv) {
                 if(!snapPolicy.evaluate().toBool()||snapPolicy.hasError()){
                     std::fprintf(stderr,"Shared slider snap policy failed: %s\n",qPrintable(snapPolicy.error().toString()));return 8;
                 }
+                // Use the popup's real geometry and event target, including
+                // release-only commitment and the shared return guard.
+                const auto colorBeforeArc=value("color");
+                const auto radialMenu=canvas->menu(canvas->tool()).value("radial").toMap();
+                const auto paletteChoices=radialMenu.value("palette").toMap().value("kind").toMap().value("choices").toList();
+                if(paletteChoices.isEmpty())return 8;
+                const auto firstSwatch=paletteChoices[0].toList().value(1);
+                const auto colorParentAngle=radialPopup->property("paletteAngle").toDouble();
+                const auto customAngle=radialPopup->property("paletteCustomAngle").toDouble();
+                const auto swatchAngle=customAngle-radialPopup->property("paletteStep").toDouble();
+                const auto swatchRadius=radialOuter+radialThickness/2.;
+                const auto colorParentRadius=(radialInner+radialOuter)/2.;
+                const auto colorParent=radialPoint(colorParentAngle,colorParentRadius);
+                const auto swatchPoint=radialPoint(swatchAngle,swatchRadius);
+                const auto customPoint=radialPoint(customAngle,swatchRadius);
+                auto colorPress=[&](QPointF p){event(QEvent::MouseButtonPress,p,Qt::LeftButton,Qt::LeftButton);};
+                auto colorMove=[&](QPointF p){event(QEvent::MouseMove,p,Qt::NoButton,Qt::LeftButton);};
+                auto colorRelease=[&](QPointF p){event(QEvent::MouseButtonRelease,p,Qt::LeftButton,Qt::NoButton);settle();};
+                auto expandedPalette=[&]{return radialPopup->property("paletteOpen").toBool();};
+                const auto wheelBeforePalette=window->grabWindow();
+                colorPress(colorParent);
+                if(!expandedPalette()||radialPopup->property("page").toInt()!=0||
+                   value("color")!=colorBeforeArc||!capture("qt-radial-color-arc"))return 8;
+                QQmlExpression centeredFan(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "(() => {"
+                    "const first=paletteItems[0],last=paletteItems[paletteItems.length-1];"
+                    "const theta=(first.mid-90)*Math.PI/180,r=(first.inner+first.outer)/2;"
+                    "return first.start>360 &&"
+                    " Math.abs((first.end+last.start)/2-paletteParent.mid)<.001 &&"
+                    " (currentHit(polarPosition(Math.cos(theta)*r,Math.sin(theta)*r))||{}).key==='custom';"
+                    "})()"));
+                if(!centeredFan.evaluate().toBool()||centeredFan.hasError()){
+                    std::fprintf(stderr,"Color fan is not centered or does not hit across 360 degrees\n");return 8;
+                }
+                const auto wheelWithPalette=window->grabWindow();
+                auto sameRadialPixel=[&](QPointF scene,const QImage &before,const QImage &after){
+                    if(before.isNull()||before.size()!=after.size())return false;
+                    const QPoint px(qRound(scene.x()*after.width()/window->width()),
+                                    qRound(scene.y()*after.height()/window->height()));
+                    return after.rect().contains(px)&&before.pixel(px)==after.pixel(px);
+                };
+                if(!sameRadialPixel(radialPoint(colorParentAngle+165.,swatchRadius),wheelBeforePalette,wheelWithPalette)||
+                   QLineF(colorParent,radialPoint(colorParentAngle,colorParentRadius)).length()>.5){
+                    std::fprintf(stderr,"Color arc moved the wheel or filled unused space\n");return 8;
+                }
+                colorMove(swatchPoint);
+                if(!expandedPalette()||value("color")!=colorBeforeArc)return 8;
+                colorMove(colorParent);
+                if(expandedPalette())return 8;
+                colorMove(radialPoint(colorParentAngle,colorParentRadius+2.));
+                if(expandedPalette())return 8;
+                colorMove(radialPoint(colorParentAngle,colorParentRadius+23.));
+                if(!expandedPalette())return 8;
+                colorMove(swatchPoint);
+                if(value("color")!=colorBeforeArc)return 8;
+                colorRelease(swatchPoint);
+                if(visible("radialQuickSettings")||!checkValue("color",firstSwatch))return 8;
+                // Custom replaces the home ring at the same anchor.
+                const QPointF wheelOrigin(window->width()/2.,window->height()/2.);
+                if(!canvas->requestRadial(wheelOrigin))return 8;
+                settle();
+                colorPress(colorParent);colorRelease(colorParent);
+                if(!expandedPalette())return 8;
+                auto chooseCustom=[&]{
+                    colorPress(customPoint);colorRelease(customPoint);
+                    return visible("radialCustomPicker")&&visible("radialQuickSettings");
+                };
+                if(!chooseCustom()||!capture("qt-radial-color-custom")||
+                   !checkValue("color",firstSwatch))return 8;
+                auto *picker=findUi("radialCustomPicker");
+                if(!picker||QLineF(radialPoint(0.,0.),wheelOrigin).length()>1.)return 8;
+                const auto huePoint=radialPoint(115.,170.);
+                const auto shadePoint=radialPoint(59.,75.);
+                const auto backPoint=radialPoint(207.,221.);
+                const auto hexPoint=radialPoint(180.,221.);
+                const auto applyPoint=radialPoint(153.,221.);
+                const auto saturationBeforeHue=picker->property("saturation").toDouble();
+                colorPress(huePoint);colorMove(shadePoint);colorRelease(shadePoint);
+                if(picker->property("saturation").toDouble()!=saturationBeforeHue||
+                   !checkValue("color",firstSwatch))return 8;
+                colorPress(shadePoint);colorRelease(shadePoint);
+                if(picker->property("saturation").toDouble()==saturationBeforeHue||
+                   !checkValue("color",firstSwatch)||!capture("qt-radial-color-draft"))return 8;
+                colorPress(backPoint);colorRelease(backPoint);
+                if(visible("radialCustomPicker")||!expandedPalette()||
+                   !checkValue("color",firstSwatch)||!chooseCustom())return 8;
+                colorPress(hexPoint);colorRelease(hexPoint);
+                auto *radialHex=findUi("radialPickerHex");
+                if(!visible("radialPickerHex")||!radialHex||
+                   !radialHex->setProperty("text","#248E74")||
+                   !invoke("radialPickerHex","accepted")||!checkValue("color",firstSwatch))return 8;
+                colorPress(applyPoint);colorRelease(applyPoint);
+                if(visible("radialQuickSettings")||!checkValue("color",QVariantList{36,142,116}))return 8;
+                if(!canvas->setParameter("phenix.ink.pen","color",colorBeforeArc)||
+                   !canvas->requestRadial(wheelOrigin))return 8;
+                settle();
+
+                // The segmented setting is visible in the home wedge,
+                // never a submenu. All states share one captured gesture.
+                const auto choiceBefore=value("snap_property");
+                auto *choiceWedge=findUi("radialChoiceWedge-snap_property");
+                if(!choiceWedge||!visible("radialChoiceIcon-0"))return 8;
+                QQmlExpression allStates(qmlContext(choiceWedge),choiceWedge,QStringLiteral(
+                    "segments.length>=2 && segments.length===options.length &&"
+                    " segments.every(s=>!!s.option.label && !!s.option.icon && s.start>sector.start && s.end<sector.end) &&"
+                    " bandInner>sector.inner && bandOuter<sector.outer"));
+                if(!allStates.evaluate().toBool()||allStates.hasError()||
+                   !capture("qt-radial-toggle-states"))return 8;
+                const auto bandStart=choiceWedge->property("bandStart").toDouble();
+                const auto step=choiceWedge->property("step").toDouble();
+                const auto bandRadius=(choiceWedge->property("bandInner").toDouble()+
+                                       choiceWedge->property("bandOuter").toDouble())/2.;
+                const int selected=choiceWedge->property("selectedIndex").toInt();
+                if(selected<0)return 8;
+                const int alternative=selected==0?1:0;
+                QQmlExpression alternativeValue(qmlContext(radialPopup),radialPopup,QStringLiteral(
+                    "sectors.find(entry=>entry.parameter.key==='snap_property').parameter.kind.choices[%1][1]").arg(alternative));
+                const auto expectedMode=alternativeValue.evaluate();
+                const auto committedPoint=radialPoint(bandStart+(selected+.5)*step,bandRadius);
+                const auto modeTarget=radialPoint(bandStart+(alternative+.5)*step,bandRadius);
+                colorPress(committedPoint);
+                colorMove(modeTarget);
+                if(choiceWedge->property("candidate").toInt()!=alternative||
+                   !checkValue("snap_property",choiceBefore))return 8;
+                colorRelease(radialPoint(0.,0.)); // Leaving the wedge cancels instead of changing another setting.
+                if(!checkValue("snap_property",choiceBefore))return 8;
+                colorPress(committedPoint);
+                colorMove(modeTarget);
+                colorRelease(modeTarget);
+                if(!checkValue("snap_property",expectedMode)||!visible("radialQuickSettings")||
+                   choiceWedge->property("selectedIndex").toInt()!=alternative||
+                   !invoke("radialQuickSettings","close")||
+                   !canvas->setParameter("phenix.ink.pen","snap_property",choiceBefore)||
+                   !canvas->requestRadial(wheelOrigin))return 8;
+                settle();
                 const auto groups=canvas->menu(canvas->tool()).value("radial").toMap().value("groups").toList();
                 qsizetype groupIndex=-1,pencilIndex=-1;QVariantList members;
                 for(qsizetype i=0;i<groups.size();++i){
