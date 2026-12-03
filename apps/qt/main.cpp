@@ -421,7 +421,8 @@ int main(int argc,char **argv) {
     const bool iconTest=args.contains("--icon-test");
     const bool paperTest=args.contains("--paper-test");
     const bool paletteTest=args.contains("--palette-test");
-    const bool shellTest=args.contains("--shell-test")||iconTest||paperTest||paletteTest;
+    const bool notebookTest=args.contains("--notebook-test");
+    const bool shellTest=args.contains("--shell-test")||iconTest||paperTest||paletteTest||notebookTest;
     const bool gallery=args.contains("--plugin-gallery");
     const int scenarioIndex=args.indexOf("--input-scenario");
     const bool scenario=scenarioIndex>=0 && scenarioIndex+1<args.size();
@@ -472,7 +473,7 @@ int main(int argc,char **argv) {
         if(!canvas){std::fprintf(stderr,"Canvas surface missing\n");return 2;}
         if(!canvas->smoke(dir.filePath("shell.canvas")))return 3;
         QCoreApplication::processEvents();
-        if(paperTest||!artifacts.isEmpty()){
+        if(paperTest||notebookTest||!artifacts.isEmpty()){
             if(!artifacts.isEmpty())QDir().mkpath(artifacts);
             if(auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first())){
                 // Capture actual shell states, not just the primitive renderer.
@@ -547,6 +548,160 @@ int main(int argc,char **argv) {
                        !checkIcon("allToolsButton","qt-hidpi-library-icon")||
                        !checkIcon("fingerDrawButton","qt-hidpi-touch-icon")||
                        !invoke("allToolsButton","clicked")||!capture("qt-hidpi-tool-library"))return 8;
+                    return 0;
+                }
+                if(notebookTest){
+                    constexpr auto pen="phenix.ink.pen";
+                    const auto file=QUrl::fromLocalFile(dir.filePath("mixed-pages.canvas"));
+                    auto check=[](bool ok,const char *what){
+                        std::fprintf(stderr,"Notebook %s: %s\n",what,ok?"PASS":"FAIL");return ok;
+                    };
+                    auto menu=[&](const char *name){return invoke("notebooksActionsButton","clicked")&&invoke(name,"clicked");};
+                    auto picker=[&]{return menu("notebookPagesButton")&&visible("notebookPagePicker");};
+                    auto select=[&](const char *id){return picker()&&invoke(id,"clicked");};
+                    auto page=[&](const char *id,double width,double height,int pattern,double x=32.){
+                        const auto catalog=canvas->notebookPages();
+                        if(catalog.value("active").toString()!=id)return false;
+                        for(const auto &item:catalog.value("pages").toList()){
+                            const auto row=item.toMap();
+                            if(row.value("id").toString()==id)return row.value("width_mm").toDouble()==width&&
+                                row.value("height_mm").toDouble()==height&&row.value("pattern").toInt()==pattern&&
+                                row.value("x").toDouble()==x;
+                        }
+                        return false;
+                    };
+                    auto paper=[&](int pattern,int spacing){
+                        if(!menu("paperSettingsButton"))return false;
+                        auto *type=findUi("paperPattern");auto *x=findUi("paperX");
+                        return type&&x&&type->setProperty("currentIndex",pattern)&&x->setProperty("value",spacing)&&invoke("applyPaperSettings","clicked");
+                    };
+                    auto size=[&](const char *button,int index,int orientation){
+                        if(!picker()||!invoke(button,"clicked"))return false;
+                        auto *model=findUi("notebookSheetSize"),*direction=findUi("notebookSheetOrientation");
+                        return model&&direction&&model->setProperty("currentIndex",index)&&direction->setProperty("currentIndex",orientation)&&invoke("applyNotebookSheetSize","clicked");
+                    };
+                    auto view=[]{
+                        return canvas_detail::object(canvas_scene("phenix.ink.pen")).value("view").toObject();
+                    };
+                    auto count=[]{
+                        int n=0;
+                        for(const auto &group:canvas_detail::object(canvas_scene("phenix.ink.pen")).value("groups").toArray()){
+                            const auto id=group.toObject().value("object");
+                            if(!id.isUndefined()&&!id.isNull())++n;
+                        }
+                        return n;
+                    };
+                    auto stroke=[&](QPointF start,QPointF end){
+                        static ulong time=2000;
+                        auto event=[&](QEvent::Type type,QPointF p,Qt::MouseButton button,Qt::MouseButtons buttons){
+                            time+=32;
+                            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                              window,time,p,QPointF(window->mapToGlobal(p.toPoint())),buttons,button,type,Qt::NoModifier);
+                        };
+                        event(QEvent::MouseButtonPress,start,Qt::LeftButton,Qt::LeftButton);
+                        event(QEvent::MouseMove,end,Qt::NoButton,Qt::LeftButton);
+                        event(QEvent::MouseButtonRelease,end,Qt::LeftButton,Qt::NoButton);
+                    };
+                    auto saveShot=[&](const char *name){return artifacts.isEmpty()||capture(name);};
+                    // A page's layout and palette are persisted separately.
+                    // Exercise the color API with real shell layout changes
+                    // and inspect the committed rendering, not just labels.
+                    auto linkedPaint=QJsonDocument::fromJson(R"json({
+                      "presets":{
+                        "Day":{"Ink":{"label":"Ink","rgb":[27,49,90]},"Paper":{"label":"Paper","rgb":[241,226,189]}},
+                        "Night":{"Ink":{"label":"Ink","rgb":[28,96,43]},"Paper":{"label":"Paper","rgb":[205,225,215]}}},
+                      "active":"Day","paper":{"slot":"Paper","fallback":[241,226,189]}
+                    })json").object();
+                    const auto fixedPaint=QJsonDocument::fromJson(R"json({
+                      "presets":{},"active":null,"paper":{"slot":null,"fallback":[213,235,250]}
+                    })json").object();
+                    auto paperRgb=[&](const QJsonObject &expected,const QJsonArray &rgb){
+                        const auto state=QJsonDocument::fromVariant(canvas->documentPaint()).object();
+                        return state.value("catalog").toObject()==expected&&state.value("paper_rgb").toArray()==rgb;
+                    };
+                    auto inkRgb=[&](const QJsonArray &rgb){
+                        for(const auto &entry:canvas_detail::object(canvas_scene(pen)).value("groups").toArray()){
+                            const auto group=entry.toObject();
+                            if(group.value("object").isNull()||group.value("object").isUndefined())continue;
+                            for(const auto &item:group.value("paths").toArray()){
+                                const auto path=item.toObject();
+                                if(path.value("color").toArray()==rgb||path.value("stroke").toObject().value("color").toArray()==rgb)
+                                    return true;
+                            }
+                        }
+                        return false;
+                    };
+                    if(!check(canvas->open(file)&&size("editNotebookPageButton",5,0)&&
+                              canvas->setDocumentPaint(linkedPaint.toVariantMap())&&paper(1,32)&&page("1",210,297,1)&&
+                              paperRgb(linkedPaint,{241,226,189}),"create A4 ruled without replacing linked paper"))return 8;
+                    canvas->setTool(pen);
+                    if(!canvas->selectNamedBrushColor(pen,"Ink"))return 8;
+                    const auto a4View=view();
+                    const auto a4=canvas_detail::viewTransform(a4View);
+                    stroke(a4.map(QPointF(200,180)),a4.map(QPointF(950,180)));
+                    if(!check(count()==1&&inkRgb({27,49,90}),"linked ink starts inside and crosses the edge"))return 8;
+                    const auto outside=a4.map(QPointF(835,180)).toPoint();
+                    const auto inside=a4.map(QPointF(700,180)).toPoint();
+                    stroke(outside,QPointF(outside)+QPointF(20,30));
+                    if(!check(count()==1,"reject a press outside the sheet"))return 8;
+                    settle();
+                    const auto frame=window->grabWindow();
+                    const auto dpr=frame.devicePixelRatio();
+                    if(!check(frame.rect().contains(outside*dpr)&&frame.rect().contains(inside*dpr)&&
+                            frame.pixelColor(outside*dpr)==QColor("#666b75")&&
+                            qGray(frame.pixel(inside*dpr))<120,"clip crossing ink on screen")||
+                        !saveShot("qt-notebook-a4"))return 8;
+                    // Rotate and zoom around the same on-sheet anchor, then
+                    // sample opposite sides along the same retained stroke.
+                    const auto anchor=QPointF(700,180);
+                    auto rotated=a4View;
+                    rotated["scale"]=a4View.value("scale").toDouble()*1.12;
+                    rotated["rotation"]=.32;
+                    const auto origin=a4.map(anchor)-canvas_detail::viewTransform(rotated).map(anchor)+
+                        canvas_detail::viewTransform(rotated).map(QPointF());
+                    rotated["offset"]=QJsonObject{{"x",origin.x()},{"y",origin.y()}};
+                    auto setView=[&](const QJsonObject &data){
+                        if(!canvas_view(QJsonDocument(data).toJson(QJsonDocument::Compact).constData()))return false;
+                        canvas->setTool("phenix.navigation.pan");canvas->setTool(pen);settle();return true;
+                    };
+                    if(!setView(rotated))return 8;
+                    const auto posed=canvas_detail::viewTransform(rotated);
+                    const auto turned=window->grabWindow();
+                    const auto turnInside=posed.map(QPointF(700,180)).toPoint()*turned.devicePixelRatio();
+                    const auto turnOutside=posed.map(QPointF(835,180)).toPoint()*turned.devicePixelRatio();
+                    if(!check(turned.rect().contains(turnInside)&&turned.rect().contains(turnOutside)&&
+                        qGray(turned.pixel(turnInside))<120&&turned.pixelColor(turnOutside)==QColor("#666b75"),"clip paper and crossing ink under zoom and rotation")||
+                        !saveShot("qt-notebook-a4-rotated"))return 8;
+                    canvas->setTool("phenix.navigation.pan");
+                    stroke(turnOutside,turnOutside+QPoint(42,35));
+                    if(!check(view()!=rotated&&count()==1,"allow navigation starting beyond paper")||!setView(a4View))return 8;
+                    if(!check(size("addNotebookPageButton",0,0)&&paper(4,24)&&page("2",0,0,4,24)&&count()==0,"append isolated infinite dots page"))return 8;
+                    canvas->undo();
+                    if(!check(count()==0,"must not undo previous-page ink"))return 8;
+                    if(!canvas->setDocumentPaint(fixedPaint.toVariantMap())||!paper(4,24)||
+                       !canvas->setParameter(pen,"color",QVariantList{103,35,20}))return 8;
+                    stroke({380,365},{640,365});
+                    if(!check(count()==1&&inkRgb({103,35,20})&&paperRgb(fixedPaint,{213,235,250}),"store literal ink and fixed paper on infinite page")||
+                       !saveShot("qt-notebook-infinite"))return 8;
+                    if(!check(size("addNotebookPageButton",3,1)&&paper(2,40)&&page("3",594,420,2,40)&&count()==0,"append A2 landscape rectangular grid"))return 8;
+                    const auto a2View=view();
+                    const auto sheet=canvas_detail::viewTransform(a2View);
+                    stroke(sheet.map(QPointF(500,400)),sheet.map(QPointF(900,440)));
+                    if(!check(count()==1,"paint distinct ink on A2")||!saveShot("qt-notebook-a2"))return 8;
+                    if(!check(select("notebookPage-1")&&page("1",210,297,1)&&view()==a4View&&count()==1,"return to A4 with its ink, pattern and view"))return 8;
+                    canvas->undo();
+                    if(!check(count()==1,"page switch clears old history rather than leaking another page’s commands"))return 8;
+                    linkedPaint["active"]="Night";
+                    if(!check(canvas->setDocumentPaint(linkedPaint.toVariantMap())&&page("1",210,297,1)&&
+                        paperRgb(linkedPaint,{205,225,215})&&inkRgb({28,96,43}),"palette switch recolors only the linked finite page"))return 8;
+                    if(!check(select("notebookPage-2")&&page("2",0,0,4,24)&&count()==1&&
+                        paperRgb(fixedPaint,{213,235,250})&&inkRgb({103,35,20}),"other page retains its own layout and literal colors"))return 8;
+                    if(!check(select("notebookPage-3")&&canvas->save()&&canvas->open(file)&&page("3",594,420,2,40)&&view()==a2View&&count()==1,"reopen restores A2 active page and its local view"))return 8;
+                    if(!check(select("notebookPage-2")&&page("2",0,0,4,24)&&count()==1&&
+                        paperRgb(fixedPaint,{213,235,250})&&inkRgb({103,35,20}),"reopen restores infinite page layout and literal colors"))return 8;
+                    if(!check(select("notebookPage-1")&&page("1",210,297,1)&&count()==1&&
+                        paperRgb(linkedPaint,{205,225,215})&&inkRgb({28,96,43}),"reopen restores finite page layout, links and fallbacks")||
+                        !picker()||!saveShot("qt-notebook-pages"))return 8;
                     return 0;
                 }
                 if(paletteTest){
@@ -688,7 +843,7 @@ int main(int argc,char **argv) {
                             {1,"ruled"},{2,"rectangular"},{3,"hexagonal"},{4,"dots"}}) {
                         if(index!=1&&!openPaper())return 8;
                         if(!pattern->setProperty("currentIndex",index)||!invoke("applyPaperSettings","clicked"))return 8;
-                        const auto style=QJsonDocument::fromJson(canvas->uiPreference("paperStyle",QString()).toString().toUtf8()).object();
+                        const auto style=QJsonObject::fromVariantMap(canvas->pagePaperStyle());
                         if(style.value("pattern").toInt()!=index)return 8;
                         // The generic tool controls consume this descriptor.
                         // It must offer only modes supported by the selected paper.
@@ -1161,9 +1316,9 @@ int main(int argc,char **argv) {
                 QQmlExpression evenHome(qmlContext(radialPopup),radialPopup,QStringLiteral(
                     "(() => {"
                     "const close=(a,b)=>Math.abs(a-b)<.001;"
-                    "return sectors.length===4 && !!paletteParent && close(quickStep,72) &&"
+                    "return sectors.length===5 && !!paletteParent && close(quickStep,60) &&"
                     " sectors.every((s,i)=>close(s.start,i*quickStep)&&close(s.end,(i+1)*quickStep)) &&"
-                    " close(paletteParent.start,sectors[3].end)&&close(paletteParent.end,360)&&"
+                    " close(paletteParent.start,sectors[4].end)&&close(paletteParent.end,360)&&"
                     " close(paletteParent.end-paletteParent.start,quickStep);"
                     "})()"));
                 if(!evenHome.evaluate().toBool()||evenHome.hasError()){
@@ -1181,6 +1336,70 @@ int main(int argc,char **argv) {
                     std::fprintf(stderr,"Radial value or latched-sector isolation failed\n");return 8;
                 }
                 if(!capture("qt-radial-adjusted"))return 8;
+                // Each grip uses the same scale, but retains its independent
+                // pointer identity even when both share one pressure value.
+                auto evalRadial=[&](const QString &code){
+                    QQmlExpression expression(qmlContext(radialPopup),radialPopup,code);
+                    return expression.evaluate();
+                };
+                const auto rangeIndex=evalRadial(QStringLiteral(
+                    "sectors.findIndex(s=>s.parameter.key==='pressure_range')")).toInt();
+                if(rangeIndex<0||radialPopup->property("page").toInt()!=0)return 8;
+                const auto rangeLabelWidth=evalRadial(QStringLiteral(
+                    "sectorTextBox(sectors[%1].start,sectors[%1].end,10,rangeEnd+8,outerRadius).halfWidth"
+                ).arg(rangeIndex)).toDouble();
+                if(rangeLabelWidth<20.){
+                    std::fprintf(stderr,"Radial pressure labels do not fit\n");return 8;
+                }
+                const auto rangeAngle=quickStep*(rangeIndex+.5);
+                const auto rangeStart=radialPopup->property("rangeStart").toDouble();
+                const auto rangeEnd=radialPopup->property("rangeEnd").toDouble();
+                auto rangePoint=[&](int thumb){
+                    const auto point=evalRadial(QStringLiteral("rangeHandle(sectors[%1],%2)").arg(rangeIndex).arg(thumb)).toPointF();
+                    return radialInput->mapToScene((point+QPointF(designCenter,designCenter))*radialScale);
+                };
+                auto moveRange=[&](int thumb,double from,double to){
+                    const auto start=rangePoint(thumb);
+                    const auto at=radialPoint(rangeAngle,rangeStart);
+                    const auto end=start+(radialPoint(rangeAngle,rangeEnd)-at)*(to-from);
+                    event(QEvent::MouseButtonPress,start,Qt::LeftButton,Qt::LeftButton);
+                    if(radialPopup->property("activeThumb").toInt()!=thumb)return false;
+                    event(QEvent::MouseMove,end,Qt::NoButton,Qt::LeftButton);
+                    event(QEvent::MouseMove,end,Qt::NoButton,Qt::LeftButton);
+                    event(QEvent::MouseButtonRelease,end,Qt::LeftButton,Qt::NoButton);
+                    settle();
+                    return true;
+                };
+                auto hasRange=[&](double lo,double hi){
+                    const auto pair=value("pressure_range").toList();
+                    return pair.size()==2&&std::abs(pair[0].toDouble()-lo)<.015&&std::abs(pair[1].toDouble()-hi)<.015;
+                };
+                auto *rangePreview=findUi("radialLiveStroke");
+                const auto initialRangePreview=rangePreview?rangePreview->property("rendered").toString():QString();
+                QObject rangeObservation;
+                int rangeWrites=0;
+                QObject::connect(canvas,&CanvasItem::toolSettingsChanged,&rangeObservation,[&]{++rangeWrites;});
+                if(!hasRange(0.,1.)||!moveRange(0,0.,.25)||!hasRange(.25,1.)||
+                   !moveRange(1,1.,.75)||!hasRange(.25,.75)||rangeWrites!=2||
+                   !moveRange(0,.25,.95)||!hasRange(.75,.75)||rangeWrites!=3||
+                   QLineF(rangePoint(0),rangePoint(1)).length()<8.||
+                   !moveRange(1,.75,.9)||!hasRange(.75,.9)||rangeWrites!=4||
+                   !moveRange(1,.9,.4)||!hasRange(.75,.75)||rangeWrites!=5||
+                   !moveRange(0,.75,.2)||!hasRange(.2,.75)||rangeWrites!=6||
+                   !visible("radialQuickSettings")||radialPopup->property("page").toInt()!=0||
+                   value("opacity")!=beforeRadialOpacity||
+                   !rangePreview||initialRangePreview.isEmpty()||
+                   rangePreview->property("rendered").toString()==initialRangePreview||
+                   !capture("qt-radial-pressure-range")){
+                    std::fprintf(stderr,"Ordered radial pressure range gesture, preview or deduplication failed (writes %d)\n",rangeWrites);
+                    return 8;
+                }
+                std::fprintf(stderr,"Ordered radial pressure range and equal-handle separation: PASS\n");
+                if(!moveRange(0,.2,-.01)||!moveRange(1,.75,1.01)||!hasRange(0.,1.))return 8;
+                const auto markerSectors=canvas->menu("phenix.ink.highlighter").value("radial").toMap().value("sectors").toList();
+                if(std::any_of(markerSectors.begin(),markerSectors.end(),[](const QVariant &entry){
+                    return entry.toMap().value("parameter").toMap().value("key")=="pressure_range";
+                }))return 8;
                 QQmlExpression snapPolicy(qmlContext(window),window,QStringLiteral(
                     "(() => {"
                     "const fixed={kind:{min:0,max:10,choices:[3,7,5]}};"

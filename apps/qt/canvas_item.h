@@ -232,6 +232,8 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(QString rendererVersion READ rendererVersion CONSTANT)
     Q_PROPERTY(bool diagnosticRecording READ diagnosticRecording NOTIFY diagnosticChanged)
     Q_PROPERTY(bool diagnosticAvailable READ diagnosticAvailable NOTIFY diagnosticChanged)
+    Q_PROPERTY(QVariantMap notebookPages READ notebookPages NOTIFY notebookPagesChanged)
+    Q_PROPERTY(QVariantMap pagePaperStyle READ pagePaperStyle NOTIFY notebookPagesChanged)
 public:
     explicit CanvasItem(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {
         setAcceptedMouseButtons(Qt::LeftButton|Qt::MiddleButton|Qt::RightButton|Qt::BackButton|Qt::ForwardButton);
@@ -314,7 +316,8 @@ public:
         m_diagnosticClock.start();
         m_diagnosticMetadata=QJsonObject{{"platform",QGuiApplication::platformName()},{"renderer",rendererVersion()},
             {"backend",m_hybrid?"gpu":"cpu"},{"qt",QString::fromLatin1(qVersion())},{"width",width()},{"height",height()},
-            {"dpr",window()?window()->devicePixelRatio():1.},{"tool",m_tool},{"finger_draw",m_fingerDraw},{"rotation_enabled",m_rotationEnabled},{"bindings",m_profile}};
+            {"dpr",window()?window()->devicePixelRatio():1.},{"tool",m_tool},{"finger_draw",m_fingerDraw},{"rotation_enabled",m_rotationEnabled},{"bindings",m_profile},
+            {"sheet",QJsonArray{m_sheet.width(),m_sheet.height()}},{"paper_fallback",m_paper.color.name(QColor::HexRgb)}};
         m_diagnosticRecording=true;
         const auto generation=++m_diagnosticGeneration;
         // A queued notification is observed on the GUI thread. It is not
@@ -392,8 +395,6 @@ public:
         if(m_open && !save()) return false;
         const auto path=QFileInfo(url.toLocalFile()).absoluteFilePath();
         if (!canvas_open(path.toUtf8().constData())) return fail("Could not open notebook");
-        if(!canvas_set_paper_grid(uint32_t(m_paper.pattern),m_paper.x,m_paper.y))
-            return fail("Could not configure paper grid");
         // Compact analytic contacts are shared by both native backends.
         if(!canvas_contact_rendering(true))return fail("Could not configure renderer");
         qInfo("Canvas contact renderer: %s",m_hybrid?"GPU":"CPU");
@@ -403,15 +404,9 @@ public:
         cancelParameterPreviews();m_parameterPreviews.clear();
         // View state is a local presentation preference, not a document
         // edit or an undo entry. Separate notebooks retain separate views.
-        m_viewPreference="notebookView/"+QString::fromLatin1(QCryptographicHash::hash(QDir::cleanPath(path).toUtf8(),QCryptographicHash::Sha256).toHex());
-        const auto savedView=QJsonDocument::fromJson(QSettings().value(m_viewPreference).toByteArray());
-        if(savedView.isObject()){
-            const auto view=savedView.object();
-            const auto offset=view.value("offset").toObject();
-            const double scale=view.value("scale").toDouble();
-            if(offset.value("x").isDouble()&&offset.value("y").isDouble()&&std::isfinite(scale)&&scale>0)
-                canvas_view(savedView.toJson(QJsonDocument::Compact).constData());
-        }
+        m_notebookViewKey="notebookView/"+QString::fromLatin1(QCryptographicHash::hash(QDir::cleanPath(path).toUtf8(),QCryptographicHash::Sha256).toHex());
+        refreshPages();
+        restorePageView();
         canvas_input_precision(m_precision);
         // Explicit reference tools own construction intent. Start each
         // editor in normal interaction mode; no persisted global toggle.
@@ -437,13 +432,7 @@ public:
             }
             emit toolChanged();
         }
-        m_groups.clear();m_preparedGroups.clear();
-        m_cache = {};
-        m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
-        m_cachedCount = 0;
-        m_order = {};m_sceneBounds.reset();m_sceneSlots.clear();
-        m_liveIds = {};
-        m_images.clear();
+        resetPageScene();
         reload(true);
         emit toolSettingsChanged();
         return save();
@@ -456,14 +445,7 @@ public:
     Q_INVOKABLE bool save() {
         if(m_nativeReplay)return true;
         if (!m_open || !canvas_save()) return fail("Save failed");
-        if(!m_viewPreference.isEmpty()&&!m_view.isEmpty()){
-            QSettings preferences;
-            const auto encoded=json(m_view);
-            if(preferences.value(m_viewPreference).toByteArray()!=encoded){
-                preferences.setValue(m_viewPreference,encoded);
-                preferences.sync();
-            }
-        }
+        savePageView();
         m_save.stop();
         return true;
     }
@@ -591,18 +573,36 @@ public:
         Q_UNUSED(right);
 #endif
     }
-    Q_INVOKABLE void setPaperStyle(const QVariantMap &values) {
+    QVariantMap notebookPages()const{return m_pages;}
+    QVariantMap pagePaperStyle()const{return {
+        {"pattern",int(m_paper.pattern)},{"x",m_paper.x},{"y",m_paper.y},
+        {"customColor",m_paper.color!=QColor("#faf9f4")},{"color",m_paper.color.name()}
+    };}
+    Q_INVOKABLE bool selectNotebookPage(const QString &id){
+        if(id==m_pages.value("active").toString())return true;
+        return changeNotebookPage({{"action","switch"},{"id",id}});
+    }
+    Q_INVOKABLE bool addNotebookPage(QVariantMap options){
+        options["action"]="append";return changeNotebookPage(options);
+    }
+    Q_INVOKABLE bool setNotebookPageSize(QVariantMap options){
+        options["action"]="layout";
+        const bool wasInfinite=m_sheet.isEmpty();
+        if(!applyPageAction(options))return false;
+        refreshPages();
+        if(wasInfinite&&!m_sheet.isEmpty())fitPageView();
+        reload();repaintDocumentPaint();m_save.start();return true;
+    }
+    Q_INVOKABLE bool setPaperStyle(const QVariantMap &values){
         const auto next=canvas_paper::Style::fromPreferences(values);
-        if(next==m_paper)return;
+        if(next==m_paper)return true;
         const bool changedGrid=next.pattern!=m_paper.pattern||next.x!=m_paper.x||next.y!=m_paper.y;
-        if(m_open&&changedGrid&&!canvas_set_paper_grid(uint32_t(next.pattern),next.x,next.y)) {
-            fail("Could not configure paper grid");
-            return;
-        }
+        if(m_open&&changedGrid&&!applyPageAction({{"action","layout"},{"pattern",int(next.pattern)},{"x",next.x},{"y",next.y}}))return false;
         m_paper=next;
-        setFillColor(effectivePaper().color);
-        if(m_open&&changedGrid){m_hover={};emit toolSettingsChanged();}
-        update();
+        syncPaperFill();
+        if(m_open&&changedGrid){m_hover={};refreshPages();emit toolSettingsChanged();}
+        else emit notebookPagesChanged();
+        repaintDocumentPaint();return true;
     }
     QVariantMap documentPaint() const {return m_documentPaint;}
     Q_INVOKABLE bool setDocumentPaint(const QVariantMap &catalog){
@@ -1061,6 +1061,14 @@ public:
             const auto command=v.toObject().value("command").toObject();
             if(command.value("kind").toString()=="action")return fail("Native action replay is not yet supported");
         }
+        const auto sheet=meta.value("sheet").toArray();
+        const double paperWidth=sheet.size()==2?sheet.at(0).toDouble(-1.):-1.,
+                     paperHeight=sheet.size()==2?sheet.at(1).toDouble(-1.):-1.;
+        if(meta.contains("sheet")&&(sheet.size()!=2||
+            !std::isfinite(paperWidth)||!std::isfinite(paperHeight)||
+            !((paperWidth==0.&&paperHeight==0.)||(paperWidth>0.&&paperHeight>0.&&
+                paperWidth<=10000.*UnitsPerMillimetre&&paperHeight<=10000.*UnitsPerMillimetre))))
+            return fail("Invalid recorded page size");
         if(!canvas_diagnostic_native_start(CANVAS_BUILD_REVISION,bytes.constData(),scratch.toUtf8().constData()))
             return fail(nativeGestureError("Native replay initialization","failed"));
         m_nativeReplay=true;m_open=true;
@@ -1079,8 +1087,11 @@ public:
         if(grid.size()==3)m_paper=canvas_paper::Style::fromPreferences({
             {"pattern",grid[0].toInt()},{"x",grid[1].toDouble()},{"y",grid[2].toDouble()}
         });
+        m_sheet=sheet.size()==2?QRectF(0.,0.,paperWidth,paperHeight):QRectF();
+        const QColor fallback(meta.value("paper_fallback").toString());
+        if(fallback.isValid()&&fallback.alpha()==255)m_paper.color=fallback;
         refreshDocumentPaint();
-        setFillColor(effectivePaper().color);
+        syncPaperFill();
         reload(true);
         // Keep scoped synthetic devices alive across the entire replay.
         std::map<int,std::unique_ptr<QPointingDevice>> devices;
@@ -3614,6 +3625,12 @@ public:
         p->setRenderHint(QPainter::SmoothPixmapTransform);
         const auto previewView = m_preview.value("view").toObject();
         const auto view=viewTransform(previewView.isEmpty() ? m_view : previewView);
+        if(!m_sheet.isEmpty()){
+            QPainterPath sheet;sheet.addPolygon(view.map(QPolygonF(m_sheet)));sheet.closeSubpath();
+            p->fillRect(boundingRect(),pageDeskColor());
+            p->setClipPath(sheet,Qt::IntersectClip);
+            p->fillPath(sheet,effectivePaper().color);
+        }
         if(m_paper.pattern!=canvas_paper::Pattern::Plain && !m_hybrid)
             canvas_paper::paint(p,effectivePaper(),view,boundingRect());
         p->setWorldTransform(view, true);
@@ -3684,6 +3701,7 @@ signals:
     void interactionChanged();
     void toolSettingsChanged();
     void documentPaintChanged();
+    void notebookPagesChanged();
     void parameterPreviewsReady(const QVariantList &results,bool valid);
     void errorChanged();
     void diagnosticChanged();
@@ -3837,10 +3855,11 @@ protected:
             const auto tool=route.value("tool").toString(m_tool);
             m_holdOrigin=points.first();m_holdMoved=false;
             m_hold.start();
-            if(fingerGesture(tool,points.first())){
+            if(fingerGesture(tool,points.first())&&pageAcceptsInput(points.first(),tool)){
                 m_touchDrawing=true;
                 begin(pointerSample(points.first(),1,timestamp),tool,route.value("hold_input").toObject());
-                return;
+                if(m_drawing)return;
+                m_touchDrawing=false;
             }
         }
         if(points.isEmpty()||points.size()>2){m_navigating=false;m_navCount=0;return;}
@@ -4043,6 +4062,8 @@ protected:
                 if(!tipUp||s.pressure>0.)append(s);
                 if(tipUp)finish();
             }
+        } else if (m_tablet && e->type()==QEvent::TabletRelease) {
+            m_tablet=false;m_input.pen(e,native);routeInput();
         } else if (e->type() == QEvent::TabletMove && !m_drawing && !m_navigating) { inputPrecision(1.); m_input.pen(e,native); hover(pos,routeInput().value("tool").toString(m_tool),&s); }
         else return false;
         e->accept();
@@ -4107,6 +4128,83 @@ private:
         if(m_diagnosticRecording)diagnosticEvent("error",{{"message",message.left(512)}});
         m_error = message; emit errorChanged(); return false;
     }
+    void resetPageScene(){
+        ++m_pageEpoch;
+        m_zoomSettle.stop();m_prefetchIdle.stop();
+        m_rasterInteractive=false;m_zoomPreview=false;m_prefetchRequested=false;m_prefetchDelta={};
+        m_groups.clear();m_preparedGroups.clear();
+        m_cache = {};
+        m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
+        m_cachedCount = 0;
+        m_order = {};m_sceneBounds.reset();m_sceneSlots.clear();
+        m_liveIds = {};
+        m_images.clear();
+    }
+    static constexpr double UnitsPerMillimetre=96./25.4;
+    static QColor pageDeskColor(){return QColor("#666b75");}
+    void syncPaperFill(){setFillColor(m_sheet.isEmpty()?effectivePaper().color:pageDeskColor());}
+    void refreshPages(){
+        m_pages=object(canvas_notebook_pages()).toVariantMap();
+        const auto pages=m_pages.value("pages").toList();
+        const auto id=m_pages.value("active").toString();
+        m_sheet={};
+        for(const auto &entry:pages){
+            const auto page=entry.toMap();
+            if(page.value("id").toString()!=id)continue;
+            const double w=page.value("width_mm").toDouble(),h=page.value("height_mm").toDouble();
+            if(w>0.&&h>0.)m_sheet=QRectF(0.,0.,w*UnitsPerMillimetre,h*UnitsPerMillimetre);
+            m_paper.pattern=canvas_paper::Pattern(page.value("pattern").toInt());
+            m_paper.x=page.value("x").toDouble();
+            m_paper.y=page.value("y").toDouble();
+            break;
+        }
+        syncPaperFill();
+        emit notebookPagesChanged();
+    }
+    void savePageView(){
+        if(!m_viewPreference.isEmpty()&&!m_view.isEmpty()){
+            QSettings preferences;
+            const auto encoded=json(m_view);
+            if(preferences.value(m_viewPreference).toByteArray()!=encoded){
+                preferences.setValue(m_viewPreference,encoded);
+                preferences.sync();
+            }
+        }
+    }
+    void restorePageView(){
+        const auto id=m_pages.value("active").toString();
+        m_viewPreference=m_notebookViewKey+"/page-"+id;
+        QSettings preferences;
+        const auto raw=preferences.value(m_viewPreference,id=="1"?preferences.value(m_notebookViewKey):QVariant()).toByteArray();
+        if(!raw.isEmpty()&&canvas_view(raw.constData()))return;
+        fitPageView();
+    }
+    void fitPageView(){
+        if(m_sheet.isEmpty())return;
+        const double scale=std::clamp(std::min(std::max(width()-112.,1.)/m_sheet.width(),
+                                              std::max(height()-80.,1.)/m_sheet.height()),.01,1.);
+        const auto offset=QPointF((width()-m_sheet.width()*scale)/2.,(height()-m_sheet.height()*scale)/2.);
+        canvas_view(json(QJsonObject{{"offset",QJsonObject{{"x",offset.x()},{"y",offset.y()}}},{"scale",scale}}).constData());
+    }
+    bool applyPageAction(const QVariantMap &options){
+        cancel();
+        if(!canvas_notebook_page_action(payload(options).constData()))return fail(nativeGestureError("Could not change notebook page","Invalid page operation"));
+        return true;
+    }
+    bool changeNotebookPage(const QVariantMap &options){
+        if(!m_open || m_navigating)return false;
+        if(!applyPageAction(options))return false;
+        savePageView();
+        m_save.stop();
+        m_input.reset();m_navCount=0;
+        m_touchContacts=false;m_touchBlocked=false;
+        cancelParameterPreviews();m_parameterPreviews.clear();
+        m_precision=1.;canvas_input_precision(m_precision);
+        refreshPages();restorePageView();refreshDocumentPaint();
+        resetPageScene();reload(true);repaintDocumentPaint();
+        emit toolSettingsChanged();
+        return true;
+    }
     canvas_paper::Style effectivePaper() const {
         auto style=m_paper;
         if(m_documentPaper.isValid())style.color=m_documentPaper;
@@ -4125,7 +4223,7 @@ private:
         const auto rgb=data.value("paper_rgb").toArray();
         m_documentPaper=rgb.size()==3?QColor(rgb[0].toInt(),rgb[1].toInt(),rgb[2].toInt()):QColor();
         m_documentPaint=next;
-        setFillColor(effectivePaper().color);
+        syncPaperFill();
         update();
         emit documentPaintChanged();
         return true;
@@ -4303,10 +4401,17 @@ private:
         m_hover = {};
         update();
     }
+    bool pageAcceptsInput(QPointF point,const QString &tool)const{
+        if(m_sheet.isEmpty()||tool=="phenix.navigation.pan"||tool=="phenix.navigation.zoom")return true;
+        bool ok=false;
+        const auto inverse=viewTransform(m_view).inverted(&ok);
+        return ok&&m_sheet.contains(inverse.map(point));
+    }
     void begin(const QJsonObject &s,const QString &resolved={}){begin(typedSample(s),resolved);}
     void begin(const CanvasPointerSample &s,const QString &resolved={},const QJsonObject &invocation={}){
         const auto tool=isGesture(resolved)?resolved:m_tool;
         if (tool.isEmpty()) return;
+        if(!pageAcceptsInput(QPointF(s.x,s.y),tool))return;
         const auto wire=invocation.isEmpty()?QByteArray("null"):json(invocation);
         if(!canvas_gesture_invocation(tool.toUtf8().constData(),wire.constData())){
             fail("Invalid gesture invocation");return;
@@ -5670,6 +5775,16 @@ private:
         RasterTexture texture;
     };
     struct HybridRoot : QSGClipNode {
+        HybridRoot(){
+            appendChildNode(desk);
+            appendChildNode(sheet);
+            sheet->setGeometry(new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(),4));
+            sheet->geometry()->setDrawingMode(QSGGeometry::DrawTriangleStrip);
+            sheet->setFlag(QSGNode::OwnsGeometry,true);
+        }
+        QSGSimpleRectNode *desk=new QSGSimpleRectNode;
+        QSGClipNode *sheet=new QSGClipNode;
+        quint64 pageEpoch=0;
         QHash<QString,QSGNode*> nodes;
         // Charge estimated RGBA storage; native driver allocation and
         // currently visible pinned resources can exceed this LRU budget.
@@ -5682,7 +5797,13 @@ private:
         CoverageUnionCache coverageUnions;
     };
     QSGNode *updateHybridScene(QSGNode *old){
-        auto *root=old?static_cast<HybridRoot*>(old):new HybridRoot;
+        auto *root=static_cast<HybridRoot*>(old);
+        if(!root||root->pageEpoch!=m_pageEpoch){
+            delete root;
+            root=new HybridRoot;
+            root->pageEpoch=m_pageEpoch;
+        }
+        auto *sheet=root->sheet;
         root->setIsRectangular(true);root->setClipRect(boundingRect());
         if(!window()||width()<=0.||height()<=0.)return root;
         auto previous=std::exchange(root->nodes,{});
@@ -5693,11 +5814,11 @@ private:
             QSGNode *node=previous.take(key);
             if(!node)node=create();
             if(!node)return node;
-            auto *expected=last?last->nextSibling():root->firstChild();
+            auto *expected=last?last->nextSibling():sheet->firstChild();
             if(node!=expected){
-                if(node->parent()==root)root->removeChildNode(node);
-                if(expected)root->insertChildNodeBefore(node,expected);
-                else root->appendChildNode(node);
+                if(node->parent()==sheet)sheet->removeChildNode(node);
+                if(expected)sheet->insertChildNodeBefore(node,expected);
+                else sheet->appendChildNode(node);
             }
             last=node;
             root->nodes.insert(key,node);
@@ -5705,6 +5826,19 @@ private:
         };
         const auto previewView=m_preview.value("view").toObject();
         const auto view=viewTransform(previewView.isEmpty()?m_view:previewView);
+        root->desk->setRect(m_sheet.isEmpty()?QRectF():boundingRect());
+        root->desk->setColor(pageDeskColor());
+        sheet->setIsRectangular(m_sheet.isEmpty());
+        sheet->setClipRect(boundingRect());
+        if(!m_sheet.isEmpty()){
+            auto *vertices=sheet->geometry()->vertexDataAsPoint2D();
+            const QPointF corners[]={m_sheet.topLeft(),m_sheet.bottomLeft(),m_sheet.topRight(),m_sheet.bottomRight()};
+            for(int i=0;i<4;++i){
+                const auto pt=view.map(corners[i]);
+                vertices[i].set(float(pt.x()),float(pt.y()));
+            }
+            sheet->markDirty(QSGNode::DirtyGeometry);
+        }
         const double dpr=window()->devicePixelRatio();
         const QSize pixels(qCeil(width()*dpr),qCeil(height()*dpr));
         const auto viewKey=QString::fromUtf8(json(previewView.isEmpty()?m_view:previewView))+"/"+QString::number(pixels.width())+"x"+QString::number(pixels.height());
@@ -5719,7 +5853,7 @@ private:
             return b;
         };
         auto *paper=static_cast<QSGSimpleRectNode*>(retain("paper",[&]{return new QSGSimpleRectNode;}));
-        paper->setRect(boundingRect());paper->setColor(fillColor());
+        paper->setRect(boundingRect());paper->setColor(effectivePaper().color);
         if(m_paper.pattern!=canvas_paper::Pattern::Plain) {
             auto *marks=static_cast<canvas_paper::SceneMarks*>(retain("paper-marks",[]{return new canvas_paper::SceneMarks;}));
             marks->sync(effectivePaper(),view,boundingRect());
@@ -6221,7 +6355,7 @@ private:
             run.push_back([this](QPainter *p){for(const auto &g:m_hover.value("groups").toArray())drawGroup(p,g.toObject());});
         }
         flush();
-        for(auto *node:previous){root->removeChildNode(node);delete node;}
+        for(auto *node:previous){sheet->removeChildNode(node);delete node;}
         return root;
     }
     // Select the native backend from Qt's graphics capabilities, once per
@@ -6341,7 +6475,10 @@ private:
     bool m_uniformCoverage=false;
     QJsonArray m_order, m_liveIds, m_overlay, m_layerOrder;
     QJsonObject m_view, m_preview, m_hover;
-    QString m_viewPreference;
+    QString m_viewPreference,m_notebookViewKey;
+    QVariantMap m_pages;
+    QRectF m_sheet;
+    quint64 m_pageEpoch=1;
     QTimer m_frame, m_save, m_hold,m_zoomSettle,m_prefetchIdle;
     QPointF m_prefetchDelta;
     std::atomic<bool> m_prefetchRequested{false};

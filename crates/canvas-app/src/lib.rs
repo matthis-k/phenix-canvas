@@ -2,12 +2,15 @@
 //! gesture descriptors and render primitives; object behavior stays in plugins.
 use canvas_core::{Document, Editor, NamedPalette, Object, PathCommand, PointerSample, Primitive, Result, Scene, Transform};
 use serde_json::{json, Value};
+use canvas_core::notebook::{Notebook,Page,PageId,PageInfo,PageLayout,PagePaper,PageSize};
+use canvas_core::paper::{PaperGrid};
 use std::collections::{BTreeMap,BTreeSet};
 use std::{ffi::{c_char, CStr, CString}, path::PathBuf, panic::{catch_unwind, AssertUnwindSafe}, sync::Mutex};
 
 struct Session {
     editor: Editor,
     file: PathBuf,
+    page: PageInfo,
     dirty: bool,
     published:BTreeMap<u64,Object>,
     published_revision:Option<u64>,
@@ -23,10 +26,12 @@ struct Session {
 struct LivePreview{epoch:i64,tool:String,samples:Vec<PointerSample>,history:Option<canvas_core::PreviewHistory>,wire:Option<Scene>,contacts:BTreeMap<Option<u64>,ContactHistory>}
 impl Session {
     fn open(file: PathBuf) -> Result<Self> {
-        let document = if file.exists() { canvas_core::load(&file)? } else { Document::default() };
-        let contributions = canvas_standard::contributions()?;
+        let Page{info:page,document}=if file.exists(){Notebook::open(&file)?.active_page()?}
+            else{Page{info:PageInfo{id:PageId::FIRST,layout:PageLayout::default()},document:Document::default()}};
+        let mut editor=Editor::new(document,canvas_standard::contributions()?)?;
+        editor.set_paper_grid(page.layout.paper.grid());
         Ok(Self {
-            editor: Editor::new(document, contributions)?,
+            editor,page,
             dirty: !file.exists(),
             published:BTreeMap::new(),published_revision:None,published_palette:NamedPalette::default(),published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,diagnostic:None,
             file,
@@ -160,7 +165,7 @@ impl Session {
         Ok(value)
     }
     fn save(&mut self) -> Result<()> {
-        if self.dirty { canvas_core::save(&self.file, self.editor.document())?; self.dirty=false; }
+        if self.dirty { save_page_snapshot(&self.file,self.page.id,self.editor.document())?; self.dirty=false; }
         Ok(())
     }
 }
@@ -421,6 +426,99 @@ pub unsafe extern "C" fn canvas_open(path: *const c_char) -> bool {
         Ok(true)
     })
 }
+fn save_page_snapshot(path:&std::path::Path,page:PageId,document:&Document)->Result<()> {
+    if path.exists(){Notebook::open(path)?.save_active(page,document)}
+    else if page==PageId::FIRST{canvas_core::save(path,document)}
+    else{Err("notebook disappeared".into())}
+}
+
+fn page_wire(page:PageInfo)->Value{
+    let grid=page.layout.paper.grid();
+    let [x,y]=grid.spacing();
+    let (width,height)=match page.layout.size{PageSize::Infinite=>(None,None),PageSize::Fixed{width_mm,height_mm}=>(Some(width_mm),Some(height_mm))};
+    json!({"id":page.id.get().to_string(),"width_mm":width,"height_mm":height,"pattern":grid.pattern as u32,"x":x,"y":y})
+}
+
+fn page_layout(input:&Value,base:PageLayout)->Result<PageLayout>{
+    let size=match input["size"].as_str(){
+        Some("infinite")=>PageSize::Infinite,
+        Some("iso")=>PageSize::iso_a(input["number"].as_u64().filter(|n|*n<=10).ok_or("invalid ISO size")? as usize,input["landscape"].as_bool().unwrap_or(false)).ok_or("invalid ISO size")?,
+        Some("custom")=>PageSize::Fixed{width_mm:input["width_mm"].as_f64().ok_or("invalid width")?,height_mm:input["height_mm"].as_f64().ok_or("invalid height")?},
+        None=>base.size,
+        _=>return Err("invalid page size".into()),
+    };
+    if matches!(size,PageSize::Fixed{width_mm,height_mm} if !(1. ..=10000.).contains(&width_mm)||!(1. ..=10000.).contains(&height_mm)){
+        return Err("custom paper must be 1–10,000 mm on each side".into());
+    }
+    let paper=if let Some(pattern)=input["pattern"].as_u64(){
+        let grid=PaperGrid::new(u32::try_from(pattern)?,input["x"].as_f64().ok_or("invalid paper spacing")?,input["y"].as_f64().ok_or("invalid paper spacing")?).ok_or("invalid grid")?;
+        PagePaper::new(grid,base.paper.snap())
+    }else{base.paper};
+    Ok(PageLayout{size,paper})
+}
+
+#[no_mangle]
+pub extern "C" fn canvas_notebook_pages()->*mut c_char{
+    result_string(|| session(|s|{
+        let pages=if s.file.exists(){Notebook::open(&s.file)?.catalog()?.pages}else{vec![s.page]};
+        Ok(json!({"active":s.page.id.get().to_string(),"pages":pages.into_iter().map(page_wire).collect::<Vec<_>>()}))
+    }))
+}
+
+/// # Safety
+/// input must be NUL-terminated UTF-8 JSON.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_notebook_page_action(input:*const c_char)->bool{
+    guard(false,||{
+        let input:Value=serde_json::from_str(&unsafe{string(input)}?)?;
+        let _save=SAVE_LOCK.lock().map_err(|_|"save lock poisoned")?;
+        session(|s|{
+            let action=input["action"].as_str().ok_or("missing page action")?;
+            // Validate caller input before creating or modifying a file.
+            let layout=match action {
+                "layout"=>Some(page_layout(&input,s.page.layout)?),
+                "append"=>Some(page_layout(&input,PageLayout::default())?),
+                "switch"=>None,
+                _=>return Err("unknown page action".into()),
+            };
+            if !s.file.exists(){s.save()?;}
+            let notebook=Notebook::open(&s.file)?;
+            if action=="layout"{
+                let layout=layout.unwrap();
+                notebook.set_active_layout(s.page.id,layout)?;
+                if layout!=s.page.layout{s.mark_recording_partial("notebook page layout changed during recording");}
+                s.page.layout=layout;
+                s.live=None;
+                s.invocation=None;
+                s.editor.set_paper_grid(layout.paper.grid());
+                return Ok(true)
+            }
+            let outgoing=s.dirty.then_some(s.editor.document());
+            let contributions=canvas_standard::contributions()?;
+            let page=if action=="append"{notebook.append_page(s.page.id,outgoing,layout.unwrap())?}else{
+                let id=PageId::new(input["id"].as_str().ok_or("missing page id")?.parse()?).ok_or("invalid page id")?;
+                if id==s.page.id{return Ok(true)}
+                notebook.switch_page(s.page.id,outgoing,id)?
+            };
+            let mut editor=Editor::new(page.document,contributions)?;
+            editor.set_clipboard(s.editor.clipboard().cloned());
+            editor.set_paper_grid(page.info.layout.paper.grid());
+            s.mark_recording_partial("notebook page changed during recording");
+            s.editor=editor;
+            s.page=page.info;
+            s.dirty=false;
+            s.published.clear();
+            s.published_revision=None;
+            s.published_palette=NamedPalette::default();
+            s.published_order.clear();
+            s.published_live.clear();
+            s.live=None;
+            s.invocation=None;
+            Ok(true)
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn canvas_tools() -> *mut c_char {
     result_string(|| session(|s| {
@@ -1018,10 +1116,10 @@ pub extern "C" fn canvas_save() -> bool {
         let snapshot=session(|s|{
             if !s.dirty{return Ok(None);}
             s.dirty=false;
-            Ok(Some((s.file.clone(),s.editor.document().clone())))
+            Ok(Some((s.file.clone(),s.page.id,s.editor.document().clone())))
         })?;
-        if let Some((path,document))=snapshot{
-            if let Err(e)=canvas_core::save(&path,&document){
+        if let Some((path,page,document))=snapshot{
+            if let Err(e)=save_page_snapshot(&path,page,&document){
                 session(|s|{s.dirty=true;Ok(())})?;
                 return Err(e);
             }

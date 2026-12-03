@@ -242,7 +242,7 @@ impl RadialLayout{
     pub fn resolve(self,panel:&ParameterPanel)->Result<Option<RadialPanel>>{
         let visible=|p:&Parameter|p.visible_when.as_ref().is_none_or(|(key,value)|panel.values.get(*key)==Some(value));
         let supported=|p:&Parameter|match &p.kind{
-            ParameterKind::Number{min,max,..}=>max>min,
+            ParameterKind::Number{min,max,..}|ParameterKind::Range{min,max}=>max>min,
             ParameterKind::Choice{choices}|ParameterKind::IconChoice{choices,..}=>choices.len()>1,
             _=>false,
         };
@@ -250,7 +250,8 @@ impl RadialLayout{
         let (controls,palette)=match self{
             Self::Disabled=>return Ok(None),
             Self::Automatic=>{
-                let basic:Vec<_>=panel.parameters.iter().filter(|p|!p.advanced&&visible(p)&&supported(p)).collect();
+                let basic:Vec<_>=panel.parameters.iter().filter(|p|!p.advanced&&visible(p)&&supported(p)
+                    &&(p.quick||!matches!(p.kind,ParameterKind::Range{..}))).collect();
                 let quick=basic.iter().any(|p|p.quick);
                 let controls=basic.into_iter().filter(|p|!quick||p.quick).take(5).map(|p|RadialControl::new(p.key,30.)).collect();
                 let palette=panel.parameters.iter().filter(|p|!p.advanced&&visible(p)&&color(p))
@@ -397,6 +398,19 @@ fn radial_layout_uses_current_tool_parameters_and_validates_custom_layouts()->Re
     assert!(RadialLayout::Custom{controls:vec![RadialControl::new("width",10.)],palette:None}.resolve(&panel).is_err());
     let fallback=ParameterPanel::new(vec![Parameter::toggle("lock","Lock",true)],&Value::Null)?.unwrap();
     assert_eq!(RadialLayout::Automatic.resolve(&fallback)?.unwrap().sectors[0].parameter.key,"lock");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn radial_ranges_require_an_explicit_quick_or_custom_control()->Result<()>{
+    let range=Parameter::range("pressure","Pressure",[0.,1.],0.,1.);
+    let ordinary=ParameterPanel::new(vec![range.clone()],&Value::Null)?.unwrap();
+    assert!(RadialLayout::Automatic.resolve(&ordinary)?.is_none());
+    let custom=RadialLayout::Custom{controls:vec![RadialControl::new("pressure",60.)],palette:None};
+    assert_eq!(custom.resolve(&ordinary)?.unwrap().sectors[0].parameter.key,"pressure");
+    let quick=ParameterPanel::new(vec![range.quick("M 4 12 H 20")],&Value::Null)?.unwrap();
+    assert_eq!(RadialLayout::Automatic.resolve(&quick)?.unwrap().sectors[0].parameter.key,"pressure");
     Ok(())
 }
 

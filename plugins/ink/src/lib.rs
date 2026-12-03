@@ -427,7 +427,7 @@ impl Brush for InkBrush{
             Parameter::number("opacity","Opacity",self.opacity*self.flow,0.01,1.,&[0.1,0.25,0.5,0.75,1.]).percent().slider_style("opacity").describe("Controls overall mark intensity. Hardness and pressure still affect graphite deposition.").quick("M 12 3.5 C 15 8.1 18.5 11.4 18.5 15 C 18.5 18.6 15.6 21 12 21 C 8.4 21 5.5 18.6 5.5 15 C 5.5 11.4 9 8.1 12 3.5 Z M 8.5 15 C 8.5 16.8 9.6 18 11 18.3"),
             {
                 let range=Parameter::range("pressure_range","Pressure effect range",[0.,1.],0.,1.).percent().describe("Map physical pressure into these effective endpoints. Equal endpoints give constant pressure. Affects only pressure-driven brush properties.");
-                if self.pressure||self.pressure_opacity>0.||self.texture.is_some(){range}else{range.advanced()}
+                if self.pressure||self.pressure_opacity>0.||self.texture.is_some(){range.quick("M 4 12 H 20 M 8 8 V 16 M 16 8 V 16")}else{range.advanced()}
             },
             Parameter::number("pressure_opacity","Pressure → opacity",self.pressure_opacity,0.,1.,&[0.,0.5,1.]).percent().advanced().describe("How strongly effective stylus pressure changes mark opacity, independently of width and lead hardness."),
         ];

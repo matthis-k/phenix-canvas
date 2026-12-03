@@ -347,11 +347,11 @@ ApplicationWindow {
     // metrics when the minimum supported Qt exposes them.
     readonly property int safeBottomMargin: Qt.platform.os === "android" ? 80 : 8
     readonly property real safeHeight:Math.max(0,height-safeMargin-safeBottomMargin)
-    property var paperStyle: ({pattern:0, customColor:false, color:"#faf9f4", x:32, y:32})
+    readonly property var paperStyle: canvas.pagePaperStyle
     function applyPaperStyle(style, save) {
-        paperStyle=style
-        canvas.setPaperStyle(style)
-        if(save)canvas.setUiPreference("paperStyle",JSON.stringify(style))
+        if(!canvas.setPaperStyle(style))return false
+        if(save)canvas.setUiPreference("paperStyle",JSON.stringify({customColor:style.customColor,color:style.color}))
+        return true
     }
     function loadPreferences() {
         if (preferencesReady || canvas.tools.length === 0) return
@@ -369,7 +369,7 @@ ApplicationWindow {
         dockX=Number(canvas.uiPreference("dockX",0))>0.5?1:0
         try {
             const saved=JSON.parse(String(canvas.uiPreference("paperStyle","{}")))
-            applyPaperStyle(Object.assign({},paperStyle,saved),false)
+            applyPaperStyle(Object.assign({},paperStyle,{customColor:!!saved.customColor,color:saved.color||paperStyle.color}),false)
         } catch(e) { /* An unreadable preference leaves the default paper intact. */ }
         preferencesReady=true
         syncDockGestureEdge()
@@ -1035,6 +1035,7 @@ ApplicationWindow {
         ToolTip.delay:600
     }
     property var quickMenu: ({})
+    readonly property var quickValues: quickMenu.panel?.values ?? ({})
     property var quickParameters: []
     property var pendingActions: {
         let result=[]
@@ -1047,7 +1048,9 @@ ApplicationWindow {
     }
     function refreshQuick() {
         quickMenu=canvas.tool ? canvas.menu(canvas.tool) : ({})
-        let descriptors=quickMenu.panel?quickMenu.panel.parameters.filter(p=>p.quick && (!activeColorParameter || p.key!==activeColorParameter.key)):[]
+        // The dock popover remains scalar/choice-only; ranges are available
+        // in full settings and in the radial wheel.
+        let descriptors=quickMenu.panel?quickMenu.panel.parameters.filter(p=>p.quick && p.kind.type!=="range" && (!activeColorParameter || p.key!==activeColorParameter.key)):[]
         if(JSON.stringify(descriptors)!==JSON.stringify(quickParameters))quickParameters=descriptors
     }
     // Numeric controls share one mapping. Presets are drag stops, not
@@ -1092,7 +1095,7 @@ ApplicationWindow {
     }
     function cycleChoice(p,delta) {
         if(!p.kind.choices.length)return
-        let i=root.choiceIndex(p,quickMenu.panel.values[p.key])
+        let i=root.choiceIndex(p,quickValues[p.key])
         let n=p.kind.choices.length
         root.applyParameter(canvas.tool,p.key,p.kind.choices[(i+delta+n)%n][1])
     }
@@ -1102,7 +1105,7 @@ ApplicationWindow {
             && choices.some(c=>c[0]==="Off" && c[1]===false)
     }
     function quickLabel(p, draft) {
-        return parameterLabel(p,draft === undefined ? quickMenu.panel.values[p.key] : draft)
+        return parameterLabel(p,draft === undefined ? quickValues[p.key] : draft)
     }
     Connections {
         target: canvas
@@ -1164,7 +1167,7 @@ ApplicationWindow {
         auxiliaryInputExclusion:interactionStrip
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
-        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !inputSettings.opened && !paperSettings.opened && !documentPalette.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
+        enabled: (!settings.opened || root.fullSettings) && !openDialog.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !inputSettings.opened && !paperSettings.opened && !pagePicker.opened && !pageSize.opened && !documentPalette.opened && !contextDialog.opened && !mediaDialog.visible && !quickPopup.opened && !rowAction.opened && !toolLibrary.opened && !fileMenu.opened && !advancedColor.opened && !radialWheel.visible
         focus: true
         onRadialRequested:(tool,position)=>radialWheel.openFor(tool,position)
         onContextRequested: (sections, position) => { contextDialog.sections = sections; contextDialog.open() }
@@ -1493,7 +1496,7 @@ ApplicationWindow {
                                             // Selection is owned by the parameter value. Do not
                                             // allow a second click on the chosen segment to toggle it off.
                                             checkable:false
-                                            checked:JSON.stringify(root.quickMenu.panel.values[quickEntry.descriptor.key])===JSON.stringify(modelData[1])
+                                            checked:JSON.stringify(root.quickValues[quickEntry.descriptor.key])===JSON.stringify(modelData[1])
                                             Accessible.checkable:true
                                             Accessible.checked:checked
                                             Accessible.name:quickEntry.descriptor.label+": "+modelData[0]
@@ -1541,14 +1544,14 @@ ApplicationWindow {
                                     visible:!quickDockButton.iconChoice
                                     anchors.centerIn: parent; spacing: 4
                                     ToolGlyph {svg: quickDockButton.modelData.icon || ""; visible: quickDockButton.modelData.kind.type!=="color" && !quickEntry.direct && !root.sideDock}
-                                    Rectangle {visible: quickDockButton.modelData.kind.type==="color";width:26;height:26;radius:13;border.color:"#bcc5cf";color:root.rgb(root.quickMenu.panel.values[quickDockButton.modelData.key])}
+                                    Rectangle {visible: quickDockButton.modelData.kind.type==="color";width:26;height:26;radius:13;border.color:"#bcc5cf";color:root.rgb(root.quickValues[quickDockButton.modelData.key])}
                                     Label {anchors.verticalCenter:parent.verticalCenter;visible:quickDockButton.modelData.kind.type!=="color";width:root.sideDock?root.touchTarget-8:Math.max(24,quickDockButton.implicitWidth-36);horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;text:(!quickEntry.direct&&quickDockButton.modelData.kind.type==="number"?quickDockButton.modelData.label+"\n":"")+root.quickLabel(quickDockButton.modelData,quickEntry.direct&&directSlider.pressed?directSlider.actual(directSlider.value):undefined);font.pixelSize:quickEntry.direct?12:10;color:root.uiOnSurface}
                                     ToolGlyph {visible:quickDockButton.modelData.kind.type==="color" && !root.sideDock;svg:glyphs.smallDown}
                                 }
                                 ChoiceGlyph {
                                     anchors.centerIn:parent
                                     visible:quickDockButton.iconChoice
-                                    presentation:quickDockButton.iconChoice?root.choiceIcon(quickDockButton.modelData,root.quickMenu.panel.values[quickDockButton.modelData.key]):null
+                                    presentation:quickDockButton.iconChoice?root.choiceIcon(quickDockButton.modelData,root.quickValues[quickDockButton.modelData.key]):null
                                 }
                             }
                             ToolTip.text:Accessible.name
@@ -1593,7 +1596,7 @@ ApplicationWindow {
                                 }
                                 from:0;to:1
                                 Accessible.name:quickEntry.descriptor.label
-                                property real current:Number(root.quickMenu.panel.values[quickEntry.descriptor.key])||0
+                                property real current:Number(root.quickValues[quickEntry.descriptor.key])||0
                                 readonly property real displayPosition:pressed?normalized(actual(value)):position
                                 function actual(t){return root.sliderValue(quickEntry.descriptor,t)}
                                 function normalized(v){return root.sliderFraction(quickEntry.descriptor,v)}
@@ -1857,6 +1860,7 @@ ApplicationWindow {
                 text:"Discard pending diagnostic";visible:canvas.diagnosticAvailable;Layout.fillWidth:true
                 onClicked:{fileMenu.close();diagnosticDiscard.open()}
             }
+            Button{objectName:"notebookPagesButton";text:"Notebook pages";Layout.fillWidth:true;onClicked:{fileMenu.close();pagePicker.open()}}
             Button{text:"Save notebook";Layout.fillWidth:true;onClicked:{fileMenu.close();canvas.save()}}
             Repeater {
                 model:canvas.tools.filter(t=>t.file_input && t.file_input.length)
@@ -2156,6 +2160,10 @@ ApplicationWindow {
         readonly property var navigationItems:rings.reduce((all,ring)=>all.concat(ring),[])
         readonly property var toolDescriptor:canvas.tools.find(t=>t.id===toolId)||({})
         property int activeSector:-1
+        property int activeThumb:-1
+        property real thumbOffset:0
+        readonly property real rangeStart:innerRadius+17
+        readonly property real rangeEnd:outerRadius-58
         property bool navigating:false
         property var lastPosition:null
         property var pendingBack:null
@@ -2379,7 +2387,7 @@ ApplicationWindow {
             paletteOverflow=colors.length>swatches.length || (colorParameter?.key==="color" &&
                 panel.values.color_slot!==undefined && root.documentSlotKeys.length>0)
             if(!sectors.length&&!colorParameter&&!groups.length)return false
-            activeSector=-1
+            activeSector=-1;activeThumb=-1
             const at=root.contentItem.mapFromItem(null,position.x,position.y)
             x=Math.max(8,Math.min(root.width-width-8,at.x-width/2))
             y=Math.max(root.safeMargin+8,Math.min(root.height-root.safeBottomMargin-height-8,at.y-height/2))
@@ -2390,12 +2398,39 @@ ApplicationWindow {
         function fraction(parameter){
             return root.sliderFraction(parameter,panel.values[parameter.key])
         }
-        function chooseNumber(index,radius){
-            if(index<0||index>=sectors.length)return
-            const p=sectors[index].parameter
-            const f=Math.max(0,Math.min(1,(radius-innerRadius)/(outerRadius-innerRadius)))
-            const value=root.sliderValue(p,f)
-            if(JSON.stringify(value)===JSON.stringify(panel.values[p.key]))return
+        function rangeAxis(sector){
+            const angle=(sector.mid-90)*Math.PI/180
+            return Qt.point(Math.cos(angle),Math.sin(angle))
+        }
+        function rangeRadius(sector,thumb){
+            const parameter=sector.parameter
+            return rangeStart+(rangeEnd-rangeStart)*root.sliderFraction(parameter,panel.values[parameter.key][thumb])
+        }
+        function rangeHandle(sector,thumb){
+            const axis=rangeAxis(sector),radius=rangeRadius(sector,thumb)
+            // Slightly offset the grips sideways; both still read the same radial track.
+            // This keeps either grip separately selectable when the values are equal.
+            const offset=(thumb===0?-1:1)*Math.min(11,radius*Math.tan((sector.end-sector.start)*Math.PI/540))
+            return Qt.point(axis.x*radius-axis.y*offset,axis.y*radius+axis.x*offset)
+        }
+        function rangeProjection(sector,pos){
+            const axis=rangeAxis(sector)
+            return pos.x*axis.x+pos.y*axis.y
+        }
+        function chooseAdjustment(pos){
+            if(activeSector<0)return
+            const sector=sectors[activeSector],p=sector.parameter,current=panel.values[p.key]
+            let value
+            if(activeThumb>=0){
+                const radius=rangeProjection(sector,pos)+thumbOffset
+                const next=root.sliderValue(p,(radius-rangeStart)/(rangeEnd-rangeStart))
+                const ordered=activeThumb===0?Math.min(next,current[1]):Math.max(next,current[0])
+                if(Math.abs(ordered-current[activeThumb])<1e-8)return
+                value=activeThumb===0?[ordered,current[1]]:[current[0],ordered]
+            }else{
+                value=root.sliderValue(p,(pos.r-innerRadius)/(outerRadius-innerRadius))
+                if(value===current)return
+            }
             const values=Object.assign({},panel.values)
             values[p.key]=value
             panel=Object.assign({},panel,{values:values})
@@ -2419,9 +2454,17 @@ ApplicationWindow {
             }
             if(pos.r<innerRadius||pos.r>outerRadius+7){close();return}
             const indexOfSector=sectors.findIndex(s=>pos.angle>=s.start&&pos.angle<s.end)
-            if(indexOfSector>=0&&sectors[indexOfSector].parameter.kind.type==="number"){
+            if(indexOfSector<0)return
+            const sector=sectors[indexOfSector],kind=sector.parameter.kind.type
+            if(kind==="number"){
                 activeSector=indexOfSector
-                chooseNumber(activeSector,pos.r)
+                chooseAdjustment(pos)
+            }else if(kind==="range"){
+                const distance=point=>Math.hypot(pos.x-point.x,pos.y-point.y)
+                activeSector=indexOfSector
+                activeThumb=distance(rangeHandle(sector,0))<=distance(rangeHandle(sector,1))?0:1
+                thumbOffset=rangeRadius(sector,activeThumb)-rangeProjection(sector,pos)
+                wheelPaint.requestPaint()
             }
         }
         function applyPaletteTarget(target){
@@ -2441,13 +2484,13 @@ ApplicationWindow {
         }
         function dragAt(px,py){
             const pos=positionAt(px,py)
-            if(activeSector>=0)chooseNumber(activeSector,pos.r)
+            if(activeSector>=0)chooseAdjustment(pos)
             else moveNavigation(pos)
         }
         function finishAt(px,py){
             const pos=positionAt(px,py)
             if(activeSector>=0){
-                chooseNumber(activeSector,pos.r)
+                chooseAdjustment(pos)
                 root.flushParameter(toolId,sectors[activeSector].parameter.key)
             }
             if(navigating){
@@ -2461,17 +2504,17 @@ ApplicationWindow {
                     Qt.callLater(()=>canvas.activate(id))
                 }
             }
-            clearBack();reopenGuard=null;activeSector=-1;navigating=false;lastPosition=null;highlighted=""
+            clearBack();reopenGuard=null;activeSector=-1;activeThumb=-1;navigating=false;lastPosition=null;highlighted=""
             wheelPaint.requestPaint()
         }
         function cancelAt(){
             if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key)
-            clearBack();reopenGuard=null;activeSector=-1;navigating=false;lastPosition=null;highlighted=""
+            clearBack();reopenGuard=null;activeSector=-1;activeThumb=-1;navigating=false;lastPosition=null;highlighted=""
             wheelPaint.requestPaint()
         }
         onClosed:{
             if(activeSector>=0)root.flushParameter(toolId,sectors[activeSector].parameter.key)
-            activeSector=-1;resetNavigation();canvas.forceActiveFocus()
+            activeSector=-1;activeThumb=-1;resetNavigation();canvas.forceActiveFocus()
         }
         contentItem:Item{
             Canvas {
@@ -2504,9 +2547,10 @@ ApplicationWindow {
                     // Keep text upright, but fit its entire rectangular block
                     // inside the annular sector. Radial offsets alone make
                     // labels and values collide in horizontal wedges.
-                    function sectorLabel(a,b,title,value,withIcon,entry){
+                    function sectorLabel(a,b,title,value,withIcon,entry,labelBand){
                         const hasValue=value!==undefined
-                        const box=entry?radialWheel.navigationTextBox(entry):radialWheel.sectorTextBox(a,b,hasValue?18:12)
+                        const labelHeight=labelBand!==undefined?10:hasValue?18:12
+                        const box=entry?radialWheel.navigationTextBox(entry):radialWheel.sectorTextBox(a,b,labelHeight,labelBand,outer)
                         if(box.halfWidth<3)return
                         const x=box.x,y=box.y,maxWidth=2*box.halfWidth-2
                         ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="white"
@@ -2515,10 +2559,10 @@ ApplicationWindow {
                             while(s.length&&ctx.measureText(s+"…").width>maxWidth)s=s.slice(0,-1)
                             return ctx.measureText(s+"…").width<=maxWidth?s+"…":""
                         }
-                        ctx.font="10px sans-serif"
+                        ctx.font=(labelBand===undefined?10:9)+"px sans-serif"
                         title=String(title)
                         let lines=[title]
-                        if(ctx.measureText(title).width>maxWidth){
+                        if(labelBand===undefined&&ctx.measureText(title).width>maxWidth){
                             const words=title.split(" ")
                             let score=Infinity
                             for(let j=1;j<words.length;j++){
@@ -2528,16 +2572,35 @@ ApplicationWindow {
                             }
                         }
                         if(withIcon)ctx.textBaseline="alphabetic"
-                        const startY=withIcon?box.firstBaseline:y-(lines.length-1)*6-(hasValue?6:0)
+                        const startY=withIcon?box.firstBaseline:y-(lines.length-1)*6-(hasValue?(labelBand===undefined?6:5):0)
                         const lineStep=withIcon?box.lineStep:12
                         for(let j=0;j<lines.length;j++)ctx.fillText(elide(lines[j]),x,startY+j*lineStep)
                         if(hasValue){
-                            ctx.font="11px sans-serif"
-                            ctx.fillText(elide(String(value)),x,y+(lines.length===2?12:7))
+                            ctx.font=(labelBand===undefined?11:9)+"px sans-serif"
+                            ctx.fillText(elide(String(value)),x,y+(labelBand===undefined?(lines.length===2?12:7):5))
+                        }
+                    }
+                    const accent=root.uiFocus
+                    function paintRange(sector,active){
+                        const axis=radialWheel.rangeAxis(sector)
+                        const track=(lo,hi,color,lineWidth)=>{
+                            ctx.beginPath();ctx.moveTo(c+axis.x*lo,c+axis.y*lo)
+                            ctx.lineTo(c+axis.x*hi,c+axis.y*hi)
+                            ctx.strokeStyle=color;ctx.lineWidth=lineWidth;ctx.stroke()
+                        }
+                        track(radialWheel.rangeStart,radialWheel.rangeEnd,"#a9b5c1",3)
+                        track(radialWheel.rangeRadius(sector,0),radialWheel.rangeRadius(sector,1),accent,5)
+                        for(let thumb=0;thumb<2;thumb++){
+                            const point=radialWheel.rangeHandle(sector,thumb)
+                            const radius=radialWheel.rangeRadius(sector,thumb)
+                            ctx.beginPath();ctx.moveTo(c+axis.x*radius,c+axis.y*radius)
+                            ctx.lineTo(c+point.x,c+point.y);ctx.strokeStyle="white";ctx.lineWidth=1.5;ctx.stroke()
+                            ctx.beginPath();ctx.arc(c+point.x,c+point.y,8,0,2*Math.PI)
+                            ctx.fillStyle=active&&radialWheel.activeThumb===thumb?accent:thumb===0?"#37414d":"white";ctx.fill()
+                            ctx.strokeStyle="white";ctx.lineWidth=2;ctx.stroke()
                         }
                     }
                     const sectors=radialWheel.sectors
-                    const accent=root.uiFocus
                     const items=radialWheel.navigationItems
                     if(radialWheel.page!==0){
                         for(const entry of items){
@@ -2553,11 +2616,13 @@ ApplicationWindow {
                         const sector=sectors[i],p=sector.parameter,a=sector.start,b=sector.end
                         if(p.kind.type==="choice")continue
                         wedge(a+1,b-1,inner,outer,"#37414d")
-                        wedge(a+1,b-1,inner,inner+(outer-inner)*radialWheel.fraction(p),accent)
+                        if(p.kind.type==="range")paintRange(sector,radialWheel.activeSector===i)
+                        else wedge(a+1,b-1,inner,inner+(outer-inner)*radialWheel.fraction(p),accent)
                         if(radialWheel.activeSector===i){
                             ctx.beginPath();ctx.arc(c,c,outer-1,radians(a+1),radians(b-1));ctx.strokeStyle="white";ctx.lineWidth=2;ctx.stroke()
                         }
-                        sectorLabel(a,b,p.label,root.parameterLabel(p,radialWheel.panel.values[p.key]))
+                        sectorLabel(a,b,p.label,root.parameterLabel(p,radialWheel.panel.values[p.key]),
+                                    false,null,p.kind.type==="range"?radialWheel.rangeEnd+8:undefined)
                     }
                     const palette=radialWheel.paletteParent
                     if(palette){
@@ -2598,6 +2663,7 @@ ApplicationWindow {
             }
             PreviewTrack {
                 id:radialPreview
+                objectName:"radialLiveStroke"
                 anchors.centerIn:parent
                 width:76*radialWheel.wheelScale;height:40*radialWheel.wheelScale
                 sample:true;sampleHeight:Math.round(height)
@@ -3618,11 +3684,131 @@ ApplicationWindow {
                             draft.paper=paper
                             if(!canvas.setDocumentPaint(draft))return
                         }
-                        root.applyPaperStyle({pattern:paperPattern.currentIndex,
+                        if(!root.applyPaperStyle({pattern:paperPattern.currentIndex,
                             customColor:paperSettings.documentColor?root.paperStyle.customColor:customPaper.checked,
                             color:paperSettings.documentColor?root.paperStyle.color:paperColor.text,
-                            x:paperX.value,y:paperY.value},true)
+                            x:paperX.value,y:paperY.value},true))return
                         paperSettings.close()
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id:pagePicker
+        objectName:"notebookPagePicker"
+        title:"Notebook pages"
+        parent:Overlay.overlay
+        anchors.centerIn:parent
+        modal:true
+        width:Math.min(420,root.width-2*root.safeMargin)
+        Material.background:root.uiSurface
+        background:Rectangle{color:root.uiSurface;radius:20;border.color:root.uiOutline}
+        contentItem:ColumnLayout {
+            ListView {
+                objectName:"notebookPageList"
+                model:canvas.notebookPages.pages||[]
+                Layout.fillWidth:true
+                Layout.preferredHeight:Math.min(contentHeight,Math.max(110,root.safeHeight-230))
+                clip:true
+                ScrollBar.vertical:ScrollBar{policy:ScrollBar.AsNeeded}
+                delegate:ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    objectName:"notebookPage-"+modelData.id
+                    width:ListView.view.width
+                    height:Math.max(root.touchTarget,implicitHeight)
+                    highlighted:modelData.id===canvas.notebookPages.active
+                    text:"Page "+(index+1)+" · "+(modelData.width_mm>0? modelData.width_mm+" × "+modelData.height_mm+" mm":"Infinite")
+                    onClicked:if(canvas.selectNotebookPage(modelData.id))pagePicker.close()
+                }
+            }
+            RowLayout {
+                Button{text:"Close";onClicked:pagePicker.close()}
+                Item{Layout.fillWidth:true}
+                Button{objectName:"editNotebookPageButton";text:"Page size";onClicked:{pagePicker.close();pageSize.begin(false)}}
+                Button{objectName:"addNotebookPageButton";text:"Add page";onClicked:{pagePicker.close();pageSize.begin(true)}}
+            }
+        }
+    }
+
+    Dialog {
+        id:pageSize
+        objectName:"notebookPageSizeDialog"
+        title:adding?"Add notebook page":"Change page size"
+        property bool adding:true
+        parent:Overlay.overlay
+        anchors.centerIn:parent
+        modal:true
+        width:Math.min(390,root.width-2*root.safeMargin)
+        Material.background:root.uiSurface
+        background:Rectangle{color:root.uiSurface;radius:20;border.color:root.uiOutline}
+        function begin(add) {
+            adding=add
+            const current=(canvas.notebookPages.pages||[]).find(p=>p.id===canvas.notebookPages.active)
+            sheetSize.currentIndex=add?5:current&&current.width_mm>0?12:0
+            sheetOrientation.currentIndex=0
+            pageWidth.text=String(!add&&current&&current.width_mm>0?current.width_mm:210)
+            pageHeight.text=String(!add&&current&&current.height_mm>0?current.height_mm:297)
+            open()
+        }
+        contentItem:ColumnLayout {
+            Label{text:pageSize.adding?"Choose an infinite canvas or a sheet.":"Ink is kept beyond a smaller sheet’s edge.";Layout.fillWidth:true;wrapMode:Text.WordWrap}
+            ComboBox {
+                id:sheetSize
+                objectName:"notebookSheetSize"
+                Accessible.name:"Page size"
+                Layout.fillWidth:true
+                model:["Infinite","DIN A0","DIN A1","DIN A2","DIN A3","DIN A4","DIN A5","DIN A6","DIN A7","DIN A8","DIN A9","DIN A10","Custom size"]
+            }
+            ComboBox {
+                id:sheetOrientation
+                objectName:"notebookSheetOrientation"
+                Accessible.name:"Page orientation"
+                Layout.fillWidth:true
+                visible:sheetSize.currentIndex>0&&sheetSize.currentIndex<12
+                model:["Portrait","Landscape"]
+            }
+            GridLayout {
+                Layout.fillWidth:true
+                columns:2
+                visible:sheetSize.currentIndex===12
+                Label{text:"Width (mm)"}
+                TextField{
+                    id:pageWidth;objectName:"notebookSheetWidth";Accessible.name:"Width in millimetres"
+                    Layout.fillWidth:true
+                    inputMethodHints:Qt.ImhFormattedNumbersOnly
+                    validator:DoubleValidator{bottom:1;top:10000;decimals:2;notation:DoubleValidator.StandardNotation}
+                }
+                Label{text:"Height (mm)"}
+                TextField{
+                    id:pageHeight;objectName:"notebookSheetHeight";Accessible.name:"Height in millimetres"
+                    Layout.fillWidth:true
+                    inputMethodHints:Qt.ImhFormattedNumbersOnly
+                    validator:DoubleValidator{bottom:1;top:10000;decimals:2;notation:DoubleValidator.StandardNotation}
+                }
+            }
+            RowLayout {
+                Button{text:"Cancel";onClicked:pageSize.close()}
+                Item{Layout.fillWidth:true}
+                Button{
+                    id:applySheet
+                    objectName:"applyNotebookSheetSize"
+                    text:pageSize.adding?"Add page":"Apply"
+                    enabled:sheetSize.currentIndex!==12||(pageWidth.acceptableInput&&pageHeight.acceptableInput)
+                    implicitHeight:root.touchTarget
+                    background:Rectangle{radius:16;color:applySheet.enabled?root.uiPrimary:root.uiContainer}
+                    contentItem:Label{text:applySheet.text;color:applySheet.enabled?"white":root.uiOnSurface;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+                    onClicked:{
+                        const index=sheetSize.currentIndex
+                        const options=index===0?{size:"infinite"}:index===12?{size:"custom",
+                            width_mm:Number.fromLocaleString(Qt.locale(),pageWidth.text),
+                            height_mm:Number.fromLocaleString(Qt.locale(),pageHeight.text)}:
+                            {size:"iso",number:index-1,landscape:sheetOrientation.currentIndex===1}
+                        if(!((pageSize.adding?canvas.addNotebookPage(options):canvas.setNotebookPageSize(options))))return
+                        pageSize.close()
+                        canvas.forceActiveFocus()
                     }
                 }
             }

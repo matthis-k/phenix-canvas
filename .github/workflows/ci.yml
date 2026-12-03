@@ -390,6 +390,11 @@ jobs:
       - name: Smoke test local APK without uploading it
         if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true'
         uses: reactivecircus/android-emulator-runner@v2
+        # The build removed the system SDK to reclaim disk. Install the
+        # temporary emulator SDK under the runner's writable directory.
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/canvas-private-emulator-sdk
+          ANDROID_SDK_ROOT: ${{ runner.temp }}/canvas-private-emulator-sdk
         with:
           api-level: 35
           arch: x86_64
