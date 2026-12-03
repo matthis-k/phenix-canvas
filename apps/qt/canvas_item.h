@@ -401,10 +401,22 @@ public:
     }
     // Native Android hover positions are physical global pixels; Qt
     // item geometry and the wheel anchor use logical scene coordinates.
-    bool requestRadialFromNativeGlobal(QPointF raw){
-        if(!m_window||!m_window->isActive())return false;
+    void setNativeBarrelBridge(bool enabled){m_nativeBarrelBridge=enabled;m_barrel.reset();}
+    void observeNativeBarrel(QPointF raw,bool down,bool contact,bool reset){
+        if(reset){m_barrel.cancel();return;}
+        if(!m_window||!m_window->isActive()){m_barrel.cancel();return;}
         const auto global=raw/m_window->devicePixelRatio();
-        return requestRadial(mapFromScene(m_window->mapFromGlobal(global)));
+        const auto pos=mapFromScene(m_window->mapFromGlobal(global));
+        const bool eligible=isEnabled()&&m_open&&!m_drawing&&!m_navigating&&contains(pos)&&!overInputExclusion(mapToScene(pos));
+        const bool click=m_barrel.update(down,contact,eligible);
+        // Android Qt may represent non-contact stylus motion as mouse
+        // hover. Resolve its temporary tool through the ordinary router.
+        if(!contact&&eligible){
+            m_penHoverPosition=pos;m_penHoverValid=true;
+            m_input.penHover(down,QGuiApplication::keyboardModifiers());
+            hover(pos,routeInput().value("tool").toString(m_tool));
+        }
+        if(click)requestRadial(pos);
     }
     bool showContext(QPointF pos){
         const auto menu=object(canvas_context_menu(m_tool.toUtf8().constData(),pos.x(),pos.y(),true));
@@ -986,10 +998,10 @@ public:
             keyEvent(Qt::Key_E,Qt::NoModifier,true);keyEvent(Qt::Key_E,Qt::NoModifier,false);
             ok &= check(radialRequests==1&&QLineF(radialAt,{220,160}).length()<.01&&!m_drawing&&m_order.isEmpty()&&m_tool=="phenix.ink.pen","hover E opens radial settings without drawing or changing tool");
             tablet(QEvent::TabletPress,{230,170},0.,Qt::RightButton,Qt::RightButton);
+            ok &= check(radialRequests==1&&m_barrel.pressed()&&!m_drawing,"barrel down arms temporary tool without opening wheel");
             tablet(QEvent::TabletMove,{250,170},0.,Qt::NoButton,Qt::RightButton);
             tablet(QEvent::TabletRelease,{250,170},0.,Qt::RightButton,Qt::NoButton);
-            ok &= check(radialRequests==2&&QLineF(radialAt,{230,170}).length()<.01&&!m_drawing&&m_order.isEmpty()&&!m_radialButtonLatched,"barrel-only hover opens once and consumes release");
-            disconnect(radialConnection);
+            ok &= check(radialRequests==2&&QLineF(radialAt,{250,170}).length()<.01&&!m_drawing&&m_order.isEmpty()&&!m_barrel.pressed(),"barrel-only hover opens once on release");
             tablet(QEvent::TabletPress,{30,40},0.2,Qt::LeftButton,Qt::LeftButton);
             tablet(QEvent::TabletMove,{55,45},0.5,Qt::NoButton,Qt::LeftButton);
             tablet(QEvent::TabletMove,{90,50},0.9,Qt::NoButton,Qt::LeftButton);
@@ -1012,11 +1024,29 @@ public:
             handleTouch(QEvent::TouchBegin,{{20,20},{50,50}},{},5,Qt::NoModifier);
             ok &= check(m_navigating,"new touch sequence can navigate");
             handleTouch(QEvent::TouchEnd,{},QPointF(50,50),6,Qt::NoModifier);
+            tablet(QEvent::TabletPress,{55,40},0.,Qt::RightButton,Qt::RightButton);
             tablet(QEvent::TabletPress,{55,40},0.8,Qt::LeftButton,Qt::LeftButton|Qt::RightButton);
-            ok &= check(m_gestureTool!=m_tool && m_gestureTool.startsWith("phenix.ink."),"barrel hold selects eraser");
-            tablet(QEvent::TabletMove,{55,55},0.8,Qt::NoButton,Qt::LeftButton|Qt::RightButton);
+            const auto eraser=m_gestureTool;
+            ok &= check(eraser!=m_tool && eraser.startsWith("phenix.ink."),"barrel hold selects eraser");
+            tablet(QEvent::TabletMove,{55,45},0.8,Qt::NoButton,Qt::LeftButton|Qt::RightButton);
+            tablet(QEvent::TabletRelease,{55,50},0.8,Qt::RightButton,Qt::LeftButton);
+            ok &= check(m_drawing&&m_tablet&&m_gestureTool==eraser&&radialRequests==2,"side-button up mid-stroke preserves eraser and contact");
+            tablet(QEvent::TabletMove,{55,55},0.8,Qt::NoButton,Qt::LeftButton);
             tablet(QEvent::TabletRelease,{55,55},0.8,Qt::LeftButton,Qt::NoButton);
-            ok &= check(m_order.isEmpty(),"eraser removes stroke");
+            ok &= check(m_order.isEmpty()&&!m_drawing&&m_tool=="phenix.ink.pen"&&radialRequests==2,"eraser removes stroke without opening menu");
+            tablet(QEvent::TabletPress,{30,40},0.5,Qt::LeftButton,Qt::LeftButton);
+            ok &= check(m_gestureTool==m_tool,"next stroke restores previous tool");
+            tablet(QEvent::TabletMove,{90,50},0.5,Qt::NoButton,Qt::LeftButton);
+            tablet(QEvent::TabletRelease,{90,50},0.,Qt::LeftButton,Qt::NoButton);
+            tablet(QEvent::TabletPress,{55,45},0.,Qt::RightButton,Qt::RightButton);
+            tablet(QEvent::TabletPress,{55,45},0.8,Qt::LeftButton,Qt::LeftButton|Qt::RightButton);
+            tablet(QEvent::TabletRelease,{55,45},0.8,Qt::LeftButton,Qt::RightButton);
+            tablet(QEvent::TabletPress,{56,46},0.8,Qt::LeftButton,Qt::LeftButton|Qt::RightButton);
+            ok &= check(m_gestureTool==eraser,"button held across tip-up preserves temporary eraser for next stroke");
+            tablet(QEvent::TabletRelease,{56,46},0.8,Qt::LeftButton,Qt::RightButton);
+            tablet(QEvent::TabletRelease,{56,46},0.,Qt::RightButton,Qt::NoButton);
+            ok &= check(m_order.isEmpty()&&!m_drawing&&!m_barrel.pressed()&&radialRequests==2,"release after multiple eraser strokes does not open menu");
+            disconnect(radialConnection);
             // Exercise the real append path without timing a 20k-event
             // platform dispatch loop or committing an unrelated test stroke.
             auto longSample=canvas_detail::pointerSample(QPointF(30,40),0.5,0);
@@ -3354,7 +3384,8 @@ protected:
         if(m_drawing || m_navigating) return;
         inputPrecision(1.);
         m_penHoverValid=false;
-        m_input.mouseHover(e->modifiers());
+        if(m_nativeBarrelBridge&&m_barrel.pressed())m_input.penHover(true,e->modifiers());
+        else m_input.mouseHover(e->modifiers());
         hover(e->position(),routeInput().value("tool").toString(m_tool));
     }
     void keyPressEvent(QKeyEvent *e) override {
@@ -3371,7 +3402,7 @@ protected:
         routeInput(); e->ignore();
     }
     void focusOutEvent(QFocusEvent *e) override {
-        cancel(); m_input.reset(); QQuickPaintedItem::focusOutEvent(e);
+        cancel(); m_input.reset(); m_barrel.cancel(); QQuickPaintedItem::focusOutEvent(e);
     }
     void hoverLeaveEvent(QHoverEvent *) override {
         m_penHoverValid=false;
@@ -3525,17 +3556,12 @@ protected:
     }
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (watched != m_window.data()) return false;
-        // A barrel-only hover activation owns its release, including while
-        // the popup temporarily disables the drawing surface.
-        if(event->type()==QEvent::TabletPress||event->type()==QEvent::TabletMove||event->type()==QEvent::TabletRelease){
-            auto *tablet=static_cast<QTabletEvent*>(event);
-            if(m_radialButtonLatched&&!(tablet->buttons()&Qt::LeftButton)){
-                if(!(tablet->buttons()&Qt::RightButton))m_radialButtonLatched=false;
-                tablet->accept();return true;
-            }
+        if (event->type() == QEvent::WindowDeactivate) { cancel(); m_input.reset(); m_uiTabletDevice.reset(); m_barrel.cancel();m_penHoverValid=false;return false; }
+        if (!isEnabled()) {
+            if(m_drawing)cancel();
+            m_barrel.cancel();
+            return false;
         }
-        if (!isEnabled()) { if (m_drawing) cancel(); return false; }
-        if (event->type() == QEvent::WindowDeactivate) { cancel(); m_input.reset(); m_uiTabletDevice.reset(); m_radialButtonLatched=false;m_penHoverValid=false;return false; }
         if(event->type()==QEvent::NativeGesture) {
             auto *e=static_cast<QNativeGestureEvent *>(event);
             const auto pos=mapFromScene(e->position());
@@ -3550,13 +3576,26 @@ protected:
         const QPointF pos = mapFromScene(e->position());
         const auto device=e->pointingDevice()->systemId();
         const bool tip=bool(e->buttons()&Qt::LeftButton);
-        if(!m_drawing&&!m_navigating&&!m_tablet&&!tip&&e->pressure()<=0.
-           &&e->pointingDevice()->pointerType()==QPointingDevice::PointerType::Pen
-           &&contains(pos)&&!overInputExclusion(e->position())){
-            m_penHoverPosition=pos;m_penHoverValid=true;
-            if((e->buttons()&Qt::RightButton)&&requestRadial(pos)){
-                m_radialButtonLatched=true;e->accept();return true;
+        const bool barrel=bool(e->buttons()&Qt::RightButton);
+        const bool contact=m_tablet||tip||e->pressure()>0.;
+        const bool pen=e->pointingDevice()->pointerType()==QPointingDevice::PointerType::Pen;
+        const bool eligible=m_open&&!m_drawing&&!m_navigating&&contains(pos)&&!overInputExclusion(e->position());
+        if(pen){
+            const bool wasDown=m_barrel.pressed();
+            // The Android bridge owns its physical button stream when
+            // installed; do not classify duplicate Qt hover edges.
+            const bool click=!m_nativeBarrelBridge&&m_barrel.update(barrel,contact,eligible);
+            if(!contact&&eligible){
+                m_penHoverPosition=pos;m_penHoverValid=true;
+                if(barrel||wasDown||e->button()==Qt::RightButton){
+                    m_input.pen(e);
+                    hover(pos,routeInput().value("tool").toString(m_tool));
+                    if(click)requestRadial(pos);
+                    e->accept();return true;
+                }
             }
+            // A non-contact side-button press is not a tip-down event.
+            if(!contact&&(barrel||wasDown||e->button()==Qt::RightButton))return false;
         }
         // Ownership is latched at contact-down. Let Qt deliver or synthesize
         // the entire UI tablet sequence, even across a newly opened rail or
@@ -3591,10 +3630,12 @@ protected:
         } else if (m_tablet && m_drawing) {
             m_input.pen(e); routeInput();
             if(m_drawing) {
-                // A zero-pressure release is no longer a contact sample. It
-                // may carry a hover position outside the last ink point.
-                if(event->type()!=QEvent::TabletRelease||s.pressure>0.)append(s);
-                if (event->type() == QEvent::TabletRelease) finish();
+                // A side-button release can itself be a TabletRelease
+                // while the tip remains down. The contact owns its tool
+                // until actual tip-up, including the rest of that stroke.
+                const bool tipUp=event->type()==QEvent::TabletRelease&&(!tip||e->button()==Qt::LeftButton);
+                if(!tipUp||s.pressure>0.)append(s);
+                if(tipUp)finish();
             }
         } else if (event->type() == QEvent::TabletMove && !m_drawing && !m_navigating) { inputPrecision(1.); m_input.pen(e); hover(pos,routeInput().value("tool").toString(m_tool),&s); }
         else return false;
@@ -5823,7 +5864,8 @@ private:
     bool m_zoomPreview=false,m_rasterInteractive=false;
     QPointF m_holdOrigin;
     QPointF m_penHoverPosition;
-    bool m_penHoverValid=false,m_radialButtonLatched=false;
+    bool m_penHoverValid=false,m_nativeBarrelBridge=false;
+    PenBarrelGesture m_barrel;
     bool m_holdMoved=false;
     int m_navCount=0;
     double m_precision=1.;
