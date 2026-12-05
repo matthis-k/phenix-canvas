@@ -225,6 +225,9 @@ pub trait Tool: Send + Sync {
     /// Optional 24×24 outline icon, using absolute M/L/Q/C/Z path commands.
     /// Presentation data supplied by the contribution, not an ID-to-icon table.
     fn icon(&self)->Option<&'static str>{None}
+    /// Optional filled path in the icon's 24×24 space, painted with the
+    /// tool's primary selected color rather than the neutral outline.
+    fn icon_color_sample(&self)->Option<&'static str>{None}
     /// Optional presentation-only grouping; IDs are open, namespaced values.
     fn group(&self)->Option<ToolGroup>{None}
     fn apply(&self, ctx: &mut ToolContext<'_>, input: Value) -> Result<()>;

@@ -26,6 +26,7 @@ pub trait Brush:Send+Sync{
     fn tool_id(&self)->&'static str;
     fn label(&self)->&'static str;
     fn icon(&self)->Option<&'static str>{None}
+    fn icon_color_sample(&self)->Option<&'static str>{None}
     fn group(&self)->Option<ToolGroup>{None}
     fn uniform_coverage(&self,_settings:&Value)->bool{false}
     /// Default guide-following preference, independently selected by each brush.
@@ -80,6 +81,7 @@ impl<B:Brush> Tool for BrushTool<B>{
     fn id(&self)->&'static str{self.0.tool_id()}
     fn label(&self)->&'static str{self.0.label()}
     fn icon(&self)->Option<&'static str>{self.0.icon()}
+    fn icon_color_sample(&self)->Option<&'static str>{self.0.icon_color_sample()}
     fn group(&self)->Option<ToolGroup>{self.0.group()}
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}
     fn requires_finger_ink(&self)->bool{true}

@@ -294,20 +294,21 @@ pub const PENCIL:&str="phenix.ink.pencil";
 /// another ObjectType and any build/render algorithm they need.
 #[derive(Clone,Copy)]
 pub struct InkBrush{
-    id:&'static str,label:&'static str,icon:&'static str,width:f64,color:[u8;3],
+    id:&'static str,label:&'static str,icon:&'static str,color_sample:&'static str,width:f64,color:[u8;3],
     opacity:f64,smoothing:f64,pressure:bool,pressure_opacity:f64,flow:f64,
     texture:Option<Texture>,
 }
-const PEN:InkBrush=InkBrush{id:TOOL,label:"Ink pen",icon:"M 3 21 L 5 14 L 15 4 Q 17 2 19 4 L 20 5 Q 22 7 20 9 L 10 19 Z M 5 14 L 10 19 M 13 6 L 18 11",width:4.,color:[39,72,108],opacity:1.,smoothing:0.75,pressure:true,pressure_opacity:0.,flow:1.,texture:None};
-const FINE:InkBrush=InkBrush{id:FINELINER,label:"Fineliner",icon:"M 4 20 L 5 15 L 16 4 L 20 8 L 9 19 Z M 13 7 L 17 11 M 5 15 L 9 19",width:1.5,pressure:false,..PEN};
-const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 3 21 L 6 13 L 16 3 L 21 8 L 11 18 Z M 6 13 L 11 18 M 14 5 L 19 10 M 3 21 L 7 19",width:3.5,color:[90,90,90],opacity:0.95,smoothing:0.35,pressure:false,pressure_opacity:1.,flow:0.9,
+const PEN:InkBrush=InkBrush{id:TOOL,label:"Ink pen",icon:"M 8 17 Q 8.9 14.7 8.6 11.2 L 12 6.4 L 18 2.6 L 22.5 7.1 L 18.7 13.1 L 13.9 16.5 Q 10.6 16.2 8 17 Z M 12 6.4 L 18.7 13.1 M 8 17 L 11.9 13.1 M 12 11.3 Q 13 10.3 14 11.3 Q 15 12.3 14 13.3 Q 13 14.3 12 13.3 Q 11 12.3 12 11.3 Z",color_sample:"M 8.2 16.7 C 7.8 18 6.7 16.8 5.6 18.4 C 4.3 20.2 6.1 21.3 8 20.1 C 9.2 19.4 10.1 19 11.6 19.4 C 10.1 19.5 9.7 20 8.7 20.8 C 5.4 23.3 1.8 21.8 3.5 19 C 4.6 17.1 6.9 17.8 8.2 16.7 Z",width:4.,color:[39,72,108],opacity:1.,smoothing:0.75,pressure:true,pressure_opacity:0.,flow:1.,texture:None};
+const FINE:InkBrush=InkBrush{id:FINELINER,label:"Fineliner",icon:"M 12 13 L 10 11 L 17.5 3.5 Q 18.3 2.7 19.1 3.5 L 21 5.4 Q 21.8 6.2 21 7 L 13.5 14.5 L 12 13 Z M 10 11 L 9.5 14 L 10.5 15 L 13.5 14.5 M 10.2 14.7 L 8.35 16.55",color_sample:"M 8.8 16.7 Q 6.5 19.3 3.4 21.9 Q 2.8 22.45 2.3 21.85 Q 1.85 21.3 2.45 20.8 Q 5.4 18.35 7.7 15.8 Z",width:1.5,pressure:false,..PEN};
+const GRAPHITE:InkBrush=InkBrush{id:PENCIL,label:"Graphite",icon:"M 7.8 17.1 L 9.2 11.5 L 17.9 2.8 L 22.1 7 L 13.4 15.7 L 7.8 17.1 Z M 9.2 11.5 L 13.4 15.7 M 10.9 13.2 L 19.6 4.5 M 8.35 14.8 L 10.1 16.55",color_sample:"M 8.2 16.4 L 8.9 17.2 L 3.2 22 L 2.3 21.1 Z M 6.3 17.35 L 6.9 17.95 L 2.15 21.25 L 1.75 20.6 Z M 8.8 18.1 L 9.35 18.75 L 5.05 22.2 L 4.45 21.55 Z M 6.3 21.05 L 6.8 21.6 L 5.95 22.2 L 5.45 21.68 Z",width:3.5,color:[90,90,90],opacity:0.95,smoothing:0.35,pressure:false,pressure_opacity:1.,flow:0.9,
     texture:Some(Texture{strength:1.,grain:0.32,coverage:0.92,base:0.,edge:0.25,variation:0.55,seed:0,tilt_gain:2.8,pressure_width:0.15,accumulation:1.,hardness:Some(0.25)}),..PEN};
-const MARKER:InkBrush=InkBrush{id:HIGHLIGHT,label:"Highlight",icon:"M 3 17 L 12 8 L 18 14 L 9 23 L 3 23 Z M 12 8 L 16 4 Q 17 3 18 4 L 21 7 Q 22 8 21 9 L 18 14 M 3 20 L 6 23",width:16.,color:[244,207,45],opacity:0.32,smoothing:0.35,pressure:false,..PEN};
+const MARKER:InkBrush=InkBrush{id:HIGHLIGHT,label:"Highlight",icon:"M 10 18 L 6 14 L 8.9 10.5 L 15.8 3.7 Q 17.1 2.4 18.35 3.65 L 21.4 6.7 Q 22.65 7.95 21.35 9.25 L 14.55 16.05 L 10 18 Z M 8.9 10.5 L 14.55 16.05 M 6 14 L 10 18",color_sample:"M 6.3 14.35 L 9.6 17.65 L 6.15 22 L 1.45 22 L 1.45 19.35 Z",width:16.,color:[244,207,45],opacity:0.32,smoothing:0.35,pressure:false,..PEN};
 static INK_TYPE:InkType=InkType;
 impl Brush for InkBrush{
     fn tool_id(&self)->&'static str{self.id}
     fn label(&self)->&'static str{self.label}
     fn icon(&self)->Option<&'static str>{Some(self.icon)}
+    fn icon_color_sample(&self)->Option<&'static str>{Some(self.color_sample)}
     fn group(&self)->Option<canvas_core::ToolGroup>{Some(canvas_core::ToolGroup{id:"phenix.ink.brushes",label:"Brushes"})}
     fn object_type(&self)->&dyn ObjectType{&INK_TYPE}
     fn follow_guides_by_default(&self)->bool{self.id==FINELINER}
