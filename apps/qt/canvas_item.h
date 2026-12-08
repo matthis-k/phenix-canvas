@@ -340,9 +340,9 @@ public:
         m_pageWorkers.setMaxThreadCount(1);
         m_saveWorker.setMaxThreadCount(1);
         connect(&m_save, &QTimer::timeout, this, [this]{ autosave(); });
-        connect(qApp, &QCoreApplication::aboutToQuit, this, [this]{ if (m_open) save(); });
+        connect(qApp, &QCoreApplication::aboutToQuit, this, &CanvasItem::preserveOnShutdown);
         connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state){
-            if(m_open && state!=Qt::ApplicationActive) save();
+            if(state==Qt::ApplicationSuspended||state==Qt::ApplicationHidden) preserveOnShutdown();
         });
     }
     QQuickItem *inputExclusion() const {return m_inputExclusion.data();}
@@ -587,13 +587,11 @@ public:
         if(QFileInfo::exists(path))return fail(tr("A notebook with this name already exists"));
         return open(QUrl::fromLocalFile(path));
     }
-    Q_INVOKABLE bool openDefault() {
-        const auto folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        if (!QDir().mkpath(folder)) return fail("Could not create notebook directory");
-        return open(QUrl::fromLocalFile(defaultNotebookPath()));
-    }
+    Q_INVOKABLE bool openDefault();
     Q_INVOKABLE bool openNotebookFile(const QUrl &url,bool importAsCopy=false);
-    Q_INVOKABLE bool saveNotebookCopy(const QUrl &destination);
+    Q_INVOKABLE bool saveNotebookCopy(const QUrl &destination,bool recovery=false);
+    Q_INVOKABLE bool flushForClose();
+    Q_INVOKABLE void finishClose();
     Q_INVOKABLE bool saveWithInlineEdit() {
         emit inlineEditCommitRequested();
         return !(m_inlineInputExclusion&&m_inlineInputExclusion->isVisible()) && save();
@@ -605,6 +603,9 @@ private:
     void reportSaveSuccess();
     void autosave();
     void drainAutosave();
+    void preserveOnShutdown();
+    QString m_recoveryPath;
+    bool m_closeHandled=false;
     void queueDocumentSave();
 public:
     Q_INVOKABLE void undo() {

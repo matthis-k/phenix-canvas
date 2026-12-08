@@ -13,6 +13,8 @@ import "SidebarLayout.js" as SidebarLayout
 
 ApplicationWindow {
     id: root
+    NotebookCloseGuard { id: closeGuard; editor: canvas; host: root }
+    onClosing: event => closeGuard.allow(event)
     width: 1100
     height: 760
     visible: true

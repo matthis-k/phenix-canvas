@@ -55,7 +55,7 @@ add_custom_target(canvas_rust
 add_library(canvas_app STATIC IMPORTED GLOBAL)
 set_target_properties(canvas_app PROPERTIES IMPORTED_LOCATION "${RUST_ARCHIVE}")
 add_dependencies(canvas_app canvas_rust)
-qt_add_executable(phenix-canvas main.cpp canvas_input_events.cpp canvas_build_revision.cpp canvas_diagnostic.cpp canvas_notebook_io.cpp canvas_page_renderer.cpp canvas_scene_sync.cpp canvas_saved_views.cpp "${REPO}/plugins/layers/qt/viewport_renderer.cpp" ${PHENIX_MEDIA_SOURCES} system_appearance.cpp system_appearance.h canvas_item.h preview_image.h page_swipe.h construction_icon_provider.h textured_mesh_item.h)
+qt_add_executable(phenix-canvas main.cpp notebook_lifecycle.cpp canvas_input_events.cpp canvas_build_revision.cpp canvas_diagnostic.cpp canvas_notebook_io.cpp canvas_page_renderer.cpp canvas_scene_sync.cpp canvas_saved_views.cpp "${REPO}/plugins/layers/qt/viewport_renderer.cpp" ${PHENIX_MEDIA_SOURCES} system_appearance.cpp system_appearance.h canvas_item.h preview_image.h page_swipe.h construction_icon_provider.h textured_mesh_item.h)
 if(ANDROID)
     set(_verification_default OFF)
 else()
@@ -170,7 +170,7 @@ qt_add_qml_module(phenix-canvas
         "${REPO}/plugins/wireframe/qt/wireframe_clipboard.h"
         "${REPO}/plugins/frame-ui/qt/clipboard_snapshot.h"
         "${REPO}/plugins/diagram/qt/mermaid_clipboard.h"
-    QML_FILES Main.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js
+    QML_FILES Main.qml NotebookCloseGuard.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js
         WheelPresenter.qml ToolPopupPresenterHost.qml CanvasToolIcon.qml CanvasChoiceIcon.qml CanvasStrokePreview.qml
         SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasSemanticTrack.qml
         CanvasPenScroll.qml CanvasScrollView.qml CanvasListView.qml CanvasFlickable.qml CanvasStylusSlider.qml GuideAngleDial.qml

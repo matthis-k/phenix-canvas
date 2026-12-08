@@ -27,62 +27,7 @@ bool copyNotebookBytes(QFile &source,QIODevice &output,const std::atomic_bool &s
 }
 }
 
-bool CanvasItem::save() {
-    if(m_nativeReplay)return true;
-    drainAutosave();
-    if (!m_open || !canvas_save())return reportSaveFailure();
-    savePageView();
-    m_save.stop();
-    reportSaveSuccess();
-    return true;
-}
-QString CanvasItem::saveFailureMessage()const{return tr("Could not save this notebook. Use Save notebook to retry.");}
-bool CanvasItem::reportSaveFailure(){
-    setNotebookStatus(tr("Save failed"));
-    return fail(saveFailureMessage());
-}
-void CanvasItem::reportSaveSuccess(){
-    if(m_error==saveFailureMessage()){m_error.clear();emit errorChanged();}
-    setNotebookStatus(tr("Saved on this device"));
-    emit notebookPageSaved(m_pages.value("active").toString());
-}
-// A worker captures the latest revision at execution, not when the
-// timer is armed. Keep at most one save running and one timer pending.
-void CanvasItem::autosave(){
-    if(!m_open||m_nativeReplay)return;
-    if(m_autosaveRunning){m_autosavePending=true;return;}
-    savePageView();
-    const auto token=++m_autosaveToken;
-    const auto revision=m_saveRevision;
-    m_autosaveRunning=true;
-    m_saveWorker.start([this,token,revision]{
-        const bool saved=canvas_save();
-        QMetaObject::invokeMethod(this,[this,token,revision,saved]{
-            if(token!=m_autosaveToken)return;
-            m_autosaveRunning=false;
-            const bool pending=std::exchange(m_autosavePending,false);
-            if(revision==m_saveRevision){
-                if(saved)reportSaveSuccess();
-                else reportSaveFailure();
-            }
-            // A more recent edit has its own debounce timer. If that
-            // already fired during this save, flush its latest revision.
-            if(pending&&!m_save.isActive())autosave();
-        },Qt::QueuedConnection);
-    });
-}
-void CanvasItem::drainAutosave(){
-    ++m_autosaveToken; // Ignore an already queued completion.
-    m_saveWorker.waitForDone();
-    m_autosaveRunning=m_autosavePending=false;
-}
-void CanvasItem::queueDocumentSave(){
-    ++m_saveRevision;
-    setNotebookStatus(tr("Saving…"));
-    m_save.start();
-}
-
-bool CanvasItem::saveNotebookCopy(const QUrl &destination) {
+bool CanvasItem::saveNotebookCopy(const QUrl &destination,bool recovery) {
     if(!m_open||m_pageExportBusy||m_fileImportBusy||m_drawing||m_navigating||m_tablet||m_diagnosticRecording)
         return false;
     if(!destination.isLocalFile()&&destination.scheme()!=QStringLiteral("content"))
@@ -94,17 +39,20 @@ bool CanvasItem::saveNotebookCopy(const QUrl &destination) {
            (target.exists()&&target.canonicalFilePath()==source.canonicalFilePath()))
             return fail(tr("Choose a different .canvas file for the copy."));
     }
-    if(!save())return false;
+    if(!recovery&&!save())recovery=true;
+    const auto revision=m_saveRevision;
     if(!m_error.isEmpty()){m_error.clear();emit errorChanged();}
     const auto source=m_notebookPath;
     m_pageExportBusy=true;emit pageExportBusyChanged();
-    m_pageWorkers.start([this,source,destination]{
+    m_pageWorkers.start([this,source,destination,recovery,revision]{
         const bool ok=[&]{
             if(m_pageStopping.load(std::memory_order_relaxed))return false;
             QTemporaryDir staging;
             if(!staging.isValid())return false;
             const auto snapshot=staging.filePath("notebook.canvas");
-            if(!canvas_notebook_snapshot_to(source.toUtf8().constData(),snapshot.toUtf8().constData()))return false;
+            const auto path=snapshot.toUtf8();
+            if(!(recovery?canvas_recover_notebook(path.constData()):
+                    canvas_notebook_snapshot_to(source.toUtf8().constData(),path.constData())))return false;
             QFile staged(snapshot);
             if(!staged.open(QIODevice::ReadOnly)||m_pageStopping.load(std::memory_order_relaxed))return false;
             if(destination.isLocalFile()){
@@ -118,10 +66,12 @@ bool CanvasItem::saveNotebookCopy(const QUrl &destination) {
             };
             return canvas_notebook::publishNew(staged,openProvider,m_pageStopping);
         }();
-        QMetaObject::invokeMethod(this,[this,ok,destination]{
+        QMetaObject::invokeMethod(this,[this,ok,destination,recovery,revision]{
             m_pageExportBusy=false;emit pageExportBusyChanged();
             if(!ok)fail(tr("Could not save or verify the notebook copy. Choose a new, empty file and retry."));
-            emit notebookCopyFinished(ok,destination);
+            const bool current=!recovery||revision==m_saveRevision;
+            if(ok&&!current)fail(tr("The copy was saved. Newer edits are still open."));
+            emit notebookCopyFinished(ok&&current,destination);
         },Qt::QueuedConnection);
     });
     return true;
