@@ -1,10 +1,10 @@
 use canvas_core::{Color,Curve,GeometryProvider,Capture,Construction,ConstructionTool,ObjectDraft,PayloadEditing,CanvasControl,ObjectContribution,ObjectType,PathCommand,Point, Primitive,Result,Stroke,ToolContribution,Workspace};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-pub const TYPE:&str="phenix.paths.cubic";
+const TYPE:&str="phenix.paths.cubic";
 pub const TOOL:&str="phenix.paths.cubic-tool";
 #[derive(Clone,Debug,Serialize,Deserialize)]
-pub struct Cubic { pub points:[Point;4] }
+struct Cubic { points:[Point;4] }
 fn decode(schema:u32,payload:&Value)->Result<Cubic> {
     if schema!=1 { return Err("unsupported cubic schema".into()); }
     let curve:Cubic=serde_json::from_value(payload.clone())?;
@@ -32,7 +32,7 @@ impl Curve for Cubic {
     fn project(&self,q:Point,t:canvas_core::Transform)->Option<canvas_core::Projection>{self.math().project(q,t)}
     fn arc_length(&self,start:f64,end:f64,t:canvas_core::Transform)->f64{self.math().arc_length(start,end,t)}
 }
-pub struct CubicType;
+struct CubicType;
 impl ObjectType for CubicType {
     fn present(&self,s:canvas_core::PresentationSubject<'_>,out:&mut canvas_core::Presentation)->Result<()>{
         let c=decode(s.schema,s.payload)?;let [a,b,d,e]=c.points.map(|p|s.transform.apply(p));
@@ -41,6 +41,7 @@ impl ObjectType for CubicType {
         let mid=at(0.5);out.measurement_origin=Some(mid);let before=at(0.49);let after=at(0.51);out.measure(canvas_core::Quantity::Length(len),"L ",mid,Point::new(after.y-before.y,before.x-after.x),14.);Ok(())
     }
     fn id(&self)-> &'static str { TYPE }
+    fn erasable_outline(&self)->bool{true}
     fn equivalent_geometry_source_type(&self)->Option<&'static str>{Some("phenix.paths.guide.cubic")}
     fn apply_source_geometry(&self,s:u32,_payload:&Value,source_type:&str,source_schema:u32,source:&Value)->Result<Option<Value>>{
         if source_type!="phenix.paths.guide.cubic"{return Ok(None);}
@@ -83,11 +84,9 @@ impl GeometryProvider for CubicType {
 }
 fn cubic_method(s:&Value)->&str{s["cubic_method"].as_str().unwrap_or("endpoint-tangents")}
 impl Construction for CubicType{
+    fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn scenario_position_only(&self)->bool{true}
     fn linked_reference_type(&self)->Option<&'static str>{Some("phenix.paths.guide.cubic")}
-    fn attachment_handles(&self,s:&Value)->Vec<(usize,&'static str)>{
-        vec![(0,"start"),(if cubic_method(s)=="endpoint-tangents"{2}else{3},"end")]
-    }
     fn representations(&self)->Vec<(&'static str,Value)>{
         [("Endpoint tangents","endpoint-tangents"),("Control points","control-points"),("Four curve points","interpolate")].into_iter()
             .map(|(label,id)|(label,serde_json::json!({"cubic_method":id}))).collect()
@@ -171,8 +170,15 @@ impl Construction for CubicType{
         }
         Some(out)
     }
-    fn captures(&self,s:&Value)->&'static [Capture]{
-        if cubic_method(s)=="endpoint-tangents"{&[Capture::Tangent,Capture::Tangent]}else{&[Capture::Point,Capture::Point,Capture::Point,Capture::Point]}
+    fn capture_flow(&self,s:&Value)->canvas_core::CaptureFlow{
+        use canvas_core::CaptureFlow;
+        let flow=if cubic_method(s)=="endpoint-tangents"{
+            CaptureFlow::new(&[Capture::Tangent,Capture::Tangent]).bind(&[(0,"start"),(2,"end")])
+        }else{
+            CaptureFlow::new(&[Capture::Point,Capture::Point,Capture::Point,Capture::Point])
+                .bind(&[(0,"start"),(3,"end")])
+        };
+        flow.crossing_point("phenix.geometry.guide.point")
     }
     fn scenario_points(&self,s:&Value)->Option<Vec<Point>>{
         let b=canvas_core::CubicBernstein{points:[Point::new(25.,40.),Point::new(50.,15.),Point::new(155.,100.),Point::new(125.,75.)]};
@@ -247,7 +253,9 @@ impl PayloadEditing for CubicType{
     }
     fn handles(&self,s:u32,v:&Value)->Result<Vec<CanvasControl>>{
         let c=decode(s,v)?;
-        Ok(["start","outgoing","incoming","end"].into_iter().zip(c.points).map(|(key,p)|CanvasControl::handle(key,p)).collect())
+        Ok(["start","outgoing","incoming","end"].into_iter().zip(c.points).map(|(key,p)|match key{
+            "incoming"|"outgoing"=>CanvasControl::tangent_handle(key,p),_=>CanvasControl::handle(key,p)
+        }).collect())
     }
     fn guide_lines(&self,s:u32,v:&Value)->Result<Vec<(Point,Point)>>{
         let [a,b,c,d]=decode(s,v)?.points;Ok(vec![(a,b),(d,c)])
@@ -262,33 +270,31 @@ impl PayloadEditing for CubicType{
         c.points[i]=p;Ok(serde_json::to_value(c)?)
     }
 }
-pub struct PathsPlugin;
-impl phenix_plugin::PluginInstance for PathsPlugin {
-    fn contribute(&self,r:&mut phenix_plugin::Registrar)->std::result::Result<(),phenix_plugin::Failure> {
-        use canvas_core::{ConversionContribution,CubicBernstein,CubicHermite,CubicPower,CubicInterpolation};
-        r.add(ConversionContribution::typed::<CubicBernstein,CubicHermite,_>("phenix.math.bernstein-hermite",100,|v|{
-            let out=CubicHermite::from(*v);out.finite().then_some(out)
-        }))?;
-        r.add(ConversionContribution::typed::<CubicHermite,CubicBernstein,_>("phenix.math.hermite-bernstein",100,|v|{
-            let out=CubicBernstein::from(*v);out.finite().then_some(out)
-        }))?;
-        r.add(ConversionContribution::typed::<CubicBernstein,CubicPower,_>("phenix.math.bernstein-power",100,|v|{
-            let out=CubicPower::from(*v);out.finite().then_some(out)
-        }))?;
-        r.add(ConversionContribution::typed::<CubicPower,CubicBernstein,_>("phenix.math.power-bernstein",100,|v|{
-            let out=CubicBernstein::from(*v);out.finite().then_some(out)
-        }))?;
-        r.add(ConversionContribution::typed::<CubicBernstein,CubicInterpolation,_>("phenix.math.bernstein-interpolation",100,|v|{
-            let out=CubicInterpolation::from(*v);(CubicBernstein{points:out.points}).finite().then_some(out)
-        }))?;
-        r.add(ConversionContribution::typed::<CubicInterpolation,CubicBernstein,_>("phenix.math.interpolation-bernstein",100,|v|{
-            let out=CubicBernstein::from(*v);out.finite().then_some(out)
-        }))?;
-        r.add(ObjectContribution(Box::new(CubicType)))?;
-        r.add(ToolContribution(Box::new(ConstructionTool(CubicType))))?;
-        canvas_core::register_reference(r,||CubicType,"phenix.paths.guide.cubic","phenix.paths.construct.cubic","Construct Bézier")?;
-        r.add(Workspace::new("phenix.paths.vector","Vector",&[TOOL]))
-    }
+// Keep the stored phenix.paths.* identifiers independent of package ownership.
+pub(super) fn register(r:&mut phenix_plugin::Registrar)->std::result::Result<(), phenix_plugin::Failure> {
+    use canvas_core::{ConversionContribution,CubicBernstein,CubicHermite,CubicPower,CubicInterpolation};
+    r.add(ConversionContribution::typed::<CubicBernstein,CubicHermite,_>("phenix.math.bernstein-hermite",100,|v|{
+        let out=CubicHermite::from(*v);out.finite().then_some(out)
+    }))?;
+    r.add(ConversionContribution::typed::<CubicHermite,CubicBernstein,_>("phenix.math.hermite-bernstein",100,|v|{
+        let out=CubicBernstein::from(*v);out.finite().then_some(out)
+    }))?;
+    r.add(ConversionContribution::typed::<CubicBernstein,CubicPower,_>("phenix.math.bernstein-power",100,|v|{
+        let out=CubicPower::from(*v);out.finite().then_some(out)
+    }))?;
+    r.add(ConversionContribution::typed::<CubicPower,CubicBernstein,_>("phenix.math.power-bernstein",100,|v|{
+        let out=CubicBernstein::from(*v);out.finite().then_some(out)
+    }))?;
+    r.add(ConversionContribution::typed::<CubicBernstein,CubicInterpolation,_>("phenix.math.bernstein-interpolation",100,|v|{
+        let out=CubicInterpolation::from(*v);(CubicBernstein{points:out.points}).finite().then_some(out)
+    }))?;
+    r.add(ConversionContribution::typed::<CubicInterpolation,CubicBernstein,_>("phenix.math.interpolation-bernstein",100,|v|{
+        let out=CubicBernstein::from(*v);out.finite().then_some(out)
+    }))?;
+    r.add(ObjectContribution(Box::new(CubicType)))?;
+    r.add(ToolContribution(Box::new(ConstructionTool(CubicType))))?;
+    canvas_core::register_reference(r,||CubicType,"phenix.paths.guide.cubic","phenix.paths.construct.cubic","Construct Bézier")?;
+    r.add(Workspace::new("phenix.paths.vector","Vector",&[TOOL]))
 }
 
 

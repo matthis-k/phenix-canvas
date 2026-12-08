@@ -4,7 +4,7 @@ Pen-first spatial document editor: handwriting, diagrams, technical construction
 
 ## Experiment 0: extension symmetry
 
-This workspace began as a headless Rust experiment; an Android application target now exercises the same core. Core has no built-in tools or semantic object types. Two independent plugins contribute an ink type and a circle type, plus their respective tools. Both lower to the same small render vocabulary. An external-style triangle in an integration test uses exactly the same contracts.
+This workspace began as a headless Rust experiment; an Android application target now exercises the same core. Core has no built-in tools or semantic object types. Independent plugin families contribute ink, vector geometry, and other tools and object types. Ink and vector shapes lower to the same small render vocabulary. An external-style triangle in an integration test uses exactly the same contracts.
 
     cargo test --workspace --locked
     cargo run -p canvas-demo
@@ -22,6 +22,21 @@ See [device test checklist](docs/user-test.md) for the current tool maturity lev
 Main-branch builds are published as GitHub Release assets only after the tests and Android emulator smoke check pass. The latest link stays on the last verified release. This private repository requires GitHub access. An unsigned APK and SHA-256 checksums are also published.
 
 For update-safe signing, configure repository Actions secrets `CANVAS_SIGNING_KEY_B64` (base64 of a persistent PKCS#12 key with alias `phenix-canvas`) and `CANVAS_SIGNING_PASSWORD` (its store/key password). Keep a secure offline backup. Signing occurs outside Nix. Without those secrets, releases use the temporary development signature and may require a fresh install. Export notebooks before uninstalling any older app; Android deletes app-private data on uninstall.
+
+### Qt Android preview
+
+Use matching Qt 6.10.3 host and Android kits with `QT_HOST_PATH` and
+`QT_ANDROID_PATH`, then build with:
+
+```sh
+nix develop .#qt-android --command bash nix/build-qt-android.sh arm64-v8a
+```
+
+The build only stages the signed APK after every bundled native library passes
+the 16 KiB ELF check and Android's `zipalign -c -P 16` verifies the final ZIP.
+CI also installs the x86-64 build in both 4 KiB and 16 KiB Android emulators and
+checks the kernel page size before launch. The standalone Android experiment below
+uses a different toolchain.
 
 ## Android APK experiment
 
@@ -43,7 +58,7 @@ The Android shell forwards gestures to Rust tools and renders their paths. Full-
 ## Architecture
 
 - crates/canvas-core: document envelopes, layers, validation, snapshot transactions, history, contribution interfaces, render scene, persistence and SVG.
-- plugins/ink and plugins/geometry: independent semantic types and tools.
+- plugins/ink and plugins/geometry: ink and vector/construction families, each with several tools and object providers. See [Canvas plugin families](docs/plugin-families.md).
 - plugins/navigation and plugins/selection: viewport and generic selection tools using the same plugin registration.
 - crates/canvas-standard: default plugin composition using the same catalog as external extensions.
 - apps/demo: headless composition root and cross-plugin tests.
@@ -83,3 +98,27 @@ nix run .#sign -- ./phenix-canvas.apk
 The first invocation creates a local development key under `$XDG_DATA_HOME/phenix-canvas/signing` (default: `~/.local/share/phenix-canvas/signing`). Keep that key to update the same app with `adb install -r`. It is never copied into the Nix store. The key uses the conventional development password and is not appropriate for release distribution. If you previously installed a CI-signed APK, export your notebooks before switching signing identities; Android may require uninstalling the earlier APK. The CI artifacts remain suitable for fresh installations or manual signing of the unsigned artifact.
 
 MVP resource bounds: 64 undo snapshots, 128 MiB per asset and 256 MiB total embedded assets; PDF backgrounds start locked. Live previews are coalesced to the display frame; committed strokes still retain all accepted input samples. Incremental transactions and GPU profiling are later work.
+
+### Recovering a legacy notebook with an oversized page
+
+Older builds could save a single-page notebook whose document exceeded the
+interactive open limit. Keep the original file (it also contains any embedded
+assets). With Canvas closed for that notebook, run:
+
+```sh
+cargo run --locked -p canvas-demo --bin recover-legacy-page -- old.canvas recovered-page.json
+```
+
+This extracts the exact v1/v2 page JSON into a new file without changing the
+notebook or raising the interactive limit. It does not directly reimport the
+page, export embedded assets, or overwrite an existing destination.
+
+For a flat notebook made only of independent ink without attachments or assets,
+`--split-flat-ink old.canvas new.canvas` instead writes a separate readable
+notebook. It retains stroke coordinates, IDs, layers and order, but strokes
+split across pages no longer overlay. Keep the original in either case.
+
+Qt verification and benchmark commands are built in by default for desktop
+development and CI. Configure CMake with `-DCANVAS_BUILD_VERIFICATION=OFF` for
+a desktop distribution without the test runner. Android builds omit the runner
+by default; normal app diagnostics and the shared input/rendering paths remain.

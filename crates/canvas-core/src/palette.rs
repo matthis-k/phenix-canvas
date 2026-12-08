@@ -61,7 +61,7 @@ impl ResolvedNamedColor {
                 if let Some(fill)=fill{*fill=self.color;}
                 if let Some(stroke)=stroke{stroke.color=self.color;}
             }
-            Primitive::Image{..}|Primitive::OverlayLabel{..}=>{}
+            Primitive::Image{..}|Primitive::PaintedPath{..}|Primitive::OverlayLabel{..}=>{}
         }}
     }
     pub fn paint_contacts(self, contacts:&mut [canvas_render::textured::Contact]){

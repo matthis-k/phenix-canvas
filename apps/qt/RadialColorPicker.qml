@@ -6,6 +6,15 @@ Item {
     required property real scaleFactor
     required property real origin
     required property color accent
+    required property color panelColor
+    required property color innerColor
+    required property color selectionColor
+    required property color outlineColor
+    required property color ink
+    onPanelColorChanged:chrome.requestPaint()
+    onInnerColorChanged:chrome.requestPaint()
+    onSelectionColorChanged:chrome.requestPaint()
+    onInkChanged:chrome.requestPaint()
     signal back()
     signal apply(var rgb)
     property color initial: "#000000"
@@ -107,23 +116,23 @@ Item {
                 ctx.closePath();ctx.fillStyle=fill;ctx.fill()
             }
             ctx.beginPath();ctx.arc(c,c,picker.radius,0,2*Math.PI)
-            ctx.fillStyle="#37414d";ctx.fill()
+            ctx.fillStyle=picker.panelColor.toString();ctx.fill()
             ctx.beginPath();ctx.arc(c,c,picker.hueInner-1,0,2*Math.PI)
-            ctx.fillStyle="#303842";ctx.fill()
+            ctx.fillStyle=picker.innerColor.toString();ctx.fill()
             for(let i=0;i<180;i++)
                 arc(i*2,(i+1)*2+.18,picker.hueInner+3,picker.radius-4,Qt.hsva(i/180,.82,.94,1).toString())
             ctx.textAlign="center";ctx.textBaseline="middle"
             for(const a of picker.actions){
-                arc(a.start+.75,a.end-.75,picker.actionInner,picker.actionOuter,a.key==="apply"?picker.accent.toString():"#37414d")
+                arc(a.start+.75,a.end-.75,picker.actionInner,picker.actionOuter,a.key==="apply"?picker.selectionColor.toString():picker.panelColor.toString())
                 const t=rad((a.start+a.end)/2),r=(picker.actionInner+picker.actionOuter)/2
-                ctx.fillStyle="white";ctx.font="12px sans-serif"
+                ctx.fillStyle=picker.ink.toString();ctx.font="12px sans-serif"
                 ctx.fillText(a.label,c+Math.cos(t)*r,c+Math.sin(t)*r-(a.key==="hex"?7:0))
             }
         }
     }
     Label {
         text:qsTr("Custom color")
-        color:"white";font.pixelSize:15*picker.scaleFactor
+        color:picker.ink;font.pixelSize:15*picker.scaleFactor
         anchors.horizontalCenter:parent.horizontalCenter
         y:(picker.origin-133)*picker.scaleFactor
     }
@@ -153,14 +162,14 @@ Item {
             delegate:Column {
                 required property var modelData
                 spacing:3*picker.scaleFactor
-                Label{text:modelData.label;color:"white";font.pixelSize:10*picker.scaleFactor;anchors.horizontalCenter:parent.horizontalCenter}
-                Rectangle{color:modelData.color;width:53*picker.scaleFactor;height:17*picker.scaleFactor;radius:4;border.color:"#82909c"}
+                Label{text:modelData.label;color:picker.ink;font.pixelSize:10*picker.scaleFactor;anchors.horizontalCenter:parent.horizontalCenter}
+                Rectangle{color:modelData.color;width:53*picker.scaleFactor;height:17*picker.scaleFactor;radius:4;border.color:picker.outlineColor}
             }
         }
     }
     Label {
         visible:!hexField.visible
-        text:picker.hex;color:"white";font.pixelSize:10*picker.scaleFactor
+        text:picker.hex;color:picker.ink;font.pixelSize:10*picker.scaleFactor
         anchors.horizontalCenter:parent.horizontalCenter
         y:(picker.origin+220)*picker.scaleFactor
     }
@@ -190,10 +199,10 @@ Item {
         x:(picker.origin-52)*picker.scaleFactor;y:(picker.origin+207)*picker.scaleFactor
         font.pixelSize:13*picker.scaleFactor
         horizontalAlignment:Text.AlignHCenter
-        color:/^#?[a-fA-F0-9]{6}$/.test(text)?"white":"#ffb4a9"
+        color:/^#?[a-fA-F0-9]{6}$/.test(text)?picker.ink:(picker.innerColor.hslLightness<0.5?"#ffb4a9":"#a32020")
         inputMethodHints:Qt.ImhNoPredictiveText
         Accessible.name:qsTr("Hex color")
-        background:Rectangle{color:"#303842";radius:6;border.color:picker.accent}
+        background:Rectangle{color:picker.innerColor;radius:6;border.color:picker.accent}
         onAccepted:picker.useHex()
     }
 }

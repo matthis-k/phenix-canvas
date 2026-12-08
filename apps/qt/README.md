@@ -6,6 +6,37 @@ retains both frontends and keeps the Java APK build path intact.
 Qt Quick Controls use the Material style on desktop and Android, following the
 system light/dark appearance. The document canvas retains its own paper color.
 
+## Appearance and swatches
+
+The default app appearance follows the host: Catppuccin Latte for light
+mode and Mocha for dark mode. The paper uses Base, the sidebar uses Mantle,
+and its icon rail uses Crust. A divider separates the sidebar from the
+page, including custom paper. Windows and Android use Qt’s native system
+color-scheme hints. Linux prefers the FreeDesktop Settings portal, including
+live changes, and falls back to Qt when the portal has no preference or is
+unavailable. If neither source knows the preference, Canvas defaults to Mocha.
+
+The default swatch set shows all 26 Catppuccin colors for that system
+flavor. Use the dropdown in the Color row or the compact Color menu to
+switch the displayed collection without changing the brush color. Select
+**System** again to follow the device. The radial Quick Settings view
+shows the whole palette in its outer ring, without an inner Color wedge.
+Choosing a setting with several options temporarily replaces the palette;
+choosing a value or dragging back to the center restores it. The **Palette**
+wedge opens the same Color menu to switch collections. Tap the centered
+live brush preview to open Tools, or the center in Tools to go back to
+Quick Settings. A drag from or through the hub stays in the current view.
+New notebooks and pages start with the appearance palette’s paper color.
+Untouched writing brushes use the palette’s pencil color when it is readable
+on that page. Existing paper and strokes do not recolor; explicit brush
+colors stay selected until **Colors → Use palette default**. Highlighter
+defaults are independent.
+
+In **Manage swatches**, a custom palette can optionally define both UI
+variants, with separate Paper and Pencil colors if desired. It remains
+swatches-only until selected under **App Settings → Appearance**.
+Document-linked palettes never opt the app in.
+
 ## Desktop
 
 With Qt 6.8+, CMake, a Rust toolchain, and the repository dependencies available:
@@ -16,7 +47,7 @@ With Qt 6.8+, CMake, a Rust toolchain, and the repository dependencies available
     ./build/qt/phenix-canvas
 
 On the existing x86_64 Linux Nix setup, use `nix build .#qt` or
-`nix run .#qt`. The Qt smoke test loads the QML shell, creates a temporary
+`nix run .#qt`. For verification commands use `nix build .#qt-verification`. The Qt smoke test loads the QML shell, creates a temporary
 document, previews and commits a pressure stroke, undoes/redoes, and reopens it.
 The test also paints the committed ink and a synthetic primitive scene into
 images, checking fill winding, transforms, opacity, point batches and ribbons.
@@ -41,22 +72,38 @@ The Rust target must be installed. Before replacement, integrate Qt Android
 packaging into the reproducible Nix pipeline, check signing compatibility and
 verify notebook import/export. Distribution requires Qt license compliance.
 
-## Remaining parity gates
+## Everyday notebook workflows
 
-- Row reordering, quickbars, palettes and workspaces. Generic number, choice, color and row-action controls are implemented but unverified.
-- Palm rejection, stylus buttons/eraser, context menus and platform input differences. Mouse, tablet events, optional finger drawing and two-finger navigation are implemented but require device tests.
-- Notebook library, Android content URIs, PDF/image import and export.
-- GPU retained scene renderer; the current QQuickPaintedItem is a raster
-  validation backend, not a performance target. A retained committed raster
-  avoids full redraws on stable ink and hover previews and appends new objects
-  incrementally. Edits and viewport changes invalidate it. Varying-alpha ribbons use
-  tiled supersampled triangle coverage, interpolating alpha per vertex and
-  compositing one coverage field (maximum alpha for self-overlap). Android
-  self-intersection parity and device performance still need verification.
-- Multi-platform builds and physical-device latency/pressure tests.
+**Notebook → Pages** opens page thumbnails, previous/next, add, duplicate,
+rename, and drag reordering. A single notebook can mix infinite canvases
+and bounded paper. Paper patterns, viewport and authored marks are page-local.
+With page swipes enabled, a deliberate three-finger swipe left goes to the next
+page and right goes to the previous one. At the last page, a left swipe opens
+Add page without inserting anything until you confirm. Previous/Next remains
+available without the gesture.
 
-Only remove the Java frontend after these gates pass. New tools must continue
-to be registered through the existing plugin composition, not QML branches.
+**Notebook → Import PDF** accepts all pages, one page, or a range. Import at
+source paper sizes or arrange selected sheets together on an infinite page.
+**Import image** places an editable reference on the current page. See
+[import](../../docs/import.md) for choices and format limits.
+
+**Notebook → Share / Export** exports a page or drawn region as PNG or JPEG.
+PDF can also export selected pages or the whole notebook. Bounded pages keep
+their physical dimensions; infinite pages fit onto A4. Exported PDF pages are
+raster output, not editable notebook interchange. See
+[export](../../docs/share-export.md) and [notebook storage](../../docs/notebook-storage.md).
+
+## Remaining device and rollout gates
+
+- Measure stylus pressure, palm rejection, long strokes and erasing, dense
+  graphite pan/zoom, and live setting previews on physical Android tablets.
+  The Qt path has both software and hardware acceleration behind one
+  semantic renderer; desktop path parity does not verify a mobile GPU.
+- Verify Android file-provider selection, import, export/Share, system appearance,
+  sidebar controls and page gestures with large fonts and TalkBack.
+- Verify safe in-place updates with one retained private review signing key
+  and a notebook migration/recovery check before removing the Java frontend.
+- Keep new tools in the ordinary plugin composition rather than QML branches.
 
 ## Rust bridge direction
 
@@ -106,15 +153,18 @@ Native trackpad pinch/rotation and platform touch delivery still need coverage.
 The shell now has its own required CTest gate. Canvas and input tests
 construct the real QQuickPaintedItem without loading QML, so shell startup
 cannot conceal device-specific failures. Native trackpad pan/zoom is routed
-through viewport navigation; rotation is explicitly unsupported because the
-viewport currently has no rotation component. Android emulator scenarios use
+through viewport navigation. Trackpad rotation still needs platform checks. Android emulator scenarios use
 accessibility bounds to verify that default touch does not ink, opt-in touch
 commits one stroke, and the stroke survives restart.
 
 Run the installed executable checks with `nix build .#checks.x86_64-linux.qt` or
-`bash nix/test-qt.sh result/bin/phenix-canvas qt-results` after `nix build .#qt`.
+`bash nix/test-qt.sh result/bin/phenix-canvas qt-results` after `nix build .#qt-verification`.
 The package build and test gate are separate so a failed scenario cannot hide
-all the other evidence. The flake check remains strict.
+all the other evidence. The flake check remains strict. CTest and the installed
+app read `apps/qt/executable-checks.tsv` for their shared executable scenarios.
+CTest also runs separate component tests; the installed gate keeps the
+benchmark and its machine-specific results. Local screenshots are captured in
+the build tree under `check-results/`, with fresh settings per test.
 
 Pointer ownership also scopes mouse and tablet streams by device identity.
 Contacts rejected during ink remain rejected until the contact sequence ends;
@@ -138,10 +188,9 @@ transaction/history costs separately from preview and raster work.
 
 ## Plugin scenario coverage
 
-Each contributed tool recommends its supported methods and normalized device
+Each contributed tool declares its supported methods and normalized device
 profiles through `Tool::scenario_methods`, and supplies executable cases via
-`Tool::scenarios`. Missing matrix cells are advisory; declared scenarios that
-fail are CI failures. Construction adapters derive rows from existing
+`Tool::scenarios`. Missing or failing cells block the bundled scenario matrix. Construction adapters derive rows from existing
 representations and capture grammar (endpoint drag, two taps, tap-then-drag,
 point and tangent), including required confirmation. Shapes supply fixture
 coordinates; reference constructions inherit the same fixtures through their
@@ -188,6 +237,18 @@ geometry after drag and two-point capture across mouse, pen, trackpad and
 touch, and checks selection/deletion through each adapter. Device-scoped
 keyboard modifiers include trackpad and touch with a connected keyboard.
 
+Pinch, native trackpad zoom and wheel zoom show nearby ratio rings around
+the gesture center, together with the live percentage. All ring radii are
+proportional to their zoom ratios; for example, the 100% guide has twice
+the 50% radius. Only guides that fit in the indicator are labeled. With
+rotation the same indicator carries the current horizon. **Settings → Snap to common
+zoom levels** controls the soft stops, independently of quarter-turn
+snapping. The gesture retains its raw zoom while a guide is held, so
+continuing to pinch or scroll leaves the guide. The percentage in the
+status strip resets to 100% without resetting the angle. Explicit Zoom
+tool drags and programmatic views keep their existing exact behavior.
+
+
 The quick strip reads the plugin's quick parameter metadata, with presets,
 logarithmic slider mapping, percentages and exact numeric entry. Pending
 row-panel text actions (such as calibration's known distance) are surfaced
@@ -204,8 +265,7 @@ runs. Each row records tool, method, device, stage, operation tool, count,
 p50/p95/max milliseconds. The workflow total includes assertions and final
 render; stage rows isolate preview, commit, action, file import, confirm and
 render/overlay. CI retains TSV, logs, summary and runner fingerprint for 90
- days. Missing plugin scenarios remain advisory; executable scenario failures
-are errors. Shared-runner timing thresholds are intentionally not hard gates.
+days. Missing or failing bundled scenarios are errors. Shared-runner timing thresholds are intentionally not hard gates.
 The Qt suite includes same-process culled/unculled exact pixel comparisons and
 mixed notebooks with six brushes, geometry, guides and tables, plus selection,
 erase, pan and preview paint timings. Android uses its platform PDF decoder
@@ -406,14 +466,46 @@ half-open lattice edges, negative coordinates, disjoint old/new bounds and
 byte accounting. The Qt benchmark edits an offscreen stroke, returns to the
 cached region, compares with a full redraw and repeats through undo.
 
+### Notebook and tools sidebar
+
+Tap to navigate into an icon family or choose a tool. Drag the sidebar's
+canvas-side divider to reveal or fold columns without changing tools.
+The icon columns stay narrow; when settings have enough room, the same
+column switches from the vertical Quick controls to the full settings.
+A line and label preview the destination while the current panel stays
+in place. Between layouts, flick outward to open one more; pause before
+releasing to settle back to the lower fitting width. An inner divider folds its
+column and any dependent columns. When a grip has focus, use Left or
+Right to step between layouts.
+
+The **Colors** rail button opens swatches for the active tool without
+changing that tool. **Manage swatches…** opens the editor in the sidebar.
+
+The folder button opens the attached **Notebook** panel. **Open notebook**
+stays in the sidebar until **Browse files** launches the system picker.
+**Notebook pages** shows each page’s size and paper pattern without loading
+offscreen page artwork. Open **All tools** to find and pin tools, or select
+**Layers** to reorder with a grip. Keyboard users can focus a grip and press
+Up or Down. Holding on an object opens the available context actions beside it.
+The sliders icon opens **App settings** directly. Recording and pending
+trace actions live in its separate **Diagnostics** section.
+
+Use **Notebook → Palettes · Manage swatches** or the **Manage swatches…** link
+under a tool’s Color setting to edit literal swatches. Untouched preferences
+start with a curated Catppuccin Mocha swatch set. **Document colors · Linked
+swatches**, also available as **Document palettes…** under Color, edits the
+notebook’s independent named color references. Neither
+changes existing literal ink colors or the application theme.
+
 ### Canvas paper
 
-Open **Notebooks and actions → Canvas paper** to choose plain, ruled, rectangular
+Open **Notebook → Canvas paper** to choose plain, ruled, rectangular
 grid (equal spacings give squares), hexagonal grid, or dot grid, and optionally
 enter a custom paper color. Spacings are in canvas units; hex uses side length.
-Paper is an app appearance preference, independent of the UI theme and brush
-palettes. It follows canvas pan, zoom, and rotation but is not document content
-and is not selected, copied, or exported. Snapping is off by default.
+Paper color is stored per page; a new page starts from the selected app
+appearance or an explicit device paper preference. Patterns follow canvas pan,
+zoom, and rotation but are not document objects, so they are not selected,
+copied, or exported. Snapping is off by default.
 
 To use paper as an input aid, turn on **Snap to paper** in an individual
 construction tool's settings or in the artwork Line tool. Ruled paper offers

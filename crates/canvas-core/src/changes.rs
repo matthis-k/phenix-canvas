@@ -37,6 +37,15 @@ impl ObjectChange {
     }
 }
 impl DocumentChanges {
+    /// The caller has proved a sequential independent suffix and validated
+    /// its envelopes/providers, with all prior objects unchanged.
+    pub(crate) fn appended(doc:&Document,start:usize,from:u64,to:u64)->Self{
+        let objects=doc.objects[start..].iter().enumerate().map(|(i,o)|(
+            o.id,ObjectChange{before:None,after:Some(o.clone()),before_pos:None,after_pos:Some(start+i)}
+        )).collect();
+        Self{from_revision:from,to_revision:to,objects,next_id:doc.next_id,
+            object_order_changed:true,positions_preserved:true,..Default::default()}
+    }
     pub(crate) fn between(before:&Document,after:&Document,from:u64,to:u64)->Self{
         let mut out=Self{from_revision:from,to_revision:to,layers_changed:before.layers!=after.layers,
             measurement_changed:before.measurement!=after.measurement,next_id:after.next_id,..Default::default()};
@@ -81,8 +90,20 @@ impl DocumentChanges {
         out.resources_changed.extend(out.resources.keys().copied());
         out
     }
+    /// Return the unchanged-prefix boundary when every edited object
+    /// is new and occupies the final positions in the document.
+    pub fn appended_suffix_start(&self,current_len:usize)->Option<usize>{
+        if self.layers_changed||!self.positions_preserved||self.objects.is_empty(){return None;}
+        let start=current_len.checked_sub(self.objects.len())?;
+        self.objects.values().all(|change|change.before.is_none()&&
+            change.after.is_some()&&change.after_pos.is_some_and(|p|p>=start&&p<current_len)).then_some(start)
+    }
     pub fn render_ids(&self)->BTreeSet<u64>{self.objects.iter().filter(|(_,c)|c.render_changed()).map(|(id,_)|*id).collect()}
     pub fn removed_ids(&self)->impl Iterator<Item=u64>+'_ {self.objects.iter().filter(|(_,c)|c.after.is_none()).map(|(id,_)|*id)}
+    pub(crate) fn history_asset_bytes(&self)->usize{
+        self.resources.values().flat_map(|(before,after)|[before.as_ref(),after.as_ref()])
+            .flatten().map(|a|a.bytes.len()).fold(0,usize::saturating_add)
+    }
     pub(crate) fn rebased(&self,from:u64,reverse:bool)->Self{
         let mut next=self.clone();
         next.from_revision=from;next.to_revision=from.wrapping_add(1);
@@ -189,6 +210,31 @@ mod tests{
         reorder.apply(&mut replay);equivalent(&replay,&c);
         reorder.rebased(4,true).apply(&mut replay);equivalent(&replay,&b);
         assert!(replay.objects.iter().any(|o|o.id==third));
+        Ok(())
+    }
+    #[test]
+    fn independent_append_matches_general_diff_and_never_admits_rewrites()->Result<()>{
+        let mut base=Document::default();
+        for _ in 0..128{base.insert(0,"test",1,Value::Null)?;}
+        let mut next=base.clone();
+        let addition=next.insert(0,"test",1,serde_json::json!({"new":true}))?;
+        let start=base.independent_append_start(&next).unwrap();
+        let short=DocumentChanges::appended(&next,start,3,4);
+        let full=DocumentChanges::between(&base,&next,3,4);
+        assert_eq!(short.render_ids(),BTreeSet::from([addition]));
+        assert_eq!(short.render_ids(),full.render_ids());
+        assert_eq!(short.appended_suffix_start(next.objects.len()),Some(128));
+        let mut forward=base.clone();short.apply(&mut forward);
+        equivalent(&forward,&next);
+        let undo=short.rebased(4,true);
+        assert_eq!(undo.appended_suffix_start(base.objects.len()),None);
+        undo.apply(&mut forward);equivalent(&forward,&base);
+        let mut below=base.clone();
+        below.insert_below(64,0,"test",1,Value::Null)?;
+        assert!(base.independent_append_start(&below).is_none());
+        assert_eq!(DocumentChanges::between(&base,&below,3,4).appended_suffix_start(below.objects.len()),None);
+        next.translate(64,Point::new(1.,2.))?;
+        assert!(base.independent_append_start(&next).is_none());
         Ok(())
     }
     #[test]

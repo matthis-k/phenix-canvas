@@ -76,10 +76,10 @@ JNIEXPORT jboolean JNICALL Java_dev_phenix_canvas_MainActivity_nativeView(JNIEnv
     const char *v=(*env)->GetStringUTFChars(env,value,NULL); if(!v)return JNI_FALSE;
     bool ok=canvas_view(v); (*env)->ReleaseStringUTFChars(env,value,v); return ok;
 }
-JNIEXPORT jboolean JNICALL Java_dev_phenix_canvas_MainActivity_nativeExport(JNIEnv *env,jclass cls,jstring value) {
+JNIEXPORT jboolean JNICALL Java_dev_phenix_canvas_MainActivity_nativeExportNotebook(JNIEnv *env,jclass cls,jstring value) {
     (void)cls;
     const char *v=(*env)->GetStringUTFChars(env,value,NULL); if(!v)return JNI_FALSE;
-    bool ok=canvas_export(v); (*env)->ReleaseStringUTFChars(env,value,v); return ok;
+    bool ok=canvas_export_notebook(v); (*env)->ReleaseStringUTFChars(env,value,v); return ok;
 }
 
 #include <stdint.h>

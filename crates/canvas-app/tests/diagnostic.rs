@@ -74,3 +74,27 @@ fn diagnostic_construction_action_authority_and_replay()->canvas_core::Result<()
     assert!(imported.replay("test-build",canvas_standard::contributions()?).err().unwrap().to_string().contains("unauthorized diagnostic action at event 1"));
     Ok(())
 }
+
+#[test]
+fn semantic_replay_remembers_authoring_context_for_auto_selection()->canvas_core::Result<()>{
+    let normal="phenix.selection.select";
+    let guide="phenix.geometry.construct.line";
+    let mut doc=Document::default();
+    let reference=doc.insert(0,"phenix.geometry.guide.line",1,
+        serde_json::json!({"start":{"x":40.,"y":110.},"end":{"x":220.,"y":110.}}))?;
+    let mut recorder=SemanticRecorder::new(doc.clone(),canvas_standard::contributions()?,"test-build".into())?;
+    for tool in [guide,"phenix.navigation.pan",normal]{
+        recorder.execute(SemanticCommand::ActivateTool{tool:tool.into()})?;
+    }
+    recorder.execute(SemanticCommand::Gesture{tool:normal.into(),
+        samples:scenario_samples("pen",&[Point::new(120.,110.)])})?;
+    assert_eq!(recorder.editor().selection(),&[reference].into());
+    let mut bytes=vec![];
+    recorder.finish().write(&mut bytes)?;
+    let recording=SemanticRecording::read(bytes.as_slice())?;
+    let replayed=recording.replay("test-build",canvas_standard::contributions()?)?;
+    assert_eq!(replayed.selection(),&[reference].into());
+    assert_eq!(replayed.document(),&doc);
+    assert!(replayed.interaction_status(normal)?.unwrap().hint.starts_with("Construction"));
+    Ok(())
+}

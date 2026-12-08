@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
     private static native boolean nativeSave();
     private static native boolean nativeAction(String tool,String input);
     private static native boolean nativeView(String input);
-    private static native boolean nativeExport(String path);
+    private static native boolean nativeExportNotebook(String path);
     private static native byte[] nativeAsset(long id);
     private static native String nativeMenu(String id);
     private static native String nativeContextMenu(String id,double x,double y,boolean global);
@@ -1196,9 +1196,10 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){}
         return "Imported notebook";
     }
+    private static final long MAX_TRANSFER_BYTES = 256L * 1024 * 1024;
     private static void copy(InputStream in,OutputStream out) throws IOException {
         byte[] buffer=new byte[65536]; long size=0; int n;
-        while((n=in.read(buffer))!=-1){size+=n;if(size>256L*1024*1024)throw new IOException("File exceeds limit");out.write(buffer,0,n);}
+        while((n=in.read(buffer))!=-1){size+=n;if(size>MAX_TRANSFER_BYTES)throw new IOException("File exceeds limit");out.write(buffer,0,n);}
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
@@ -1217,11 +1218,21 @@ public final class MainActivity extends Activity {
             }else{target.delete();message("Invalid notebook; current notebook retained");}
         } else if(request==EXPORT_NOTE) {
             File temp=new File(getCacheDir(),"export-"+java.util.UUID.randomUUID()+".canvas");
+            boolean writingDestination=false;
             try {
-                if(!nativeExport(temp.getAbsolutePath()))throw new IOException("Export failed");
-                try(InputStream in=new FileInputStream(temp);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("No output");copy(in,out);}
+                if(!nativeExportNotebook(temp.getAbsolutePath()))throw new IOException("Export failed");
+                if(temp.length()>MAX_TRANSFER_BYTES){
+                    message("Notebook is too large to export from this app");return;
+                }
+                writingDestination=true;
+                try(InputStream in=new FileInputStream(temp);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("No output");
+                    copy(in,out);
+                }
                 message("Notebook exported");
-            }catch(Exception e){message("Notebook export failed");}finally{temp.delete();}
+            }catch(Exception e){
+                message(writingDestination?"Notebook export failed; the destination may be incomplete":"Could not prepare notebook backup");
+            }finally{temp.delete();}
         }
     }
     private void showContextMenu(JSONObject routed,List<JSONObject> media,float x,float y)throws JSONException{

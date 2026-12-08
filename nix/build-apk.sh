@@ -40,7 +40,14 @@ javac -encoding UTF-8 --release 8 -classpath "$android_jar" \
     -d "$work/classes" apps/android/java/dev/phenix/canvas/*.java
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$bt/d8" --min-api "$ANDROID_MIN_SDK" --lib "$android_jar" --output "$work/dex" "$work/classes.jar"
+# Both Android frontends ship the same launcher resources.
+icon_res=apps/qt/android/res
+"$bt/aapt2" compile -o "$work/launcher-res.zip" \
+    "$icon_res"/mipmap-*/phenix_canvas.* \
+    "$icon_res"/mipmap-xxxhdpi/phenix_canvas_foreground.png \
+    "$icon_res"/values/phenix_canvas_icon.xml
 "$bt/aapt2" link -I "$android_jar" --manifest apps/android/AndroidManifest.xml \
+    "$work/launcher-res.zip" \
     --min-sdk-version "$ANDROID_MIN_SDK" --target-sdk-version "$ANDROID_COMPILE_SDK" \
     -o "$work/base.apk"
 cp "$work/dex/classes.dex" "$work/package/"

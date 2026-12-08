@@ -40,6 +40,8 @@ pub trait Brush:Send+Sync{
     fn label(&self)->&'static str;
     fn icon(&self)->Option<&'static str>{None}
     fn icon_color_sample(&self)->Option<&'static str>{None}
+    fn palette_foreground(&self)->Option<&'static str>{None}
+    fn surfaces(&self)->&'static [&'static str]{&[]}
     fn group(&self)->Option<ToolGroup>{None}
     fn uniform_coverage(&self,_settings:&Value)->bool{false}
     /// Default guide-following preference, independently selected by each brush.
@@ -100,10 +102,13 @@ fn brush_settings_patch(parameters:&[Parameter],patch:&Value)->Value{
     patch
 }
 impl<B:Brush> Tool for BrushTool<B>{
+    fn authoring_context(&self)->Option<crate::AuthoringContext>{Some(crate::AuthoringContext::Artwork)}
     fn id(&self)->&'static str{self.0.tool_id()}
     fn label(&self)->&'static str{self.0.label()}
     fn icon(&self)->Option<&'static str>{self.0.icon()}
     fn icon_color_sample(&self)->Option<&'static str>{self.0.icon_color_sample()}
+    fn palette_foreground(&self)->Option<&'static str>{self.0.palette_foreground()}
+    fn surfaces(&self)->&'static [&'static str]{self.0.surfaces()}
     fn group(&self)->Option<ToolGroup>{self.0.group()}
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}
     fn requires_finger_ink(&self)->bool{true}
@@ -136,6 +141,7 @@ impl<B:Brush> Tool for BrushTool<B>{
     }
     fn overlay(&self,ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
         if ctx.settings["follow_guides"].as_bool().unwrap_or_else(||ctx.profile.is_construction()&&self.0.follow_guides_by_default()){ctx.reference_overlay(out)?;}
+        ctx.brush_replication_overlay(out)?;
         Ok(())
     }
     fn parameter_settings_edit(&self,ctx:&ToolRead<'_>,patch:&Value)->Result<Option<ParameterSettingsEdit>>{
@@ -153,7 +159,14 @@ impl<B:Brush> Tool for BrushTool<B>{
             *ctx.settings=update_parameter_overrides(&parameters,ctx.settings,&brush_settings_patch(&parameters,settings))?;return Ok(());
         }
         let provider=self.0.object_type();
-        provider.validate(1,&input)?;ctx.document.insert(ctx.layer,provider.id(),1,input)?;Ok(())
+        provider.validate(1,&input)?;
+        if let Some(copies)=ctx.initial_brush_copies()?{
+            let payload=std::sync::Arc::new(input);
+            for placement in std::iter::once(crate::Transform::default()).chain(copies.iter().copied()){
+                ctx.document.insert_shared(ctx.layer,provider.id(),1,payload.clone(),vec![],placement)?;
+            }
+        }else{ctx.document.insert(ctx.layer,provider.id(),1,input)?;}
+        Ok(())
     }
 }
 /// Geometry-driven subdivision of a retained parameter interval. Evaluate
@@ -287,13 +300,17 @@ impl<B:Brush> BrushTool<B>{
 }
 impl<B:Brush> GestureTool for BrushTool<B>{
     fn contact_preview(&self,ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&PreviewHistory>)->Result<Option<GesturePreview>>{
+        let samples_origin=samples.first().map(|s|ctx.view.to_document(s.position));
         let (input,details,format)=self.prepare(samples,ctx)?;
         let Some((samples,settings))=input else{return Ok(None);};
         let Some((mesh,state))=self.0.contact_samples(&samples,&settings,ctx,previous.and_then(|h|h.state.as_ref()))?else{return Ok(None);};
         let mut preview=GesturePreview::new(ctx.view);
         preview.state=state;
         details.emit(ctx.view,format,&mut preview.paths);
-        preview.contact_groups.push(crate::ContactPreviewGroup{source:None,transform:crate::Transform::default(),contacts:mesh});
+        if let Some(copies)=ctx.brush_copies(samples_origin)?{
+            preview.contact_groups.extend(copies.iter().map(|t|crate::ContactPreviewGroup{source:None,transform:*t,contacts:mesh.clone()}));
+        }
+        preview.contact_groups.insert(0,crate::ContactPreviewGroup{source:None,transform:crate::Transform::default(),contacts:mesh});
         Ok(Some(preview))
     }
     fn input(&self,samples:&[PointerSample],ctx:&ToolRead<'_>)->Result<Option<Value>>{
@@ -303,12 +320,33 @@ impl<B:Brush> GestureTool for BrushTool<B>{
         Ok(Some(payload))
     }
     fn preview_samples(&self,ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&PreviewHistory>)->Result<GesturePreview>{
+        let samples_origin=samples.first().map(|s|ctx.view.to_document(s.position));
         let (input,details,format)=self.prepare(samples,ctx)?;
         let mut p=GesturePreview::new(ctx.view);
-        if let Some((samples,settings))=input{p.state=self.0.render_samples_incremental(&samples,&settings,ctx,previous.and_then(|h|h.state.as_ref()),&mut p.paths)?;}
+        if let Some((samples,settings))=input{
+            p.state=self.0.render_samples_incremental(&samples,&settings,ctx,previous.and_then(|h|h.state.as_ref()),&mut p.paths)?;
+            place_preview(&mut p,ctx,samples_origin,self.0.uniform_coverage(&settings))?;
+        }
         details.emit(ctx.view,format,&mut p.paths);Ok(p)
     }
     fn preview(&self,ctx:&ToolRead<'_>,input:&Value)->Result<GesturePreview>{
-        let mut p=GesturePreview::new(ctx.view);self.0.render_preview(ctx,input,&mut p.paths)?;Ok(p)
+        let mut p=GesturePreview::new(ctx.view);
+        self.0.render_preview(ctx,input,&mut p.paths)?;
+        let settings=resolve_parameters(&self.parameters(ctx.profile),ctx.settings)?;
+        place_preview(&mut p,ctx,None,self.0.uniform_coverage(&settings))?;
+        Ok(p)
     }
+}
+
+/// Measure only the original gesture and keep the original paint order.
+fn place_preview(preview:&mut GesturePreview,ctx:&ToolRead<'_>,origin:Option<Point>,uniform:bool)->Result<()> {
+    let Some(copies)=ctx.brush_copies(origin)? else{return Ok(());};
+    let paths=std::mem::take(&mut preview.paths);
+    if paths.is_empty(){return Ok(());}
+    let count=preview.groups.len();
+    let mut extra=copies.iter().map(|t|(*t,paths.clone())).collect::<Vec<_>>();
+    preview.groups.push((crate::Transform::default(),paths));
+    preview.groups.append(&mut extra);
+    if uniform{preview.uniform_groups.extend(count..preview.groups.len());}
+    Ok(())
 }

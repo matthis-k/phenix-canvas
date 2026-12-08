@@ -14,6 +14,7 @@ fn decode(input:&Value)->Result<Viewport> {
     view.validate()?; Ok(view)
 }
 impl Tool for Pan {
+    fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn id(&self)-> &'static str { PAN }
     fn label(&self)-> &'static str { "Pan" }
     fn icon(&self)->Option<&'static str>{Some("M 12 3.5 V 20.5 M 8.5 7 L 12 3.5 L 15.5 7 M 8.5 17 L 12 20.5 L 15.5 17 M 3.5 12 H 20.5 M 7 8.5 L 3.5 12 L 7 15.5 M 17 8.5 L 20.5 12 L 17 15.5")}
@@ -53,6 +54,7 @@ impl GestureTool for Pan {
     fn preview(&self,_:&ToolRead<'_>,input:&Value)->Result<GesturePreview> { Ok(GesturePreview::new(decode(input)?)) }
 }
 impl Tool for Zoom {
+    fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn id(&self)-> &'static str { ZOOM }
     fn label(&self)-> &'static str { "Zoom" }
     fn icon(&self)->Option<&'static str>{Some("M 17 10 A 7 7 0 1 1 3 10 A 7 7 0 1 1 17 10 Z M 15 15 L 20.5 20.5 M 7 10 H 13 M 10 7 V 13")}

@@ -22,6 +22,7 @@ pub enum SemanticCommand{
     Action{tool:String,input:Value},
     View{view:Viewport},
     Profile{construction:bool},
+    ActivateTool{tool:String},
     Precision{factor:f64},
     Extent{width:f64,height:f64},
     Undo,
@@ -56,6 +57,8 @@ impl SemanticCommand{
             }
             Self::View{view}=>{view.validate()?;Ok(0)}
             Self::Profile{..}=>Ok(0),
+            Self::ActivateTool{tool} if id(tool)=>Ok(0),
+            Self::ActivateTool{..}=>Err("invalid recorded tool".into()),
             Self::Precision{factor} if (1. ..=2.).contains(factor)=>Ok(0),
             Self::Extent{width,height} if width.is_finite()&&height.is_finite()&&*width>0.&&*height>0.=>Ok(0),
             Self::Precision{..}|Self::Extent{..}=>Err("invalid recorded input configuration".into()),
@@ -77,6 +80,7 @@ impl SemanticCommand{
                 let changed=editor.interaction_profile()!=profile;
                 editor.set_interaction_profile(profile)?;Ok(changed)
             }
+            Self::ActivateTool{tool}=>editor.activate_tool(tool),
             Self::Precision{factor}=>{let changed=editor.input_precision!=*factor;editor.set_input_precision(*factor)?;Ok(changed)}
             Self::Extent{width,height}=>{let changed=editor.screen_extent!=[*width,*height];editor.set_screen_extent(*width,*height)?;Ok(changed)}
             Self::Undo=>Ok(editor.undo()),
@@ -108,20 +112,26 @@ struct RecordedEvent{
 #[serde(deny_unknown_fields)]
 struct Context{
     view:Viewport,selection:BTreeSet<u64>,active_layer:u64,
+    #[serde(default)]
+    quick_draw:bool,
+    #[serde(default,skip_serializing_if="crate::AuthoringContext::is_artwork")]
+    authoring_context:crate::AuthoringContext,
     construction:bool,precision:f64,extent:[f64;2],settings:BTreeMap<String,Value>,
     #[serde(default="default_paper_grid")]
     paper_grid:(u32,f64,f64),
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    paper_extent:Option<[f64;2]>,
 }
 fn default_paper_grid()->(u32,f64,f64){paper::PaperGrid::default().configuration()}
 impl Context{
     fn from_editor(e:&Editor)->Self{
         Self{view:e.view,selection:e.selection.clone(),active_layer:e.active_layer,
-            construction:e.profile.is_construction(),precision:e.input_precision,extent:e.screen_extent,settings:e.settings.clone(),paper_grid:e.paper_grid.configuration()}
+            construction:e.profile.is_construction(),quick_draw:e.quick_draw,authoring_context:e.authoring_context,precision:e.input_precision,extent:e.screen_extent,settings:e.settings.clone(),paper_grid:e.paper_grid.configuration(),paper_extent:e.paper_grid.extent()}
     }
     fn validate(&self,d:&Document)->Result<()>{
         self.view.validate()?;
         let (pattern,x,y)=self.paper_grid;
-        if paper::PaperGrid::new(pattern,x,y).is_none_or(|grid|grid.configuration()!=self.paper_grid){
+        if paper::PaperGrid::new(pattern,x,y).is_none_or(|grid|grid.configuration()!=self.paper_grid||self.paper_extent.is_some_and(|extent|grid.within(extent).is_none())){
             return Err("invalid recorded paper grid".into());
         }
         if !(1. ..=2.).contains(&self.precision)||self.extent.iter().any(|v|!v.is_finite()||*v<=0.)
@@ -137,11 +147,14 @@ impl Context{
             return Err("unknown recorded tool settings".into());
         }
         e.set_view(self.view)?;
+        e.set_quick_draw(self.quick_draw);
         let (pattern,x,y)=self.paper_grid;
-        e.set_paper_grid(paper::PaperGrid::new(pattern,x,y).ok_or("invalid recorded paper grid")?);
+        let grid=paper::PaperGrid::new(pattern,x,y).ok_or("invalid recorded paper grid")?;
+        e.set_paper_grid(self.paper_extent.and_then(|extent|grid.within(extent)).unwrap_or(grid));
         e.set_input_precision(self.precision)?;
         e.set_screen_extent(self.extent[0],self.extent[1])?;
         e.set_interaction_profile(if self.construction{InteractionProfile::Construction}else{InteractionProfile::Normal})?;
+        e.authoring_context=self.authoring_context;
         e.settings=self.settings.clone();e.selection=self.selection.clone();e.active_layer=self.active_layer;
         Ok(())
     }
@@ -250,8 +263,22 @@ impl SemanticRecording{
             }
             checkpoint(e.sequence+1,&editor)?;
         }
-        if editor.document()!=&self.final_document||Context::from_editor(&editor)!=self.final_context{
-            return Err("diagnostic final state diverged".into());
+        let actual=Context::from_editor(&editor);
+        let expected=&self.final_context;
+        let mut fields=Vec::new();
+        if editor.document()!=&self.final_document{fields.push("document");}
+        if actual.view!=expected.view{fields.push("view");}
+        if actual.selection!=expected.selection{fields.push("selection");}
+        if actual.active_layer!=expected.active_layer{fields.push("active layer");}
+        if actual.construction!=expected.construction{fields.push("interaction profile");}
+        if actual.precision!=expected.precision{fields.push("input precision");}
+        if actual.extent!=expected.extent{fields.push("viewport extent");}
+        if actual.settings!=expected.settings{fields.push("tool settings");}
+        if actual.paper_grid!=expected.paper_grid{fields.push("paper grid");}
+        if actual.paper_extent!=expected.paper_extent{fields.push("paper extent");}
+        if fields.is_empty()&&actual!=*expected{fields.push("editor context");}
+        if !fields.is_empty(){
+            return Err(format!("diagnostic final state diverged: {}",fields.join(", ")).into());
         }
         editor.render()?;
         Ok(editor)
@@ -265,7 +292,7 @@ impl SemanticRecording{
             ||!self.initial_context.selection.is_empty()||self.initial_context.active_layer!=0
             ||self.initial_context.construction||self.initial_context.precision!=1.
             ||self.initial_context.extent!=[1280.,800.]||!self.initial_context.settings.is_empty()
-            ||self.initial_context.paper_grid!=default_paper_grid(){
+            ||self.initial_context.paper_grid!=default_paper_grid()||self.initial_context.paper_extent.is_some(){
             return Err("recording needs its initial context; use semantic replay".into());
         }
         let mut steps=Vec::new();
@@ -342,7 +369,7 @@ impl SemanticCapture{
         }
         for tool in editor.contributions.tools(){
             if editor.interaction_status(tool.id())?.is_some_and(|s|s.pending){
-                return Err("finish the active draft before recording".into());
+                return Err(format!("finish or cancel the {} draft before recording",tool.label()).into());
             }
         }
         let initial_context=Context::from_editor(editor);

@@ -1,19 +1,24 @@
 //! SQLite notebook storage. Only the selected document and its assets need decoding.
 //! Keep these operations off the live input path.
 use crate::{
-    load_legacy_document,
+    encode_document_payload, load_legacy_document, MAX_DOCUMENT_PAYLOAD,
     paper::{PaperGrid, PaperPattern, PaperSnap},
     save_legacy_document, Asset, Document, Result,
 };
-use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{
+    backup::{Backup, StepResult},
+    params, Connection, OpenFlags, Transaction, TransactionBehavior,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+mod destinations;
+pub use destinations::{SavedDestination, MAX_DESTINATION_PAYLOAD};
+
 const FORMAT: i64 = 3;
-const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 const MAX_LAYOUT: usize = 1024;
 const MAX_PAGES: usize = 10_000;
 
@@ -124,6 +129,19 @@ pub struct PageLayout {
 }
 
 impl PageLayout {
+    /// The authored sheet bounds constrain acquisition, not existing objects.
+    pub fn capture_grid(self) -> PaperGrid {
+        let grid = self.paper.grid();
+        match self.size {
+            PageSize::Infinite => grid,
+            PageSize::Fixed { width_mm, height_mm } => {
+                // Same 96 logical units/inch mapping used by the Qt sheet.
+                let units_per_mm = 96. / 25.4;
+                grid.within([width_mm * units_per_mm, height_mm * units_per_mm]).unwrap_or(grid)
+            }
+        }
+    }
+
     fn validate(self) -> Result<()> {
         self.size.validate()?;
         if self.paper != PagePaper::new(self.paper.grid(), self.paper.snap) {
@@ -168,6 +186,39 @@ impl Notebook {
         Ok(notebook)
     }
 
+    /// Writes a standalone copy of committed notebook data to a new file.
+    /// Every copied page must decode before success. This does not save the
+    /// live editor or include device-local preferences.
+    /// Call from a background worker; a large notebook may take time to copy.
+    pub fn snapshot_to(&self, destination: impl AsRef<Path>) -> Result<()> {
+        let destination = destination.as_ref();
+        let source = self.connect(false)?;
+        version(&source)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)?;
+        let result = (|| {
+            let mut output = Connection::open_with_flags(destination, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            // Copy in one step so the snapshot sees a single committed
+            // source transaction, including pages still held in a WAL.
+            if !matches!(Backup::new(&source, &mut output)?.step(-1)?, StepResult::Done) {
+                return Err("notebook is busy; try making the copy again".into());
+            }
+            let mode: String = output.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
+            if mode != "delete" {
+                return Err("could not finish the standalone notebook copy".into());
+            }
+            drop(output);
+            Self::open(destination)?.validate_pages()?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(destination);
+        }
+        result
+    }
+
     /// Creates a new notebook without overwriting an existing file.
     pub fn create(path: impl AsRef<Path>, layout: PageLayout) -> Result<Self> {
         layout.validate()?;
@@ -196,14 +247,35 @@ impl Notebook {
     pub fn catalog(&self) -> Result<PageCatalog> {
         let mut db = self.connect(false)?;
         let tx = db.transaction()?;
-        let version = version(&tx)?;
-        let active = active_id(&tx, version)?;
+        Self::read_catalog(&tx, version(&tx)?)
+    }
+
+    /// Check every page against one read snapshot without opening an editor.
+    /// This deliberately preserves structurally valid unknown provider data.
+    pub fn validate_pages(&self) -> Result<()> {
+        let mut db = self.connect(false)?;
+        let tx = db.transaction()?;
+        let format = version(&tx)?;
+        for page in Self::read_catalog(&tx, format)?.pages {
+            read_page(&tx, format, page.id)?;
+        }
+        Ok(())
+    }
+
+    fn read_catalog(tx: &Transaction<'_>, version: i64) -> Result<PageCatalog> {
+        let active = active_id(tx, version)?;
         let pages = if version < FORMAT {
             vec![legacy_info()]
         } else {
-            let mut query = tx.prepare(
-                "SELECT id, CASE WHEN length(layout) <= ?1 THEN layout END FROM notebook_page ORDER BY id LIMIT ?2",
-            )?;
+            let sql = if has_page_order(tx)? {
+                "SELECT p.id, CASE WHEN length(p.layout) <= ?1 THEN p.layout END
+                 FROM notebook_page p LEFT JOIN notebook_page_order o ON o.page=p.id
+                 ORDER BY o.position IS NULL, o.position, p.id LIMIT ?2"
+            } else {
+                "SELECT id, CASE WHEN length(layout) <= ?1 THEN layout END
+                 FROM notebook_page ORDER BY id LIMIT ?2"
+            };
+            let mut query = tx.prepare(sql)?;
             let mut rows = query.query(params![MAX_LAYOUT, MAX_PAGES + 1])?;
             let mut pages = Vec::new();
             while let Some(row) = rows.next()? {
@@ -251,6 +323,18 @@ impl Notebook {
         outgoing: Option<&Document>,
         target: PageId,
     ) -> Result<Page> {
+        self.switch_page_prepared(expected, outgoing, target, Ok)
+    }
+
+    /// Prepare a destination from the exact transaction snapshot before committing.
+    /// A failed provider validation rolls back both the active marker and outgoing write.
+    pub fn switch_page_prepared<T>(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        target: PageId,
+        prepare: impl FnOnce(Page) -> Result<T>,
+    ) -> Result<T> {
         if let Some(document) = outgoing {
             document.validate()?;
         }
@@ -263,7 +347,7 @@ impl Notebook {
             if version == FORMAT {
                 set_active(tx, target)?;
             }
-            Ok(page)
+            prepare(page)
         })
     }
 
@@ -275,31 +359,142 @@ impl Notebook {
         outgoing: Option<&Document>,
         layout: PageLayout,
     ) -> Result<Page> {
+        self.append_page_with_document(expected,outgoing,layout,Document::default())
+    }
+
+    /// Initialize a new page in the same transaction that selects it.
+    pub fn append_page_with_document(
+        &self, expected:PageId, outgoing:Option<&Document>, layout:PageLayout, document:Document,
+    ) -> Result<Page> {
+        self.insert_page_after(expected, outgoing, None, layout, document)
+    }
+
+    /// Insert a prepared page after an anchor and select it. No anchor means
+    /// append at the end. Store its assets and outgoing edits atomically.
+    pub fn insert_page_after(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        after: Option<PageId>,
+        layout: PageLayout,
+        document: Document,
+    ) -> Result<Page> {
+        self.insert_page_after_prepared(expected, outgoing, after, layout, document, Ok)
+    }
+
+    /// Run fallible destination preparation before committing the notebook mutation.
+    pub fn insert_page_after_prepared<T>(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        after: Option<PageId>,
+        layout: PageLayout,
+        document: Document,
+        prepare: impl FnOnce(Page) -> Result<T>,
+    ) -> Result<T> {
         layout.validate()?;
-        if let Some(document) = outgoing {
-            document.validate()?;
+        document.validate()?;
+        self.write(|tx| {
+            prepare_page_insert(tx, expected, outgoing)?;
+            prepare(insert_and_select_page(tx, after, layout, document)?)
+        })
+    }
+
+    /// Insert all staged pages after the active page, preserving their
+    /// order, layouts and page-local assets. Select the first imported page.
+    /// No source page ever becomes globally addressed by its original ID.
+    pub fn insert_staged_pages(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        source: &Notebook,
+    ) -> Result<Page> {
+        self.insert_staged_pages_prepared(expected, outgoing, source, Ok)
+    }
+
+    /// Run fallible destination preparation before committing the notebook mutation.
+    pub fn insert_staged_pages_prepared<T>(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        source: &Notebook,
+        prepare: impl FnOnce(Page) -> Result<T>,
+    ) -> Result<T> {
+        if self.path.canonicalize()? == source.path.canonicalize()? {
+            return Err("cannot import a notebook into itself".into());
+        }
+        let incoming = source.catalog()?.pages;
+        if incoming.is_empty() {
+            return Err("no staged pages to import".into());
         }
         self.write(|tx| {
-            let version = require_active(tx, expected)?;
-            promote(tx, version)?;
-            if let Some(document) = outgoing {
-                save_page(tx, FORMAT, expected, document)?;
-            }
-            let (last, count): (i64, usize) =
-                tx.query_row("SELECT MAX(id), COUNT(*) FROM notebook_page", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
-            if count >= MAX_PAGES {
+            prepare_page_insert(tx, expected, outgoing)?;
+            let mut order = page_order(tx)?;
+            if incoming.len() > MAX_PAGES - order.len() {
                 return Err("notebook page count exceeds limit".into());
             }
-            let id = checked_id(last.checked_add(1).ok_or("notebook page IDs exhausted")?)?;
-            let document = Document::default();
-            insert_page(tx, id, layout, &document)?;
-            set_active(tx, id)?;
-            Ok(Page {
-                info: PageInfo { id, layout },
-                document,
-            })
+            let at = order.iter().position(|id| *id == expected).ok_or("anchor page is missing")? + 1;
+            let mut last: i64 = tx.query_row("SELECT MAX(id) FROM notebook_page", [], |row| row.get(0))?;
+            let mut first = None;
+            let mut new_ids = Vec::with_capacity(incoming.len());
+            for info in incoming {
+                last = last.checked_add(1).ok_or("notebook page IDs exhausted")?;
+                let id = checked_id(last)?;
+                let page = source.load_page(info.id)?;
+                insert_page(tx, id, page.info.layout, &page.document)?;
+                if first.is_none() {
+                    first = Some(Page { info: PageInfo { id, layout: page.info.layout }, document: page.document });
+                }
+                new_ids.push(id);
+            }
+            order.splice(at..at, new_ids);
+            store_page_order(tx, &order)?;
+            let page = first.ok_or("no staged pages to import")?;
+            set_active(tx, page.info.id)?;
+            prepare(page)
+        })
+    }
+
+    /// Duplicate a page after its original. Local object and asset IDs are
+    /// page-scoped, but the new page has its own identity and payload.
+    pub fn duplicate_page(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        source: PageId,
+    ) -> Result<Page> {
+        self.duplicate_page_prepared(expected, outgoing, source, Ok)
+    }
+
+    /// Run fallible destination preparation before committing the notebook mutation.
+    pub fn duplicate_page_prepared<T>(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        source: PageId,
+        prepare: impl FnOnce(Page) -> Result<T>,
+    ) -> Result<T> {
+        self.write(|tx| {
+            prepare_page_insert(tx, expected, outgoing)?;
+            let page = read_page(tx, FORMAT, source)?;
+            prepare(insert_and_select_page(tx, Some(source), page.info.layout, page.document)?)
+        })
+    }
+
+    /// Move source to the target's current position and keep the active page.
+    /// A downward move inserts after target; an upward move inserts before it.
+    pub fn move_page(&self, expected: PageId, source: PageId, target: PageId) -> Result<()> {
+        self.write(|tx| {
+            let version = require_active(tx, expected)?;
+            let mut order = if version < FORMAT { vec![PageId::FIRST] } else { page_order(tx)? };
+            let from = order.iter().position(|id| *id == source).ok_or("source page is missing")?;
+            let to = order.iter().position(|id| *id == target).ok_or("target page is missing")?;
+            if from != to {
+                order.remove(from);
+                order.insert(to, source);
+                store_page_order(tx, &order)?;
+            }
+            Ok(())
         })
     }
 
@@ -434,19 +629,95 @@ fn promote(db: &Connection, version: i64) -> Result<()> {
     Ok(())
 }
 
-fn payload(document: &Document) -> Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(document)?;
-    if bytes.len() > MAX_PAYLOAD {
-        return Err("document payload exceeds limit".into());
+fn has_page_order(db: &Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='notebook_page_order')",
+        [], |row| row.get(0),
+    )?)
+}
+
+fn page_order(db: &Connection) -> Result<Vec<PageId>> {
+    let sql = if has_page_order(db)? {
+        "SELECT p.id FROM notebook_page p LEFT JOIN notebook_page_order o ON o.page=p.id
+         ORDER BY o.position IS NULL, o.position, p.id LIMIT ?1"
+    } else {
+        "SELECT id FROM notebook_page ORDER BY id LIMIT ?1"
+    };
+    let mut statement = db.prepare(sql)?;
+    let rows = statement.query_map([MAX_PAGES + 1], |row| row.get(0))?;
+    let mut order = Vec::new();
+    for row in rows {
+        if order.len() == MAX_PAGES {
+            return Err("notebook page count exceeds limit".into());
+        }
+        order.push(checked_id(row?)?);
     }
-    Ok(bytes)
+    Ok(order)
+}
+
+fn store_page_order(db: &Connection, order: &[PageId]) -> Result<()> {
+    // Separate optional metadata: old-format SQL and foreign keys still use
+    // stable page IDs. Pages not yet in this table sort last by ascending ID.
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS notebook_page_order (
+            page INTEGER PRIMARY KEY REFERENCES notebook_page(id),
+            position INTEGER NOT NULL CHECK(position>=0)
+         );",
+    )?;
+    let mut statement = db.prepare(
+        "INSERT INTO notebook_page_order (page,position) VALUES (?1,?2)
+         ON CONFLICT(page) DO UPDATE SET position=excluded.position WHERE position<>excluded.position",
+    )?;
+    for (index, id) in order.iter().enumerate() {
+        statement.execute(params![id.0, index])?;
+    }
+    Ok(())
+}
+
+fn prepare_page_insert(tx: &Transaction<'_>, expected: PageId, outgoing: Option<&Document>) -> Result<()> {
+    let version = require_active(tx, expected)?;
+    promote(tx, version)?;
+    if let Some(document) = outgoing {
+        document.validate()?;
+        save_page(tx, FORMAT, expected, document)?;
+    }
+    Ok(())
+}
+
+fn insert_and_select_page(
+    tx: &Transaction<'_>, after: Option<PageId>, layout: PageLayout, document: Document,
+) -> Result<Page> {
+    let (last, count): (i64, usize) = tx.query_row(
+        "SELECT MAX(id), COUNT(*) FROM notebook_page", [], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if count >= MAX_PAGES {
+        return Err("notebook page count exceeds limit".into());
+    }
+    let id = checked_id(last.checked_add(1).ok_or("notebook page IDs exhausted")?)?;
+    if let Some(anchor) = after {
+        let mut order = page_order(tx)?;
+        let position = order.iter().position(|id| *id == anchor).ok_or("anchor page is missing")? + 1;
+        insert_page(tx, id, layout, &document)?;
+        if position < order.len() {
+            order.insert(position, id);
+            store_page_order(tx, &order)?;
+        }
+    } else {
+        insert_page(tx, id, layout, &document)?;
+    }
+    set_active(tx, id)?;
+    Ok(Page { info: PageInfo { id, layout }, document })
 }
 
 fn insert_page(db: &Connection, id: PageId, layout: PageLayout, document: &Document) -> Result<()> {
     db.execute(
         "INSERT INTO notebook_page VALUES (?1,?2,?3)",
-        params![id.0, encode_layout(layout)?, payload(document)?],
+        params![id.0, encode_layout(layout)?, encode_document_payload(document)?],
     )?;
+    let mut assets = db.prepare("INSERT INTO notebook_asset VALUES (?1,?2,?3,?4)")?;
+    for (asset_id, asset) in document.assets() {
+        assets.execute(params![id.0, asset_id, asset.mime, asset.bytes.as_ref()])?;
+    }
     Ok(())
 }
 
@@ -456,7 +727,7 @@ fn save_page(tx: &Transaction<'_>, version: i64, id: PageId, doc: &Document) -> 
     }
     let affected = tx.execute(
         "UPDATE notebook_page SET payload=?1 WHERE id=?2",
-        params![payload(doc)?, id.0],
+        params![encode_document_payload(doc)?, id.0],
     )?;
     if affected != 1 {
         return Err("notebook page is missing".into());
@@ -499,7 +770,7 @@ fn read_page(db: &Connection, version: i64, id: PageId) -> Result<Page> {
         "SELECT CASE WHEN length(layout) <= ?2 THEN layout END,
                 CASE WHEN length(payload) BETWEEN 1 AND ?3 THEN payload END
          FROM notebook_page WHERE id=?1",
-        params![id.0, MAX_LAYOUT, MAX_PAYLOAD],
+        params![id.0, MAX_LAYOUT, MAX_DOCUMENT_PAYLOAD],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let info = PageInfo {

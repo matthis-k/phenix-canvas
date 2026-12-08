@@ -75,3 +75,36 @@ Icon paths use a consistent 24-logical-pixel viewport, rounded 2-pixel strokes a
 Normal is assisted freehand: no angular increment, short-range geometric capture (5 logical pixels), free ink, and ordinary transient alignment rather than persistent attachments. Construction uses 5-degree angle increments where meaningful, 8-pixel geometric capture and explicit guides. A deliberately selected reference tool uses construction defaults even in Normal. Persistent links are an explicit tool option in either profile. Profile selection is runtime state; changes never modify document history, and pending drafts must be finished or canceled before switching. Explicit per-tool settings override the profile defaults. Nearby visible semantic artwork aligns edges and centers independently during translation without creating dependencies; capture distance is configurable. Translation previews now draw the actual edge/center alignment segments for single and group selection, and unconstrained semantic resize handles can acquire nearby external geometry only when the resulting handle meets the target. Generalized snap hysteresis and axis-specific resize candidates remain follow-up work; the existing shared capture resolver is retained.
 
 Rectangle, ellipse and oval now expose Quick diagonal as an ordinary representation alongside Boundaries and rotated-axis methods. Normal defaults to Quick diagonal and commits at release; Construction defaults to Boundaries, with an editable draft and explicit confirmation. An explicit method choice wins in either profile. The object payload/transform are unchanged by method choice; the construction metadata records the chosen method. Both methods share the same generated pointer scenarios.
+
+### Fill paint
+
+Fill keeps one authoring action per new region and reselects an existing
+fill on the same region. Confirm is only available for an eligible selected
+closed source; choosing a fill output cannot fill it again. Sweep adds only
+unpainted faces. Guide visibility and attachment reconciliation are unchanged.
+
+Use **Fill mode** in Fill's settings for Solid, Linear, Radial, Band, or Color
+Pins. Drag the two controls to position a linear ramp. Moving a radial center
+preserves the radius; the second control sets the spread. A band has a finite
+centerline (the highlighted color) and mirrored width controls (the outer
+color), with rounded falloff past the ends. For Color Pins, tap inside a
+selected fill to add a pin, tap a pin to select its color and opacity settings,
+drag a pin to move it, or use **Remove pin** while it is selected. Near an
+outline vertex, a pin snaps to that vertex. Set any opacity to zero for a fade.
+
+The native Qt renderer uses vector brushes for Linear, Radial, and Band.
+Color Pins use a bounded, cached field driven by distance through the filled
+region, avoiding shortcuts across holes and concave notches. All modes
+retain the semantic outline and editable authored color data without storing
+raster previews in the notebook. The experimental standalone SVG adapter
+keeps Linear and Radial ramps but falls back to one color for Band and Pins.
+
+**Line method** is shared by Line, Construct line, Ray and Infinite line. In From curve, start on a curve or edge and drag: the pointer snaps near the tangent and perpendicular axes in either direction, and releases when pulled away. Fixed angle uses the same relative geometry with an explicit angle (0° tangent, 90° perpendicular). A tap followed by a second placement also works. At a sharp corner choose either edge just off the corner. With Stay attached enabled, the document keeps the actual curve feature and native coordinate and recalculates both endpoints during edits.
+
+**Erase scope** uses the same Auto, Artwork, Construction, and Both choice as Normal selection. Quick shapes count as Artwork. Whole erasing an outline and its private construction definition is one transaction; a guide used by a surviving object is protected. Partial erasing clips the rendered outline and its private guide appearance without invalidating the underlying mathematical curve. Standalone construction guides are deleted with whole erasing, not trimmed by partial erasing.
+
+A rectangle's geometry owns its dimensions and derives its corners and edges. In Corners editing mode, any corner can resize the constrained rectangle. The selection action **Break apart into points and edges** releases the rectangle constraint, creating four shared points and four edge segments. A quick rectangle also gets a painted counterpart for each edge. Break apart is unavailable when an outside object still depends on the intact curve or area; references to named corners can follow their replacement points.
+
+**Erase target** defaults to **Whole shape**. Choose **Individual parts** to remove only touched edges of a rectangle without first opening the selection menu. Untouched edges retain shared corner identities; the rectangle constraint is released in the same undoable operation. Named corner followers are remapped as weak bindings: they still follow the point but cannot move or delete their source. A generated line endpoint is removed with its last owner, but an explicitly placed point or one used elsewhere stays. A composite with a dependency on an exact edge interior or area is protected from individual-part erasing rather than being erased whole.
+
+**Parallel** and **Perpendicular** are separate two-step choices under Line method. Pick a segment, ray, infinite line or straight edge, then tap the new through point. Drag instead on the placement step to choose the finite length or ray side. Unlike From curve, the new point is independent of the source location. With Stay attached, the source supplies direction only: rotating it rotates the result without moving the chosen point.

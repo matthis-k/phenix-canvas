@@ -51,10 +51,9 @@ public class CanvasActivity extends QtActivity {
         }
         return MISSING;
     }
-    // Qt 6.8 forwards generic stylus hover as mouse motion and does
-    // not deliver ACTION_BUTTON_PRESS to the tablet event filter.
-    // Normalize only button/contact edges; the C++ classifier decides
-    // whether an entire press was a menu click. Qt still owns ink samples.
+    // Qt 6.8 translates generic stylus hover to mouse motion, dropping
+    // changes of at most five physical pixels. Keep exact hover positions
+    // along with button/contact edges; Qt still owns native ink samples.
     private static volatile boolean hoverBridgeReady = false;
     public static void setHoverBridgeReady(boolean ready) { hoverBridgeReady = ready; }
     private static native void nativeBarrelState(float rawX, float rawY, boolean down, boolean contact, boolean reset);
@@ -111,7 +110,11 @@ public class CanvasActivity extends QtActivity {
             nativeBarrelState(event.getRawX(), event.getRawY(), reportedDown, contact, true);
             return;
         }
-        if (down != reportedDown || contact != reportedContact) {
+        boolean hover = !contact &&
+            (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE);
+        if (hover || down != reportedDown || contact != reportedContact) {
+            // Use floating-point Android coordinates; do not make ring
+            // motion depend on either its radius or Qt's mouse dead zone.
             nativeBarrelState(event.getRawX(), event.getRawY(), down, contact, false);
             reportedDown = down;
             reportedContact = contact;
@@ -141,8 +144,8 @@ public class CanvasActivity extends QtActivity {
             if (relevant) {
                 boolean contact = event.getDeviceId() == contactDevice || event.getPressure() > 0f;
                 reportBarrel(event, contact);
-                // Only consume non-contact side-button events. Contact and
-                // ordinary hover remain Qt's responsibility.
+                // Only consume non-contact side-button events. Qt still
+                // delivers ordinary hover to sidebar controls and other UI.
                 if (!contact && (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE)
                     && (event.getActionButton() & BARREL_MASK) != 0) return true;
             }

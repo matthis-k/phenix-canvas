@@ -12,6 +12,8 @@ case "$abi" in arm64-v8a|x86_64) ;; *) echo "Unsupported ABI: $abi" >&2; exit 2;
 : "${ANDROID_HOME:?Nix Android SDK required}"
 : "${ANDROID_NDK_HOME:?Nix Android NDK required}"
 : "${JAVA_HOME:?Nix JDK required}"
+: "${ANDROID_COMPILE_SDK:?Nix Android SDK version required}"
+: "${ANDROID_BUILD_TOOLS_VERSION:?Nix Android build tools version required}"
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
@@ -37,7 +39,7 @@ cat > "$GRADLE_USER_HOME/init.d/phenix-offline.init.gradle" <<'GRADLE'
 gradle.startParameter.offline = System.getenv('PHENIX_GRADLE_OFFLINE') == '1'
 GRADLE
 
-# Qt 6.8's FindEGL/FindGLESv2 compile probes succeed with the NDK,
+# Qt's FindEGL/FindGLESv2 compile probes succeed with the NDK,
 # but CMake's rooted header search can miss the symlinked Nix SDK.
 # Supply only the target NDK headers, never host OpenGL headers.
 ndk_include="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
@@ -50,6 +52,7 @@ test -f "$ndk_include/GLES2/gl2.h"
     -DANDROID_NDK_ROOT="$ANDROID_NDK_HOME" \
     -DEGL_INCLUDE_DIR:PATH="$ndk_include" -DGLESv2_INCLUDE_DIR:PATH="$ndk_include" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_MIN_SDK" \
+    -DCANVAS_ANDROID_COMPILE_SDK="$ANDROID_COMPILE_SDK" \
     -DCANVAS_ANDROID_VERSION_CODE="$version_code" \
     -DCANVAS_BUILD_REVISION="$revision" -DCMAKE_BUILD_TYPE=Debug
 
@@ -91,9 +94,14 @@ case "${PHENIX_GRADLE_OFFLINE:-0}" in
 esac
 mapfile -t apks < <(find "$build_dir" -path '*/outputs/apk/*/*.apk' -type f)
 test "${#apks[@]}" = 1
+# Test the signed APK, not just our own ELF; Qt, QML plugins, libc++ and
+# codec libraries can independently introduce 4 KiB-only segments.
+bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+python3 nix/check-android-elf-alignment.py "${apks[0]}" "$abi"
+"$bt/zipalign" -c -P 16 4 "${apks[0]}"
+"$bt/apksigner" verify --verbose "${apks[0]}"
 mkdir -p "$dist_dir"
 cp "${apks[0]}" "$dist_dir/phenix-canvas-qt-preview.apk"
 printf 'revision=%s\nversion_code=%s\nrenderer=automatic-contact-accumulation\n' \
     "$revision" "$version_code" > "$dist_dir/build-reference.txt"
 cat "$dist_dir/build-reference.txt"
-"$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner" verify --verbose "$dist_dir/phenix-canvas-qt-preview.apk"

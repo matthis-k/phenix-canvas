@@ -1,0 +1,145 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs
+
+Item {
+    id: media
+    required property var services
+    required property var chrome
+    MediaFrameRuntime { id: runtime; objectName: "mediaFrameRuntime"; surface: media.services }
+    readonly property bool dialogVisible: pdfFile.visible || multimediaFile.visible
+
+    function colors() {
+        return {
+            services: runtime,
+            surfaceColor: Qt.binding(() => media.chrome.surface),
+            textColor: Qt.binding(() => media.chrome.text),
+            accentColor: Qt.binding(() => media.chrome.accent)
+        }
+    }
+    readonly property var providers: [
+        {id: "phenix.media.pdf", rows: runtime.pdfFrames,
+         component: Qt.resolvedUrl("PdfFrameView.qml"), minSize: _ => [150,120],
+         initialProperties: () => media.colors()},
+        {id: "phenix.media.multimedia", rows: runtime.multimediaFrames,
+         component: Qt.resolvedUrl("MultimediaFrameView.qml"),
+         minSize: frame => [150,frame?.kind === "audio" ? 84 : 120],
+         initialProperties: () => Object.assign(media.colors(), {
+             allowInlinePlayer: Qt.binding(() => media.chrome.allowInteractiveOverlay && !media.dialogVisible),
+             inlineClipRect: Qt.binding(() => media.chrome.viewArea)
+         })}
+    ]
+    readonly property var indexTypes:[
+        {id:"phenix.media.pdf-frame",label:qsTr("PDF")},
+        {id:"phenix.media.raster",label:qsTr("Image")},
+        {id:"phenix.media.playback-frame",label:qsTr("Media"),kinds:{
+            audio:qsTr("Audio"),video:qsTr("Video"),youtube:qsTr("YouTube"),web_image:qsTr("Web image / GIF")}}
+    ]
+    readonly property var actions: [
+        {id: "placePdfFrame", order:20, shortLabel:qsTr("PDF"), label: qsTr("Place PDF frame…")},
+        {id: "placeMultimediaFrame", order:30, shortLabel:qsTr("Audio / video"), label: qsTr("Place audio or video…")},
+        {id: "openWebFramePanel", order:40, shortLabel:qsTr("Web media"), label: qsTr("Place from web…")},
+        {id:"placeImageFrame",order:10,shortLabel:qsTr("Image"),label:qsTr("Image…")}
+    ]
+    function invokeAction(id) {
+        if (id === "placePdfFrame") pdfFile.open()
+        else if (id === "placeMultimediaFrame") multimediaFile.open()
+        else if (id === "openWebFramePanel") chrome.showPanel(webForm)
+        else if (id === "placeImageFrame") return chrome.openTool("phenix.media.import")
+        else return false
+        return true
+    }
+    function destinationLabel(entry) {
+        return entry.provider === "canvas.pdf"
+            ? qsTr("PDF page %1").arg(Number(entry.payload.pdf_page)+1) : ""
+    }
+    function resolveDestination(provider,schema,target,area,checkOnly) {
+        return provider === "canvas.pdf" && schema === 1 && (checkOnly || runtime.resolveDestination(target,area))
+    }
+    function clipboardChoices(snapshot) {
+        const link = snapshot.hasUrls ? snapshot.url.toString() : snapshot.text.trim()
+        const kind = runtime.clipboardLinkKind(link)
+        if (!kind) return null
+        return {choices:[{label:kind === "youtube" ? qsTr("Paste as video") : qsTr("Paste as web image"),
+            input:{link:link}}]}
+    }
+    function invokeClipboard(input, point) {
+        return {ok:runtime.pasteMediaLinkAt(services.mapToItem(null,point.x,point.y),input.link)}
+    }
+
+    FileDialog {
+        id: pdfFile
+        objectName: "pdfFrameFileDialog"
+        title: qsTr("Place a PDF frame")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("PDF files (*.pdf)")]
+        onAccepted: runtime.insertPdfFrame(selectedFile, media.chrome.viewArea)
+    }
+    FileDialog {
+        id: multimediaFile
+        objectName: "multimediaFileDialog"
+        title: qsTr("Place audio or video")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("Media files (*.mp3 *.m4a *.aac *.flac *.wav *.ogg *.opus *.webm *.mp4 *.mkv *.mov *.mpg *.mpeg *.ogv)")]
+        onAccepted: runtime.addMultimediaFile(selectedFile, "", media.chrome.viewArea)
+    }
+    Component {
+        id: webForm
+        ColumnLayout {
+            objectName: "webFramePanel"
+            spacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Place from web"); font.pixelSize: 23; Layout.fillWidth: true }
+                ToolButton {
+                    text: "×"; Accessible.name: qsTr("Close")
+                    onClicked: media.chrome.hidePanel()
+                }
+            }
+            ComboBox {
+                id: webMediaKind
+                objectName: "webMediaKind"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Media type")
+                model: [qsTr("Image or GIF"), qsTr("YouTube video")]
+            }
+            TextField {
+                id: webMediaUrl
+                objectName: "webMediaUrl"
+                Layout.fillWidth: true
+                implicitHeight: media.chrome.touchTarget
+                maximumLength: 2048
+                inputMethodHints: Qt.ImhUrlCharactersOnly
+                placeholderText: qsTr("Paste an HTTPS link")
+                Accessible.name: placeholderText
+                onAccepted: if (webFrameAdd.enabled) webFrameAdd.clicked()
+            }
+            Label {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                color: media.chrome.secondaryText
+                text: webMediaKind.currentIndex === 0
+                    ? qsTr("The image host is contacted only when you load the frame.")
+                    : (runtime.youTubeInlineSupported
+                        ? qsTr("Placing the frame fetches a preview. The player loads only when you tap Play.")
+                        : qsTr("Placing the frame fetches a preview. This build opens the player in your browser."))
+            }
+            Button {
+                id: webFrameAdd
+                objectName: "placeWebFrame"
+                Layout.fillWidth: true; highlighted: true
+                text: qsTr("Place frame")
+                enabled: webMediaUrl.text.trim().length > 0
+                onClicked: {
+                    const url = webMediaUrl.text.trim()
+                    const area = media.chrome.viewArea
+                    const ok = webMediaKind.currentIndex === 0
+                        ? runtime.addWebImageFrame(url, area) : runtime.addYouTubeFrame(url, area)
+                    if (ok) media.chrome.hidePanel()
+                }
+            }
+            Item { Layout.fillHeight: true }
+        }
+    }
+}

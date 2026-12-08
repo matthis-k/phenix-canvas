@@ -70,6 +70,7 @@ pub struct PaperGrid {
     pub pattern: PaperPattern,
     x: f64,
     y: f64,
+    extent: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Copy)]
@@ -102,6 +103,25 @@ impl PaperGrid {
             pattern,
             x: x.clamp(8., 512.),
             y: y.clamp(8., 512.),
+            extent: None,
+        })
+    }
+
+    /// Optional paper edge in document coordinates, starting at (0, 0).
+    /// Kept separate from pitch/pattern: the same lattice spans infinite pages.
+    pub fn within(mut self, extent: [f64; 2]) -> Option<Self> {
+        if extent.iter().any(|side| !side.is_finite() || *side <= 0.) {
+            return None;
+        }
+        self.extent = Some(extent);
+        Some(self)
+    }
+
+    pub(crate) fn extent(self) -> Option<[f64; 2]> { self.extent }
+
+    fn contains(self, point: Point) -> bool {
+        self.extent.is_none_or(|[width, height]| {
+            point.x >= 0. && point.y >= 0. && point.x <= width && point.y <= height
         })
     }
 
@@ -143,6 +163,7 @@ impl PaperGrid {
         let mode = self.pattern.available_snap(mode);
         if mode == PaperSnap::Off
             || !self.legible(scale)
+            || !self.contains(q)
             || !q.x.is_finite()
             || !q.y.is_finite()
             || !tolerance.is_finite()
@@ -150,21 +171,24 @@ impl PaperGrid {
         {
             return None;
         }
-        let nearest = |coordinate: f64, pitch: f64| (coordinate / pitch).round() * pitch;
+        let nearest = |coordinate: f64, pitch: f64, axis: usize| {
+            let index = (coordinate / pitch).round();
+            self.extent.map_or(index, |size| index.min((size[axis] / pitch).floor())) * pitch
+        };
         let mut point = None;
         let mut line = None;
         let dist = |p: Point| (q.x - p.x).hypot(q.y - p.y);
         let nearer = |current: &mut Option<Point>, p| {
-            if current.is_none_or(|old| dist(p) < dist(old)) {
+            if self.contains(p) && current.is_none_or(|old| dist(p) < dist(old)) {
                 *current = Some(p);
             }
         };
         match self.pattern {
             PaperPattern::Plain => return None,
-            PaperPattern::Ruled => line = Some(Point::new(q.x, nearest(q.y, self.y))),
+            PaperPattern::Ruled => line = Some(Point::new(q.x, nearest(q.y, self.y, 1))),
             PaperPattern::Grid | PaperPattern::Dots => {
-                let x = nearest(q.x, self.x);
-                let y = nearest(q.y, self.y);
+                let x = nearest(q.x, self.x, 0);
+                let y = nearest(q.y, self.y, 1);
                 point = Some(Point::new(x, y));
                 if self.pattern == PaperPattern::Grid {
                     nearer(&mut line, Point::new(q.x, y));
@@ -311,6 +335,17 @@ impl PaperGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sized_sheets_never_snap_to_hidden_marks() {
+        let q = Point::new(95., 64.);
+        let infinite = PaperGrid::new(4, 32., 32.).unwrap();
+        let finite = infinite.within([95.5, 120.]).unwrap();
+        assert_eq!(infinite.nearby(q, 4., 1., PaperSnap::Points).unwrap().point, Point::new(96., 64.));
+        assert!(finite.nearby(q, 4., 1., PaperSnap::Points).is_none());
+        assert_eq!(finite.nearby(Point::new(63., 65.), 4., 1., PaperSnap::Points).unwrap().point, Point::new(64., 64.));
+        assert!(finite.nearby(Point::new(-1., 64.), 4., 1., PaperSnap::Points).is_none());
+    }
+
     #[test]
     fn paper_targets_match_visible_lattice_and_keep_their_kind() {
         let ruled = PaperGrid::new(1, 32., 24.).unwrap();

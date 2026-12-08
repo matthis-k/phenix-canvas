@@ -5,6 +5,7 @@ use super::{Object, RegionRelation};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum RelationRole{
     Handle,
+    RequiredHandle,
     Intersection,
     Path,
     Region,
@@ -13,17 +14,30 @@ pub(crate) enum RelationRole{
 
 impl RelationRole{
     pub(crate) fn cascades_on_removal(self)->bool{
-        matches!(self,Self::Path|Self::Attachment)
+        matches!(self,Self::Path|Self::Attachment|Self::RequiredHandle)
     }
 
     /// The original source identity survives a split. Incoming handle
     /// bindings may still resolve it; other source roles require a policy.
     pub(crate) fn blocks_source_split(self)->bool{
-        !matches!(self,Self::Handle)
+        !matches!(self,Self::Handle|Self::RequiredHandle)
     }
 }
 
 impl Object{
+    pub(crate) fn remap_relations(&mut self,ids:&std::collections::BTreeMap<u64,u64>)->super::Result<()>{
+        let translate=|value:&mut u64|->super::Result<()>{
+            *value=*ids.get(value).ok_or("a defining object is outside the copied frame")?;Ok(())
+        };
+        if let Some(a)=&mut self.attachment{translate(&mut a.parent)?;}
+        for a in self.geometry_bindings.values_mut(){translate(&mut a.object_id)?;}
+        if let Some(relation)=&mut self.intersection{
+            for a in &mut relation.curves{translate(&mut a.object_id)?;}
+        }
+        if let Some(relation)=&mut self.region_source{relation.remap(ids)?;}
+        if let Some(source)=&mut self.path_source{translate(source)?;}
+        Ok(())
+    }
     pub fn has_geometry_dependencies(&self)->bool{
         // A declared but malformed empty region must still get validated.
         !self.geometry_bindings.is_empty()||self.intersection.is_some()||self.region_source.is_some()||self.path_source.is_some()
@@ -33,7 +47,8 @@ impl Object{
         use RelationRole::*;
         // Select roles before flattening, so ownership-only queries do not
         // walk bindings or region spans they will never consume.
-        include(Handle).then_some(&self.geometry_bindings).into_iter().flat_map(|b|b.values().map(|a|(Handle,a.object_id)))
+        let role=if self.remove_with_geometry_source{RequiredHandle}else{Handle};
+        include(role).then_some(&self.geometry_bindings).into_iter().flat_map(move |b|b.values().map(move |a|(role,a.object_id)))
             .chain(self.intersection.as_ref().filter(|_|include(Intersection)).into_iter().flat_map(|r|r.curves.iter().map(|a|(Intersection,a.object_id))))
             .chain(self.path_source.filter(|_|include(Path)).map(|id|(Path,id)))
             .chain(self.region_source.as_ref().filter(|_|include(Region)).into_iter().flat_map(RegionRelation::sources).map(|id|(Region,id)))
@@ -42,6 +57,38 @@ impl Object{
 
     pub fn geometry_sources(&self)->impl Iterator<Item=u64>+'_{
         self.relation_sources(|role|role!=RelationRole::Attachment).map(|(_,id)|id)
+    }
+}
+
+/// Read-side lookup for highlighting direct dependents on pointer hover.
+#[derive(Default)]
+pub(crate) struct GeometryDependents(std::sync::OnceLock<std::collections::BTreeMap<u64,std::collections::BTreeSet<u64>>>);
+
+impl GeometryDependents {
+    pub(crate) fn of(&self, document:&super::Document, source:u64)->impl Iterator<Item=u64>+'_ {
+        self.0.get_or_init(||{
+            let mut by_source=std::collections::BTreeMap::<_,std::collections::BTreeSet<_>>::new();
+            for object in document.objects(){
+                for source in object.geometry_sources(){by_source.entry(source).or_default().insert(object.id);}
+            }
+            by_source
+        }).get(&source).into_iter().flatten().copied()
+    }
+
+    pub(crate) fn update(&mut self, changes:&super::DocumentChanges) {
+        let Some(index)=self.0.get_mut() else { return; };
+        for (&dependent,change) in &changes.objects{
+            let old=||change.before.iter().flat_map(Object::geometry_sources);
+            let new=||change.after.iter().flat_map(Object::geometry_sources);
+            if old().eq(new()){continue;}
+            for source in old(){
+                if let std::collections::btree_map::Entry::Occupied(mut entry)=index.entry(source){
+                    entry.get_mut().remove(&dependent);
+                    if entry.get().is_empty(){entry.remove();}
+                }
+            }
+            for source in new(){index.entry(source).or_default().insert(dependent);}
+        }
     }
 }
 
@@ -69,7 +116,7 @@ mod tests{
         let handle=add(&mut d,0);
         object(&mut d,path).path_source=Some(source);
         object(&mut d,child).attachment=Some(Attachment{parent:path,slot:"child".into()});
-        object(&mut d,handle).geometry_bindings.insert("position".into(),GeometryAnchor{
+        object(&mut d,handle).geometry_bindings.insert("position".into(),GeometryAnchor{weak:false,
             object_id:source,feature:FeatureCoordinate{feature:"point".into(),coordinate:Value::Null},
         });
         assert_eq!(d.object(child).unwrap().relation_sources(|_|true).collect::<Vec<_>>(),vec![(RelationRole::Attachment,path)]);
@@ -88,7 +135,7 @@ mod tests{
         let mut d=Document::default();
         let source=add(&mut d,0);
         let handle=add(&mut d,0);
-        object(&mut d,handle).geometry_bindings.insert("position".into(),GeometryAnchor{
+        object(&mut d,handle).geometry_bindings.insert("position".into(),GeometryAnchor{weak:false,
             object_id:source,feature:FeatureCoordinate{feature:"point".into(),coordinate:Value::Null},
         });
         let fragments=d.replace_fragments(source,vec![Value::Null,Value::Bool(true)]).unwrap();
@@ -125,4 +172,55 @@ mod tests{
         assert_eq!(d.objects().iter().map(|o|o.id).collect::<Vec<_>>(),vec![b]);
     }
 
+}
+
+/// Upgrade the historical geometry settings marker at the document boundary.
+/// The live deletion algorithm only knows about the generic lifetime policy.
+pub(crate) fn deserialize_objects<'de, D>(
+    deserializer: D,
+) -> std::result::Result<std::sync::Arc<Vec<Object>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    let mut objects = Vec::<Object>::deserialize(deserializer)?;
+    for item in &mut objects {
+        let Some(settings) = item.construction.as_mut().and_then(serde_json::Value::as_object_mut) else {
+            continue;
+        };
+        if settings.get("generated_defining_point") != Some(&serde_json::Value::Bool(true)) {
+            continue;
+        }
+        settings.remove("generated_defining_point");
+        if settings.is_empty() {
+            item.construction = None;
+        }
+        item.lifetime = super::ObjectLifetime::OwnedByGeometryUsers;
+    }
+    Ok(objects.into())
+}
+
+#[test]
+fn providers_can_define_lifetime_without_geometry_specific_payload() {
+    use crate::{Document, FeatureCoordinate, GeometryAnchor, ObjectLifetime};
+    let mut document=Document::default();
+    let source=document.insert(0,"external.marker",1,serde_json::Value::Null).unwrap();
+    let first=document.insert(0,"external.route",1,serde_json::Value::Null).unwrap();
+    let second=document.insert(0,"external.route",1,serde_json::Value::Null).unwrap();
+    document.set_object_lifetime(source,ObjectLifetime::OwnedByGeometryUsers).unwrap();
+    let anchor=GeometryAnchor{object_id:source,weak:false,feature:FeatureCoordinate{
+        feature:"placement".into(),coordinate:serde_json::Value::Null,
+    }};
+    document.bind_geometry(first,"source",anchor.clone()).unwrap();
+    document.bind_geometry(second,"source",anchor).unwrap();
+    let mut legacy=serde_json::to_value(&document).unwrap();
+    let item=legacy["objects"][0].as_object_mut().unwrap();
+    assert!(item.remove("lifetime").is_some());
+    item.insert("construction".into(),serde_json::json!({"generated_defining_point":true}));
+    let restored:Document=serde_json::from_value(legacy).unwrap();
+    assert_eq!(restored,document);
+    document.remove(first).unwrap();
+    assert!(document.object(source).is_some());
+    document.remove(second).unwrap();
+    assert!(document.object(source).is_none());
 }

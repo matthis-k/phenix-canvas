@@ -2,6 +2,13 @@
 set -Eeuo pipefail
 set -x
 pkg=dev.phenix.canvas.qtpreview
+if [[ -n "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:-}" ]]; then
+    actual_page_size="$(adb shell getconf PAGE_SIZE | tr -d '\r')"
+    if [[ "$actual_page_size" != "$CANVAS_ANDROID_EXPECT_PAGE_SIZE" ]]; then
+        echo "Expected Android page size $CANVAS_ANDROID_EXPECT_PAGE_SIZE; got $actual_page_size" >&2
+        exit 1
+    fi
+fi
 trap 'adb logcat -d -b crash; adb logcat -d -t 1000 | tail -200; adb exec-out screencap -p > qt-android-failure.png' ERR
 # Tablet-only target: 1920x1200 physical pixels at 240dpi, i.e.
 # the same 1280x800 logical viewport. The phone AVD capped the previous
@@ -176,49 +183,44 @@ lock_landscape
 wait_landscape_frame qt-android-reopened.png
 # Capture the actual Android settings panel through native accessibility
 # and touch events, not the desktop shell or a synthesized image.
-tap_accessible() {
+refresh_accessibility() {
     adb shell uiautomator dump /sdcard/canvas-ui.xml >/dev/null
     adb pull /sdcard/canvas-ui.xml /tmp/canvas-ui.xml >/dev/null
-    local xy
-    xy="$(python3 - "$1" <<'PY'
-import sys,re,xml.etree.ElementTree as ET
+}
+accessible_center() {
+    refresh_accessibility
+    python3 - "$1" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
 for node in ET.parse("/tmp/canvas-ui.xml").iter("node"):
-    if sys.argv[1] in (node.get("content-desc"),node.get("text")):
-        b=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
-        if len(b)==4 and b[2]>b[0] and b[3]>b[1]:
-            print((b[0]+b[2])//2,(b[1]+b[3])//2)
-            break
+    if sys.argv[1] in (node.get("content-desc"), node.get("text")):
+        bounds = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+        if len(bounds) == 4:
+            x, y, right, bottom = bounds
+            if right > x and bottom > y:
+                print((x + right) // 2, (y + bottom) // 2)
+                break
 else:
-    raise SystemExit("Missing accessible control: "+sys.argv[1])
+    raise SystemExit("Missing accessible control: " + sys.argv[1])
 PY
-)"
-    adb shell input tap $xy
+}
+tap_accessible() {
+    local x y
+    read -r x y <<< "$(accessible_center "$1")"
+    adb shell input tap "$x" "$y"
     sleep 1
 }
 # The root starts closed. Discover the brush family and open the
 # family with a swipe, then invoke the active item with a hold.
 swipe_accessible_inward() {
-    adb shell uiautomator dump /sdcard/canvas-ui.xml >/dev/null
-    adb pull /sdcard/canvas-ui.xml /tmp/canvas-ui.xml >/dev/null
-    local xy
-    xy="$(python3 - "$1" <<'PY'
-import sys,re,xml.etree.ElementTree as ET
-for node in ET.parse("/tmp/canvas-ui.xml").iter("node"):
-    if sys.argv[1] in (node.get("content-desc"),node.get("text")):
-        b=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
-        if len(b)==4 and b[2]>b[0] and b[3]>b[1]:
-            print((b[0]+b[2])//2,(b[1]+b[3])//2)
-            break
-else:
-    raise SystemExit("Missing accessible swipe origin: "+sys.argv[1])
-PY
-)"
-    local x y
-    read -r x y <<< "$xy"
+    local x y dx=110
+    read -r x y <<< "$(accessible_center "$1")"
+    if (( x > 960 )); then dx=-110; fi
     if [[ "${2:-swipe}" == hold ]]; then
         adb shell input swipe "$x" "$y" "$x" "$y" 1000
     else
-        adb shell input swipe "$x" "$y" "$((x+110))" "$y" 300
+        adb shell input swipe "$x" "$y" "$((x+dx))" "$y" 300
     fi
     sleep 1
 }
@@ -226,9 +228,32 @@ swipe_accessible_inward "Brushes"
 adb exec-out screencap -p > qt-android-tablet-brush-family.png
 swipe_accessible_inward "Ink pen" hold
 adb exec-out screencap -p > qt-android-tablet-gesture-settings.png
-tap_accessible "Expand tool settings"
+# Quick/full settings are width stops on the sidebar, not separate buttons.
+# Derive the grip location from Accessibility and use a real border drag.
+expect_full_settings() {
+    refresh_accessibility
+    python3 - "$1" <<'PYFULL'
+import sys
+import xml.etree.ElementTree as ET
+names = [label for node in ET.parse("/tmp/canvas-ui.xml").iter("node")
+         for label in (node.get("content-desc"), node.get("text"))]
+full = any(label in ("Pin tool", "Unpin tool") for label in names)
+assert full == (sys.argv[1] == "true"), ("Unexpected full settings visibility", full)
+PYFULL
+}
+read -r quick_x grip_y <<< "$(accessible_center "Resize sidebar")"
+direction=1
+if (( quick_x > 960 )); then direction=-1; fi
+adb shell input swipe "$quick_x" "$grip_y" "$((quick_x+direction*620))" "$grip_y" 600
+sleep 1
+expect_full_settings true
 adb exec-out screencap -p > qt-android-tablet-full-settings.png
-tap_accessible "Collapse to quick settings"
+read -r full_x grip_y <<< "$(accessible_center "Resize sidebar")"
+adb shell input swipe "$full_x" "$grip_y" "$((quick_x+direction*5))" "$grip_y" 600
+sleep 1
+expect_full_settings false
+read -r restored_x _ <<< "$(accessible_center "Resize sidebar")"
+test "$quick_x" = "$restored_x"
 adb exec-out screencap -p > qt-android-tablet-compact-settings.png
 # Exercise the default accelerated path without enabling a hidden setting.
 adb logcat -d | grep -F "Canvas contact renderer: GPU"
