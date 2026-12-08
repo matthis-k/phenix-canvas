@@ -169,11 +169,16 @@ impl ClipboardFragment{
         let scope=ctx.document.layer_scope(*ctx.active_layer);
         if let Some(local)=self.local_cut.as_ref().filter(|local|{
             ctx.clipboard_owner.is_some_and(|owner|Arc::ptr_eq(&local.editor,owner))&&
-            local.removed.iter().all(|id|ctx.document.object(*id).is_none())&&
-            local.external.iter().all(|id|ctx.document.object(*id)
-                .is_some_and(|o|!o.geometry_unavailable&&ctx.document.layer_scope(o.layer)==scope))
+            local.removed.iter().all(|id|ctx.document.object(*id).is_none())
         }){
-            let created=local.fragment.paste_impl(ctx,at,local.external.iter().copied())?;
+            let available:BTreeSet<_>=local.external.iter().copied().filter(|id|ctx.document.object(*id)
+                .is_some_and(|o|!o.geometry_unavailable&&ctx.document.layer_scope(o.layer)==scope)).collect();
+            let mut fragment=local.fragment.clone();
+            if available.len()!=local.external.len(){
+                let missing=local.external.difference(&available).copied().collect();
+                fragment.prune_missing_sources(missing);
+            }
+            let created=fragment.paste_impl(ctx,at,available.into_iter())?;
             // Only the first in-place paste is a move. Repeated pastes are
             // copies, never additional links into the source graph.
             if let Some(stored)=ctx.clipboard.as_mut().filter(|stored|
@@ -183,6 +188,23 @@ impl ClipboardFragment{
             return Ok(created);
         }
         self.paste_impl(ctx,at,std::iter::empty())
+    }
+    fn prune_missing_sources(&mut self,mut missing:BTreeSet<u64>){
+        let mut dependents=BTreeMap::<u64,Vec<u64>>::new();
+        for object in self.objects.iter(){
+            for (_,source) in object.relation_sources(|role|role!=RelationRole::Handle){
+                dependents.entry(source).or_default().push(object.id);
+            }
+        }
+        let mut stack:Vec<_>=missing.iter().copied().collect();
+        while let Some(id)=stack.pop(){
+            for child in dependents.remove(&id).unwrap_or_default(){if missing.insert(child){stack.push(child);}}
+        }
+        let objects=Arc::make_mut(&mut self.objects);
+        objects.retain(|o|!missing.contains(&o.id));
+        for object in objects.iter_mut(){object.geometry_bindings.retain(|_,a|!missing.contains(&a.object_id));}
+        let resources:BTreeSet<_>=objects.iter().flat_map(|o|o.resources.iter().copied()).collect();
+        Arc::make_mut(&mut self.assets).retain(|id,_|resources.contains(id));
     }
     fn paste_impl(&self,ctx:&mut ToolContext<'_>,at:Point,external:impl Iterator<Item=u64>)->Result<BTreeSet<u64>>{
         if !at.x.is_finite()||!at.y.is_finite(){return Err("invalid paste position".into());}

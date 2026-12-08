@@ -4402,3 +4402,28 @@ fn reconnected_diagram_labels_and_ink_survive_backup_and_reopen()->Result<()>{
     assert_eq!(reopened.document().objects().len(),5);
     Ok(())
 }
+
+fn moved_diagram_edges(delete_peer:bool) -> Result<(usize,usize,usize)> {
+    let mut e=Editor::new(Document::default(),standard())?;
+    let diagram="phenix.diagram.edit";let select="phenix.selection.select";
+    e.apply(diagram,0,json!({"action":"import","source":"flowchart LR\nA[Start] --> B[First]\nA --> C[Second]"}))?;
+    let edges:Vec<_>=e.document().objects().iter().filter(|o|o.type_id=="phenix.diagram.connector")
+        .map(|o|(o.geometry_bindings["start"].object_id,o.geometry_bindings["end"].object_id)).collect();
+    assert_eq!(edges.len(),2);assert_eq!(edges[0].0,edges[1].0);assert_ne!(edges[0].1,edges[1].1);
+    e.apply(select,0,json!({"context":"cut","ids":[edges[0].0]}))?;
+    if delete_peer {e.apply(select,0,json!({"context":"delete","ids":[edges[0].1]}))?;}
+    assert!(e.document().object(edges[1].1).is_some());
+    e.apply(select,0,json!({"context":"paste","at":{"x":200.,"y":350.}}))?;
+    let live=e.document().objects().iter().filter(|o|o.type_id=="phenix.diagram.connector").count();
+    let panel=e.row_panel(diagram)?.unwrap();
+    let exported=panel.actions.iter().filter_map(|a|a.text.as_ref()).filter(|t|t.read_only)
+        .map(|t|t.initial.matches("-->").count()).max().unwrap_or(0);
+    Ok((edges.len(),live,exported))
+}
+
+#[test]
+fn cut_keeps_each_surviving_diagram_connection() -> Result<()> {
+    assert_eq!(moved_diagram_edges(false)?,(2,2,2));
+    assert_eq!(moved_diagram_edges(true)?,(2,1,1));
+    Ok(())
+}
