@@ -11,3 +11,6 @@ rusqlite.workspace = true
 phenix-plugin.workspace = true
 kurbo.workspace = true
 canvas-render.workspace = true
+
+[target."cfg(not(unix))".dependencies]
+same-file = "1.0.6"

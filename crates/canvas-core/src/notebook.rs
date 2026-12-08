@@ -16,6 +16,8 @@ use std::{
 };
 
 mod destinations;
+mod session;
+pub use session::NotebookReadSnapshot;
 pub use destinations::{SavedDestination, MAX_DESTINATION_PAYLOAD};
 
 const FORMAT: i64 = 3;
@@ -174,13 +176,14 @@ pub struct Page {
 #[derive(Clone, Debug)]
 pub struct Notebook {
     path: PathBuf,
+    editor: Option<Arc<std::sync::Mutex<session::EditorFile>>>,
 }
 
 impl Notebook {
     /// Opens an existing notebook or a legacy document, without modifying it.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let notebook = Self {
-            path: path.as_ref().to_owned(),
+            path: path.as_ref().to_owned(), editor: None,
         };
         version(&notebook.connect(false)?)?;
         Ok(notebook)
@@ -191,9 +194,10 @@ impl Notebook {
     /// live editor or include device-local preferences.
     /// Call from a background worker; a large notebook may take time to copy.
     pub fn snapshot_to(&self, destination: impl AsRef<Path>) -> Result<()> {
-        let destination = destination.as_ref();
-        let source = self.connect(false)?;
-        version(&source)?;
+        Self::copy_database(&self.connect(false)?, destination.as_ref(), |_| Ok(()))
+    }
+    fn copy_database(source:&Connection,destination:&Path,overlay:impl FnOnce(&Self)->Result<()>) -> Result<()> {
+        version(source)?;
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -202,7 +206,7 @@ impl Notebook {
             let mut output = Connection::open_with_flags(destination, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             // Copy in one step so the snapshot sees a single committed
             // source transaction, including pages still held in a WAL.
-            if !matches!(Backup::new(&source, &mut output)?.step(-1)?, StepResult::Done) {
+            if !matches!(Backup::new(source, &mut output)?.step(-1)?, StepResult::Done) {
                 return Err("notebook is busy; try making the copy again".into());
             }
             let mode: String = output.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
@@ -210,7 +214,9 @@ impl Notebook {
                 return Err("could not finish the standalone notebook copy".into());
             }
             drop(output);
-            Self::open(destination)?.validate_pages()?;
+            let copy=Self::open(destination)?;
+            overlay(&copy)?;
+            copy.validate_pages()?;
             Ok(())
         })();
         if result.is_err() {
@@ -223,7 +229,7 @@ impl Notebook {
     pub fn create(path: impl AsRef<Path>, layout: PageLayout) -> Result<Self> {
         layout.validate()?;
         let notebook = Self {
-            path: path.as_ref().to_owned(),
+            path: path.as_ref().to_owned(), editor: None,
         };
         std::fs::OpenOptions::new()
             .write(true)
@@ -529,6 +535,9 @@ impl Notebook {
     }
 
     fn write<T>(&self, action: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        if let Some(editor)=&self.editor {
+            return editor.lock().map_err(|_| "notebook lock poisoned")?.write(&self.path,action);
+        }
         let mut db = self.connect(true)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = action(&tx)?;

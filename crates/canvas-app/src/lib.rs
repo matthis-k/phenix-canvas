@@ -10,6 +10,7 @@ use std::{ffi::{c_char, CStr, CString}, path::PathBuf, panic::{catch_unwind, Ass
 struct Session {
     editor: Editor,
     file: PathBuf,
+    notebook: Option<Notebook>,
     page: PageInfo,
     page_history:PageHistory,
     dirty: bool,
@@ -56,12 +57,16 @@ impl Session {
     fn open(file: PathBuf) -> Result<Self> { Self::open_with_paper(file,None) }
     fn open_with_paper(file:PathBuf,paper:Option<[u8;3]>)->Result<Self>{
         let awaiting_first_save = !file.try_exists()?;
-        let Page{info:page,document}=if !awaiting_first_save{Notebook::open(&file)?.active_page()?}
-            else{Page{info:PageInfo{id:PageId::FIRST,layout:PageLayout::default()},document:new_page_document(paper)?}};
+        let (notebook,Page{info:page,document})=if awaiting_first_save {
+            (None,Page{info:PageInfo{id:PageId::FIRST,layout:PageLayout::default()},document:new_page_document(paper)?})
+        } else {
+            let (book,page)=Notebook::open_editor(&file)?;
+            (Some(book),page)
+        };
         let mut editor=Editor::new(document,canvas_standard::contributions()?)?;
         editor.set_paper_grid(page.layout.capture_grid());
         Ok(Self {
-            editor,page,page_history:PageHistory::default(),
+            editor,page,notebook,page_history:PageHistory::default(),
             dirty: awaiting_first_save, awaiting_first_save,
             published:BTreeMap::new(),published_revision:None,published_palette:NamedPalette::default(),published_order:vec![],published_live:vec![],live:None,invocation:None,contact_rendering:false,diagnostic:None,
             file,
@@ -272,7 +277,7 @@ impl Session {
     }
     fn save(&mut self) -> Result<()> {
         if self.dirty {
-            save_page_snapshot(&self.file,self.page.id,self.editor.document(),self.awaiting_first_save)?;
+            self.notebook=Some(save_page_snapshot(&self.file,self.page.id,self.editor.document(),self.notebook.as_ref())?);
             self.dirty=false;
             self.awaiting_first_save=false;
         }
@@ -595,16 +600,10 @@ fn open_notebook(path:PathBuf,paper:Option<[u8;3]>)->Result<bool>{
     *session = Some(opened);
     Ok(true)
 }
-fn save_page_snapshot(path:&std::path::Path,page:PageId,document:&Document,first_save:bool)->Result<()> {
-    if first_save {
-        if page!=PageId::FIRST{return Err("invalid first page".into());}
-        canvas_core::save_new(path,document)?;
-    }else{
-        // A missing file may have other pages that are not in memory.
-        // Never reconstruct it from the active page and report success.
-        Notebook::open(path)?.save_active(page,document)?;
-    }
-    Ok(())
+fn save_page_snapshot(path:&std::path::Path,page:PageId,document:&Document,book:Option<&Notebook>)->Result<Notebook> {
+    if let Some(book)=book {book.save_active(page,document)?;Ok(book.clone())}
+    else if page==PageId::FIRST {Notebook::first_editor_save(path,document)}
+    else {Err("invalid first page".into())}
 }
 
 fn page_wire(page:PageInfo)->Value{
@@ -689,7 +688,7 @@ pub unsafe extern "C" fn canvas_notebook_page_action(input:*const c_char)->bool{
                 ))?)
             }else{None};
             if s.awaiting_first_save{s.save()?;}
-            let notebook=Notebook::open(&s.file)?;
+            let notebook=s.notebook.clone().ok_or("notebook has not been saved")?;
             if action=="layout"{
                 let layout=layout.unwrap();
                 notebook.set_active_layout(s.page.id,layout)?;
@@ -1369,16 +1368,15 @@ pub unsafe extern "C" fn canvas_diagnostic_native_finish(bundle:*const c_char)->
 // snapshot is flushed. Input can continue against the live editor.
 fn flush_current_notebook() -> Result<PathBuf> {
     let (path, pending) = session(|s| {
-        let pending = s.dirty.then(|| (s.page.id, s.editor.document().clone(), s.awaiting_first_save));
+        let pending = s.dirty.then(|| (s.page.id, s.editor.document().clone(), s.notebook.clone()));
         s.dirty = false;
         Ok((s.file.clone(), pending))
     })?;
-    if let Some((page, document, first_save)) = pending {
-        if let Err(error) = save_page_snapshot(&path, page, &document, first_save) {
-            session(|s| { s.dirty = true; Ok(()) })?;
-            return Err(error);
+    if let Some((page, document, book))=pending {
+        match save_page_snapshot(&path,page,&document,book.as_ref()) {
+            Ok(saved) => session(|s| {s.notebook=Some(saved);s.awaiting_first_save=false;Ok(())})?,
+            Err(error) => {session(|s| {s.dirty=true;Ok(())})?;return Err(error);}
         }
-        if first_save{session(|s|{s.awaiting_first_save=false;Ok(())})?;}
     }
     Ok(path)
 }
@@ -1943,6 +1941,17 @@ pub extern "C" fn canvas_input_precision(factor:f64)->bool{
         s.record(command,|e|{let changed=e.input_precision()!=factor;e.set_input_precision(factor)?;Ok(changed)},|v|*v)?;
         Ok(true)
     }))
+}
+/// Write pending work to an unused staging path without flushing the primary.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_recover_notebook(path:*const c_char)->bool {
+    guard(false,||{
+        let path=PathBuf::from(unsafe{string(path)}?);
+        let _save=SAVE_LOCK.lock().map_err(|_|"save lock poisoned")?;
+        let (book,page,document)=session(|s|Ok((s.notebook.clone(),s.page.id,s.editor.document().clone())))?;
+        if let Some(book)=book{book.recovery_copy(&path,page,&document)?;}else{canvas_core::save_new(&path,&document)?;}
+        Ok(true)
+    })
 }
 /// Export a standalone copy of the active notebook, not just its active page.
 /// The destination must be a new local staging file.

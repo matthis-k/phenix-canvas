@@ -118,6 +118,7 @@ size_t canvas_page_output_asset_len(const CanvasPageOutput *snapshot,uint64_t id
 bool canvas_page_output_asset_copy(const CanvasPageOutput *snapshot,uint64_t id,uint8_t *out,size_t len);
 void canvas_page_output_free(CanvasPageOutput *snapshot);
 bool canvas_notebook_page_action(const char *input);
+bool canvas_recover_notebook(const char *path);
 bool canvas_export_notebook(const char *path);
 size_t canvas_asset_len(uint64_t id);
 bool canvas_asset_copy(uint64_t id, uint8_t *dst, size_t len);

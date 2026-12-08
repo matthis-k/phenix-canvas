@@ -144,7 +144,7 @@ pub unsafe extern "C" fn canvas_save_viewport_destination(
         session(|s| {
             let saved = SavedView::capture(s.page.id, s.editor.view(), rect)?;
             if !s.file.exists() { s.save()?; }
-            Notebook::open(&s.file)?.add_saved_destination(&label, VIEWPORT, VERSION, &serde_json::to_string(&saved)?)?;
+            s.notebook.as_ref().ok_or("notebook has not been saved")?.add_saved_destination(&label, VIEWPORT, VERSION, &serde_json::to_string(&saved)?)?;
             Ok(true)
         })
     })
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn canvas_add_saved_destination(
         let _save = SAVE_LOCK.lock().map_err(|_| "save lock poisoned")?;
         session(|s| {
             if !s.file.exists() { s.save()?; }
-            Notebook::open(&s.file)?.add_saved_destination(&label, &provider, schema, &payload)?;
+            s.notebook.as_ref().ok_or("notebook has not been saved")?.add_saved_destination(&label, &provider, schema, &payload)?;
             Ok(true)
         })
     })
@@ -207,8 +207,8 @@ pub unsafe extern "C" fn canvas_rename_saved_destination(id: i64, label: *const 
     guard(false, || {
         let label = unsafe { string(label) }?;
         let _save = SAVE_LOCK.lock().map_err(|_| "save lock poisoned")?;
-        let file = session(|s| Ok(s.file.clone()))?;
-        Notebook::open(file)?.rename_saved_destination(id, &label)?;
+        let book=session(|s|s.notebook.clone().ok_or_else(||"notebook has not been saved".into()))?;
+        book.rename_saved_destination(id, &label)?;
         Ok(true)
     })
 }
@@ -217,8 +217,8 @@ pub unsafe extern "C" fn canvas_rename_saved_destination(id: i64, label: *const 
 pub extern "C" fn canvas_remove_saved_destination(id: i64) -> bool {
     guard(false, || {
         let _save = SAVE_LOCK.lock().map_err(|_| "save lock poisoned")?;
-        let file = session(|s| Ok(s.file.clone()))?;
-        Notebook::open(file)?.remove_saved_destination(id)?;
+        let book=session(|s|s.notebook.clone().ok_or_else(||"notebook has not been saved".into()))?;
+        book.remove_saved_destination(id)?;
         Ok(true)
     })
 }

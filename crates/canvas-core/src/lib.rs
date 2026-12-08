@@ -1945,9 +1945,12 @@ pub fn save_new(path:impl AsRef<Path>,document:&Document)->Result<()> {
 
 fn write_legacy_file(mut db:rusqlite::Connection,document:&Document,payload:Vec<u8>)->Result<()> {
     let tx = db.transaction()?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS document (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, payload BLOB NOT NULL); CREATE TABLE IF NOT EXISTS assets (id INTEGER PRIMARY KEY,mime TEXT NOT NULL,data BLOB NOT NULL);")?;
-    write_legacy_document(&tx, document, payload)?;
+    initialize_legacy_document(&tx,document,payload)?;
     tx.commit()?; Ok(())
+}
+fn initialize_legacy_document(tx:&rusqlite::Transaction<'_>,document:&Document,payload:Vec<u8>) -> Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS document (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, payload BLOB NOT NULL); CREATE TABLE IF NOT EXISTS assets (id INTEGER PRIMARY KEY,mime TEXT NOT NULL,data BLOB NOT NULL);")?;
+    write_legacy_document(tx, document, payload)
 }
 
 const MAX_DOCUMENT_PAYLOAD: usize = 64 * 1024 * 1024;
