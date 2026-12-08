@@ -249,12 +249,13 @@ bool CanvasItem::exportPages(const QUrl &url,const QString &kind,const QStringLi
     std::vector<std::pair<QString,PageOutput>> snapshots;
     snapshots.reserve(size_t(selected.size()));
     // Use notebook row order, not creation IDs or the order in which
-    // the picker was tapped. Only the live page is cloned here;
-    // inactive snapshots own lightweight lazy references.
+    // the picker was tapped. Every selected page shares one read revision.
+    auto root=pageOutput(active);
+    if(!root)return fail(tr("Could not read the notebook for export."));
     for(const auto &row:m_pages.value("pages").toList()){
         const auto id=row.toMap().value("id").toString();
         if(!selected.remove(id))continue;
-        auto snapshot=pageOutput(id);
+        PageOutput snapshot(canvas_page_output_related(root.get(),id.toUtf8().constData()),canvas_page_output_free);
         if(!snapshot)return fail(tr("Could not read the selected pages."));
         snapshots.emplace_back(id,std::move(snapshot));
     }
@@ -269,6 +270,7 @@ bool CanvasItem::exportPages(const QUrl &url,const QString &kind,const QStringLi
                 if(m_pageStopping.load(std::memory_order_relaxed))return false;
                 const auto render=[&](const auto &entry,QSizeF *size=nullptr){
                     ViewportComposition state;
+                    state.stopping=&m_pageStopping;
                     auto *page=entry.second.get();
                     return renderViewportScene(page,page,entry.first,fallback,2400,region,paper,size,0.,-1,state);
                 };

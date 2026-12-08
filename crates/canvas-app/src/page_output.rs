@@ -8,7 +8,11 @@ pub struct CanvasPageOutput {
     loaded: Option<Document>,
 }
 
-struct PageSource { path: PathBuf, active: PageInfo, document: Document }
+struct PageSource {
+    notebook: Option<Mutex<canvas_core::notebook::NotebookReadSnapshot>>,
+    active: PageInfo,
+    document: Document,
+}
 impl CanvasPageOutput {
     fn new(id: PageId, source: std::sync::Arc<PageSource>) -> Self {
         let info = if id == source.active.id { source.active }
@@ -21,10 +25,10 @@ impl CanvasPageOutput {
 pub unsafe extern "C" fn canvas_page_output(id: *const c_char) -> *mut CanvasPageOutput {
     guard(std::ptr::null_mut(), || {
         let id = PageId::new(unsafe { string(id) }?.parse()?).ok_or("invalid page ID")?;
-        session(|s| {
-            let source = std::sync::Arc::new(PageSource { path:s.file.clone(),active:s.page,document:s.editor.document().clone() });
-            Ok(Box::into_raw(Box::new(CanvasPageOutput::new(id, source))))
-        })
+        let (book,active,document)=session(|s| Ok((s.notebook.clone(),s.page,s.editor.document().clone())))?;
+        let notebook=book.as_ref().map(Notebook::read_snapshot).transpose()?.map(Mutex::new);
+        let source=std::sync::Arc::new(PageSource {notebook,active,document});
+        Ok(Box::into_raw(Box::new(CanvasPageOutput::new(id,source))))
     })
 }
 
@@ -44,7 +48,7 @@ pub unsafe extern "C" fn canvas_page_output_placements(snapshot:*const CanvasPag
         let doc=unsafe{snapshot.as_ref()}.and_then(|s|s.loaded.as_ref()).ok_or("missing loaded scene")?;
         let kind=unsafe{string(kind)}?;
         Ok(json!(doc.objects().iter().filter(|o|o.type_id==kind&&doc.layer_access(o.layer,false))
-            .take(1024).map(|o|(o.id.to_string(),o.payload.as_ref())).collect::<BTreeMap<_,_>>()))
+            .map(|o|(o.id.to_string(),o.payload.as_ref())).collect::<BTreeMap<_,_>>()))
     })
 }
 
@@ -56,7 +60,8 @@ pub unsafe extern "C" fn canvas_page_output_scene(snapshot: *mut CanvasPageOutpu
             let doc = if snapshot.info.id == snapshot.source.active.id {
                 snapshot.source.document.clone()
             } else {
-                let page = Notebook::open(&snapshot.source.path)?.load_page(snapshot.info.id)?;
+                let page=snapshot.source.notebook.as_ref().ok_or("page has not been saved")?
+                    .lock().map_err(|_| "snapshot lock poisoned")?.page(snapshot.info.id)?;
                 snapshot.info = page.info;
                 page.document
             };

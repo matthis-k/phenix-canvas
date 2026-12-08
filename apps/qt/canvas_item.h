@@ -3137,6 +3137,9 @@ private:
     struct ViewportComposition {
         int remaining=12,cycles=0,limited=0;
         QSet<QString> path;
+        bool incomplete=false;
+        const std::atomic_bool *stopping=nullptr;
+        QCache<QByteArray,QImage> cameras{16*1024*1024};
     };
     static QImage renderViewportScene(CanvasPageOutput *root,CanvasPageOutput *snapshot,const QString &page,
                                       QColor surface,int longest,const QRectF &region,bool paper,

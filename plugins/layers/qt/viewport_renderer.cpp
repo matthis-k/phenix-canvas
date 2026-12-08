@@ -61,7 +61,7 @@ QImage CanvasItem::renderViewportScene(CanvasPageOutput *root,CanvasPageOutput *
                                       QSizeF *physicalSize,double rotation,int depth,ViewportComposition &state) {
     // Depth -1 is the outer page (or region) export. A path-local ancestry set
     // permits siblings to share a camera without mistaking them for loops.
-    return renderPage(snapshot,surface,longest,region,paper,physicalSize,rotation,
+    auto result=renderPage(snapshot,surface,longest,region,paper,physicalSize,rotation,
         [&](QPainter &p,const QString &frame,const QJsonObject &record) {
             const QRectF box(0,0,record.value("width").toDouble(),record.value("height").toDouble());
             if(!box.isValid())return;
@@ -74,19 +74,33 @@ QImage CanvasItem::renderViewportScene(CanvasPageOutput *root,CanvasPageOutput *
                 auto f=p.font();f.setPixelSize(std::clamp(int(box.width()/11),10,30));p.setFont(f);
                 p.drawText(box.adjusted(4,3,-4,-3),Qt::AlignCenter|Qt::TextWordWrap,message);
             };
+            if(state.stopping&&state.stopping->load()){state.incomplete=true;return;}
+            // Top-level siblings are independent. Bound recursive fan-out within each tree.
+            if(depth<0)state.remaining=12;
             const auto child=page+"/"+frame;
             if(state.path.contains(child)){++state.cycles;notice(tr("Recursive view"));return;}
-            if(depth>=4||state.remaining<=0){++state.limited;notice(tr("Preview limit"));return;}
+            if(depth>=4||state.remaining<=0){++state.limited;state.incomplete=true;notice(tr("Preview limit"));return;}
             const auto pixels=p.deviceTransform().mapRect(box);
             if(pixels.width()<18||pixels.height()<14){p.fillRect(box,surface);return;}
             const int childLongest=depth<0?std::clamp(qRound(std::min(640.,std::max(pixels.width(),pixels.height()))),18,640):384;
-            state.path.insert(child);
-            const auto image=renderViewportCamera(root,record.value("target").toObject(),surface,childLongest,depth+1,state);
-            state.path.remove(child);
-            if(image.isNull()){notice(tr("Source unavailable"));return;}
+            const auto target=record.value("target").toObject();
+            const auto key=QByteArray::number(childLongest)+'/'+QJsonDocument(target).toJson(QJsonDocument::Compact);
+            QImage image;
+            if(depth<0){if(auto cached=state.cameras.object(key))image=*cached;}
+            if(image.isNull()){
+                const int cycles=state.cycles,limited=state.limited;
+                state.path.insert(child);
+                image=renderViewportCamera(root,target,surface,childLongest,depth+1,state);
+                state.path.remove(child);
+                // A recursion notice depends on ancestry. Never reuse that image for a sibling.
+                if(depth<0&&!image.isNull()&&!state.incomplete&&cycles==state.cycles&&limited==state.limited)
+                    state.cameras.insert(key,new QImage(image),int(image.sizeInBytes()));
+            }
+            if(image.isNull()){state.incomplete=true;notice(tr("Source unavailable"));return;}
             auto fit=QSizeF(image.size());
             fit.scale(box.size(),Qt::KeepAspectRatio);
             const QRectF rect(box.center()-QPointF(fit.width()/2.,fit.height()/2.),fit);
             p.fillRect(box,surface);p.drawImage(rect,image);
         },"phenix.layers.viewport-frame",depth>=0);
+    return depth<0&&state.incomplete?QImage{}:result;
 }
