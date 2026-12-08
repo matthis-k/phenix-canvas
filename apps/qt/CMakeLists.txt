@@ -113,6 +113,14 @@ if(ANDROID)
     foreach(_overlay IN LISTS PHENIX_ANDROID_PLUGIN_OVERLAYS)
         phenix_stage_android_overlay("${_overlay}" "${canvas_android_source}")
     endforeach()
+    # Qt ships an already stripped, 16 KiB-aligned libavformat. A second
+    # llvm-strip pass in AGP can move its final PT_LOAD off a page boundary.
+    find_file(canvas_qt_gradle_template build.gradle
+        PATHS "${Qt6_DIR}/../../../src/android/templates"
+        NO_DEFAULT_PATH REQUIRED)
+    configure_file("${canvas_qt_gradle_template}" "${canvas_android_source}/build.gradle" COPYONLY)
+    file(APPEND "${canvas_android_source}/build.gradle"
+        "\nandroid.packaging.jniLibs.keepDebugSymbols.add('**/libavformat.so')\n")
     if(CANVAS_ANDROID_ISOLATED_REVIEW)
         # A review signed by a different key must not require uninstalling
         # the user's installed preview. Leave the JNI class names unchanged.

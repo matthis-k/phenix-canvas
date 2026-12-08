@@ -99,9 +99,11 @@ test "${#apks[@]}" = 1
 bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
 python3 nix/check-android-elf-alignment.py "${apks[0]}" "$abi"
 "$bt/zipalign" -c -P 16 4 "${apks[0]}"
-"$bt/apksigner" verify --verbose "${apks[0]}"
 mkdir -p "$dist_dir"
+"$bt/apksigner" verify --verbose --print-certs "${apks[0]}" | tee "$dist_dir/signature.txt"
 cp "${apks[0]}" "$dist_dir/phenix-canvas-qt-preview.apk"
+python3 nix/android-package-manifest.py record "$dist_dir/phenix-canvas-qt-preview.apk" \
+    "$dist_dir/package.json" "$revision" "$abi" "$QT_ANDROID_PATH/lib/libavformat.so"
 printf 'revision=%s\nversion_code=%s\nrenderer=automatic-contact-accumulation\n' \
     "$revision" "$version_code" > "$dist_dir/build-reference.txt"
 cat "$dist_dir/build-reference.txt"

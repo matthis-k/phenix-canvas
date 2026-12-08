@@ -326,6 +326,8 @@ jobs:
           path: |
             dist/phenix-canvas-qt-preview.apk
             dist/build-reference.txt
+            dist/package.json
+            dist/signature.txt
           if-no-files-found: error
   qt-android-smoke:
     if: github.ref_name != 'integration/tablet-paper-palette-review' && github.head_ref != 'integration/tablet-paper-palette-review'

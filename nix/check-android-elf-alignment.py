@@ -45,7 +45,8 @@ def check_load_segments(stream, size, abi):
             or alignment & (alignment - 1)
             or (file_offset - address) % alignment
         ):
-            raise ValueError(f"PT_LOAD {index} is not 16 KiB compatible (align={alignment:#x})")
+            raise ValueError(f"PT_LOAD {index} is not 16 KiB compatible "
+                             f"(offset={file_offset:#x}, vaddr={address:#x}, align={alignment:#x})")
         if file_size > mem_size or file_offset + file_size > size:
             raise ValueError(f"PT_LOAD {index} exceeds ELF file bounds")
     if not loads:

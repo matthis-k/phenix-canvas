@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 set -x
+apk="${1:?APK path required}"
+python3 nix/android-package-manifest.py verify "$apk" "$(dirname "$apk")/package.json" \
+    "${GITHUB_SHA:-$(git rev-parse HEAD)}" x86_64
 pkg=dev.phenix.canvas.qtpreview
 if [[ -n "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:-}" ]]; then
     actual_page_size="$(adb shell getconf PAGE_SIZE | tr -d '\r')"
@@ -39,7 +42,7 @@ wait_landscape_frame() {
     return 1
 }
 adb shell settings put secure immersive_mode_confirmations confirmed
-adb install "${1:?APK path required}"
+adb install "$apk"
 # Verify the first-launch default independently of persisted preferences.
 adb shell pm clear "$pkg"
 adb shell am wait-for-broadcast-idle
