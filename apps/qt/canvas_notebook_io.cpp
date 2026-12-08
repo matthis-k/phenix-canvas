@@ -1,6 +1,7 @@
 #include "canvas_item.h"
 
 #include <iterator>
+#include "notebook_provider.h"
 // Native file-provider, thumbnail and export jobs. Each worker uses a
 // staged source or immutable page snapshot; only the UI publishes results.
 
@@ -110,13 +111,16 @@ bool CanvasItem::saveNotebookCopy(const QUrl &destination) {
                 QSaveFile target(destination.toLocalFile());
                 return target.open(QIODevice::WriteOnly)&&copyNotebookBytes(staged,target,m_pageStopping)&&target.commit();
             }
-            QFile target(providerFileName(destination));
-            return target.open(QIODevice::WriteOnly|QIODevice::Truncate)&&
-                   copyNotebookBytes(staged,target,m_pageStopping)&&target.flush();
+            const auto openProvider=[&](QIODevice::OpenMode mode){
+                auto file=std::make_unique<QFile>(providerFileName(destination));
+                if(!file->open(mode))file.reset();
+                return file;
+            };
+            return canvas_notebook::publishNew(staged,openProvider,m_pageStopping);
         }();
         QMetaObject::invokeMethod(this,[this,ok,destination]{
             m_pageExportBusy=false;emit pageExportBusyChanged();
-            if(!ok)fail(tr("Could not save an editable copy. The original notebook is unchanged."));
+            if(!ok)fail(tr("Could not save or verify the notebook copy. Choose a new, empty file and retry."));
             emit notebookCopyFinished(ok,destination);
         },Qt::QueuedConnection);
     });

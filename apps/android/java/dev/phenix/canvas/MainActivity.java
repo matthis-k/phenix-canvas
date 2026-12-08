@@ -1198,8 +1198,11 @@ public final class MainActivity extends Activity {
     }
     private static final long MAX_TRANSFER_BYTES = 256L * 1024 * 1024;
     private static void copy(InputStream in,OutputStream out) throws IOException {
+        transfer(in,out,MAX_TRANSFER_BYTES);
+    }
+    private static void transfer(InputStream in,OutputStream out,long limit) throws IOException {
         byte[] buffer=new byte[65536]; long size=0; int n;
-        while((n=in.read(buffer))!=-1){size+=n;if(size>MAX_TRANSFER_BYTES)throw new IOException("File exceeds limit");out.write(buffer,0,n);}
+        while((n=in.read(buffer))!=-1){size+=n;if(size>limit)throw new IOException("File exceeds limit");out.write(buffer,0,n);}
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
@@ -1210,7 +1213,7 @@ public final class MainActivity extends Activity {
         if(request==IMPORT_NOTE) {
             File target=new File(getFilesDir(),"import-"+java.util.UUID.randomUUID()+".canvas");
             try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(target)){
-                if(in==null)throw new IOException("No input");copy(in,out);
+                if(in==null)throw new IOException("No input");transfer(in,out,Math.max(0L,target.getParentFile().getUsableSpace()-16L*1024*1024));
             } catch(Exception e){target.delete();message("Import failed");return;}
             drawing.cancelGesture();
             if(nativeSave() && nativeOpen(target.getAbsolutePath())){
@@ -1221,14 +1224,27 @@ public final class MainActivity extends Activity {
             boolean writingDestination=false;
             try {
                 if(!nativeExportNotebook(temp.getAbsolutePath()))throw new IOException("Export failed");
-                if(temp.length()>MAX_TRANSFER_BYTES){
-                    message("Notebook is too large to export from this app");return;
+                try(InputStream existing=getContentResolver().openInputStream(uri)){
+                    if(existing==null||existing.read()!=-1){message("Choose a new, empty file for the backup");return;}
                 }
+                java.security.MessageDigest expected=java.security.MessageDigest.getInstance("SHA-256");
                 writingDestination=true;
-                try(InputStream in=new FileInputStream(temp);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                try(InputStream in=new java.security.DigestInputStream(new FileInputStream(temp),expected);
+                    OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                     if(out==null)throw new IOException("No output");
-                    copy(in,out);
+                    transfer(in,out,temp.length());
                 }
+                java.security.MessageDigest actual=java.security.MessageDigest.getInstance("SHA-256");
+                try(InputStream saved=getContentResolver().openInputStream(uri)){
+                    if(saved==null)throw new IOException("Backup cannot be verified");
+                    long remaining=temp.length();byte[] buffer=new byte[65536];int count;
+                    while((count=saved.read(buffer))!=-1){
+                        remaining-=count;if(remaining<0)throw new IOException("Backup length changed");
+                        actual.update(buffer,0,count);
+                    }
+                    if(remaining!=0)throw new IOException("Incomplete backup");
+                }
+                if(!java.security.MessageDigest.isEqual(expected.digest(),actual.digest()))throw new IOException("Backup contents changed");
                 message("Notebook exported");
             }catch(Exception e){
                 message(writingDestination?"Notebook export failed; the destination may be incomplete":"Could not prepare notebook backup");
