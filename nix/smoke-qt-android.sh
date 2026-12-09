@@ -138,7 +138,7 @@ import sqlite3,json,sys
 with sqlite3.connect(sys.argv[1]) as db:
     objects=json.loads(db.execute("SELECT payload FROM document WHERE id=1").fetchone()[0])["objects"]
     strokes=[o for o in objects if o["type_id"]=="phenix.ink.stroke"]
-    assert len(strokes)==int(sys.argv[2]),objects
+    assert len(strokes)==int(sys.argv[2]), ("persisted ink strokes", len(strokes), "expected", sys.argv[2])
 PY
 }
 check_strokes 0
@@ -158,13 +158,6 @@ adb shell input swipe "$x1" "$y1" "$x2" "$y2" 400
 sleep 2
 check_strokes 1
 adb exec-out screencap -p > qt-android-finger-ink.png
-adb shell am force-stop "$pkg"
-adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
-wait_for_canvas
-sleep 2
-check_strokes 1
-lock_landscape
-wait_landscape_frame qt-android-reopened.png
 # Capture the actual Android settings panel through native accessibility
 # and touch events, not the desktop shell or a synthesized image.
 refresh_accessibility() {
@@ -178,8 +171,11 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 for node in ET.parse("/tmp/canvas-ui.xml").iter("node"):
-    if sys.argv[1] in (node.get("content-desc"), node.get("text")):
-        bounds = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+    # Qt includes the QML object name at the end of the Android resource ID.
+    # Named controls remain identifiable when TalkBack appends their description.
+    if node.get("enabled") == "true" and (sys.argv[1] in (node.get("content-desc"), node.get("text"))
+            or node.get("resource-id", "").endswith("." + sys.argv[1])):
+        bounds = list(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
         if len(bounds) == 4:
             x, y, right, bottom = bounds
             if right > x and bottom > y:
@@ -191,32 +187,28 @@ PY
 }
 tap_accessible() {
     local x y
-    read -r x y <<< "$(accessible_center "$1")"
+    read -r x y < <(accessible_center "$1")
     adb shell input tap "$x" "$y"
     sleep 1
 }
-# Verify real tap delivery as well as advertised bounds. This also catches
-# an overlay intercepting taps inside an otherwise correctly sized target.
+# Undo and redo belong to this editor session. Check both via real taps,
+# then force a cold start and verify the redone stroke is still on disk.
 tap_accessible "Undo"
 check_strokes 0
 tap_accessible "Redo"
 check_strokes 1
-# The root starts closed. Discover the brush family and open the
-# family with a swipe, then invoke the active item with a hold.
-swipe_accessible_inward() {
-    local x y dx=110
-    read -r x y <<< "$(accessible_center "$1")"
-    if (( x > 960 )); then dx=-110; fi
-    if [[ "${2:-swipe}" == hold ]]; then
-        adb shell input swipe "$x" "$y" "$x" "$y" 1000
-    else
-        adb shell input swipe "$x" "$y" "$((x+dx))" "$y" 300
-    fi
-    sleep 1
-}
-swipe_accessible_inward "Brushes"
+adb shell am force-stop "$pkg"
+adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
+wait_for_canvas
+check_strokes 1
+lock_landscape
+wait_landscape_frame qt-android-reopened.png
+# Tap the family to open the picker, then hold the pen to open settings.
+tap_accessible "dockTool-phenix.ink.pen"
 adb exec-out screencap -p > qt-android-tablet-brush-family.png
-swipe_accessible_inward "Ink pen" hold
+read -r pen_x pen_y < <(accessible_center "familyTool-phenix.ink.pen")
+adb shell input swipe "$pen_x" "$pen_y" "$pen_x" "$pen_y" 1000
+sleep 1
 adb exec-out screencap -p > qt-android-tablet-gesture-settings.png
 # Quick/full settings are width stops on the sidebar, not separate buttons.
 # Derive the grip location from Accessibility and use a real border drag.
@@ -231,26 +223,26 @@ full = any(label in ("Pin tool", "Unpin tool") for label in names)
 assert full == (sys.argv[1] == "true"), ("Unexpected full settings visibility", full)
 PYFULL
 }
-read -r quick_x grip_y <<< "$(accessible_center "Resize sidebar")"
+read -r quick_x grip_y < <(accessible_center "sidebarWidthGrip")
 direction=1
 if (( quick_x > 960 )); then direction=-1; fi
 adb shell input swipe "$quick_x" "$grip_y" "$((quick_x+direction*620))" "$grip_y" 600
 sleep 1
 expect_full_settings true
 adb exec-out screencap -p > qt-android-tablet-full-settings.png
-read -r full_x grip_y <<< "$(accessible_center "Resize sidebar")"
+read -r full_x grip_y < <(accessible_center "sidebarWidthGrip")
 adb shell input swipe "$full_x" "$grip_y" "$((quick_x+direction*5))" "$grip_y" 600
 sleep 1
 expect_full_settings false
-read -r restored_x _ <<< "$(accessible_center "Resize sidebar")"
+read -r restored_x _ < <(accessible_center "sidebarWidthGrip")
 test "$quick_x" = "$restored_x"
 adb exec-out screencap -p > qt-android-tablet-compact-settings.png
 # Exercise the default accelerated path without enabling a hidden setting.
 adb logcat -d | grep -F "Canvas contact renderer: GPU"
-tap_accessible "All tools"
+tap_accessible "allToolsButton"
 # The library opens in the current ink category. Graphite has its own
 # accessible tile, independent of whether it is pinned in the dock.
-tap_accessible "Graphite"
+tap_accessible "library-tool-phenix.ink.pencil"
 wait_landscape_frame qt-android-gpu-before.png
 adb shell input swipe "$x1" "$((y2+140))" "$x2" "$((y2+140))" 600
 sleep 2
