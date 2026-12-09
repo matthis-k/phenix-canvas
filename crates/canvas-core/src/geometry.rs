@@ -1929,13 +1929,13 @@ impl Document {
         let i=self.editable_position(receiver)?;
         relation.validate()?;
         let old=self.objects.clone();
-        Arc::make_mut(&mut self.objects)[i].region_source=Some(relation);
+        self.objects.make_mut()[i].region_source=Some(relation);
         if let Err(e)=validate_geometry_bindings(self){self.objects=old;return Err(e);}
         Ok(())
     }
     pub fn unbind_region_source(&mut self,receiver:u64)->Result<bool>{
         let i=self.editable_position(receiver)?;
-        Ok(Arc::make_mut(&mut self.objects)[i].region_source.take().is_some())
+        Ok(self.objects.make_mut()[i].region_source.take().is_some())
     }
     /// Link a path consumer to a finite geometry source. The enclosing
     /// editor transaction resolves the representation and validates codecs.
@@ -1943,14 +1943,14 @@ impl Document {
         let i=self.editable_position(receiver)?;
         if self.object(source).is_none(){return Err("missing path source".into());}
         let old=self.objects.clone();
-        Arc::make_mut(&mut self.objects)[i].path_source=Some(source);
+        self.objects.make_mut()[i].path_source=Some(source);
         if let Err(e)=validate_geometry_bindings(self){self.objects=old;return Err(e);}
         Ok(())
     }
     /// Keep the last materialized paths as independently editable artwork.
     pub fn unbind_path_source(&mut self,receiver:u64)->Result<bool>{
         let i=self.editable_position(receiver)?;
-        Ok(Arc::make_mut(&mut self.objects)[i].path_source.take().is_some())
+        Ok(self.objects.make_mut()[i].path_source.take().is_some())
     }
     /// Establish or replace a directional binding. Semantic capability and
     /// payload validity are checked during editor transaction reconciliation.
@@ -1959,7 +1959,7 @@ impl Document {
         if handle.is_empty()||target.feature.feature.is_empty(){return Err("invalid geometry binding".into());}
         if self.object(target.object_id).is_none(){return Err("missing geometry target".into());}
         let old=self.objects.clone();
-        Arc::make_mut(&mut self.objects)[i].geometry_bindings.insert(handle.into(),target);
+        self.objects.make_mut()[i].geometry_bindings.insert(handle.into(),target);
         if let Err(e)=validate_geometry_bindings(self){self.objects=old;return Err(e);}
         Ok(())
     }
@@ -1967,24 +1967,24 @@ impl Document {
     pub fn bind_intersection(&mut self,receiver:u64,relation:CurveIntersection)->Result<()>{
         let i=self.editable_position(receiver)?;
         let old=self.objects.clone();
-        Arc::make_mut(&mut self.objects)[i].intersection=Some(relation);
+        self.objects.make_mut()[i].intersection=Some(relation);
         if let Err(e)=validate_geometry_bindings(self){self.objects=old;return Err(e);}
         Ok(())
     }
     /// Explicitly detach both curve inputs, retaining the current point.
     pub fn unbind_intersection(&mut self,receiver:u64)->Result<bool>{
         let i=self.editable_position(receiver)?;
-        Ok(Arc::make_mut(&mut self.objects)[i].intersection.take().is_some())
+        Ok(self.objects.make_mut()[i].intersection.take().is_some())
     }
     /// Detach while preserving the last materialized geometry.
     pub fn unbind_geometry(&mut self,receiver:u64,handle:&str)->Result<bool>{
         let i=self.editable_position(receiver)?;
-        Ok(Arc::make_mut(&mut self.objects)[i].geometry_bindings.remove(handle).is_some())
+        Ok(self.objects.make_mut()[i].geometry_bindings.remove(handle).is_some())
     }
     pub(crate) fn prune_geometry_bindings(&mut self){
         if !self.objects.iter().any(|o|!o.geometry_bindings.is_empty()){return;}
         let ids:BTreeSet<_>=self.objects.iter().map(|o|o.id).collect();
-        for o in Arc::make_mut(&mut self.objects).iter_mut(){
+        for o in self.objects.make_mut().iter_mut(){
             o.geometry_bindings.retain(|_,a|ids.contains(&a.object_id));
         }
     }
@@ -2130,7 +2130,7 @@ pub(crate) fn reconcile_geometry_bindings(c:&Contributions,old:&Document,next:&m
     // Explicit detachment/deletion of the last dependency promotes the
     // last materialized payload back to ordinary independent geometry.
     if next.objects().iter().any(|o|o.geometry_unavailable&&!o.has_geometry_dependencies()){
-        for o in Arc::make_mut(&mut next.objects).iter_mut(){
+        for o in next.objects.make_mut().iter_mut(){
             if !o.has_geometry_dependencies(){o.geometry_unavailable=false;}
         }
     }
@@ -2167,7 +2167,7 @@ pub(crate) fn reconcile_geometry_bindings(c:&Contributions,old:&Document,next:&m
 fn set_geometry_unavailable(d:&mut Document,id:u64,unavailable:bool)->Result<()>{
     let i=d.object_position(id).ok_or("missing geometry receiver")?;
     if d.objects[i].geometry_unavailable!=unavailable{
-        Arc::make_mut(&mut d.objects)[i].geometry_unavailable=unavailable;
+        d.objects.make_mut()[i].geometry_unavailable=unavailable;
     }
     Ok(())
 }
@@ -2179,7 +2179,7 @@ fn reconcile_geometry_receiver(c:&Contributions,next:&mut Document,id:u64)->Resu
             let payload=provider.0.apply_source_paths(o.schema,&o.payload,&paths)?.ok_or("provider cannot consume region paths")?;
             provider.0.validate(o.schema,&payload)?;
             let i=next.object_position(id).ok_or("missing region receiver")?;
-            let receiver=&mut Arc::make_mut(&mut next.objects)[i];
+            let receiver=&mut next.objects.make_mut()[i];
             if payload!=*receiver.payload{receiver.payload=Arc::new(payload);}
             receiver.region_source=Some(resolved);
             return Ok(());
@@ -2198,7 +2198,7 @@ fn reconcile_geometry_receiver(c:&Contributions,next:&mut Document,id:u64)->Resu
                 if payload!=*o.payload||transform!=o.transform||method!=&o.construction{
                     let method=method.clone();
                     let i=next.object_position(id).ok_or("missing shape receiver")?;
-                    let receiver=&mut Arc::make_mut(&mut next.objects)[i];
+                    let receiver=&mut next.objects.make_mut()[i];
                     if payload!=*receiver.payload{receiver.payload=Arc::new(payload);}
                     receiver.transform=transform;
                     receiver.construction=method;
@@ -2215,7 +2215,7 @@ fn reconcile_geometry_receiver(c:&Contributions,next:&mut Document,id:u64)->Resu
             provider.0.validate(o.schema,&payload)?;
             if payload!=*o.payload{
                 let i=next.object_position(id).ok_or("missing path receiver")?;
-                Arc::make_mut(&mut next.objects)[i].payload=Arc::new(payload);
+                next.objects.make_mut()[i].payload=Arc::new(payload);
             }
             return Ok(());
         }
@@ -2228,7 +2228,7 @@ fn reconcile_geometry_receiver(c:&Contributions,next:&mut Document,id:u64)->Resu
             let payload=provider.0.editing().ok_or("intersection receiver is not editable")?.apply_geometry_points(o.schema,&o.payload,&points)?.ok_or("intersection receiver has no point binding")?;
             provider.0.validate(o.schema,&payload)?;
             let i=next.object_position(id).ok_or("missing intersection receiver")?;
-            let receiver=&mut Arc::make_mut(&mut next.objects)[i];
+            let receiver=&mut next.objects.make_mut()[i];
             if payload!=*receiver.payload{receiver.payload=Arc::new(payload);}
             receiver.intersection=Some(relation);
             return Ok(());
@@ -2280,7 +2280,7 @@ fn reconcile_geometry_receiver(c:&Contributions,next:&mut Document,id:u64)->Resu
         provider.0.validate(o.schema,&payload)?;
         if payload!=*o.payload||transform!=o.transform{
             let i=next.object_position(id).ok_or("missing geometry receiver")?;
-            let receiver=&mut Arc::make_mut(&mut next.objects)[i];
+            let receiver=&mut next.objects.make_mut()[i];
             if payload!=*receiver.payload{receiver.payload=Arc::new(payload);}
             receiver.transform=transform;
         }
@@ -2326,7 +2326,7 @@ pub(crate) fn preview_geometry_transforms(c:&Contributions,old:&Document,preview
     let mut next=old.clone();
     for (&id,&transform) in &preview.object_transforms{
         let i=next.object_position(id).ok_or("unknown preview object")?;
-        Arc::make_mut(&mut next.objects)[i].transform=transform;
+        next.objects.make_mut()[i].transform=transform;
     }
     reconcile_geometry_bindings(c,old,&mut next)?;
     preview_geometry_delta(c,old,&next,preview,false,extent,fallback_paper)

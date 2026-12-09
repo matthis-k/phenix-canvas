@@ -97,13 +97,13 @@ mod tests{
     use super::*;
     use crate::{Attachment,CurveIntersection,CurveLocation,CurveSpan,Document,FeatureCoordinate,GeometryAnchor,RegionPath,RegionSpan};
     use serde_json::Value;
-    use std::{collections::BTreeSet,sync::Arc};
+    use std::collections::BTreeSet;
 
     fn add(d:&mut Document,layer:u64)->u64{
         d.insert(layer,"test.object",1,Value::Null).unwrap()
     }
     fn object(d:&mut Document,id:u64)->&mut Object{
-        Arc::make_mut(&mut d.objects).iter_mut().find(|o|o.id==id).unwrap()
+        d.objects.make_mut().iter_mut().find(|o|o.id==id).unwrap()
     }
 
     #[test]

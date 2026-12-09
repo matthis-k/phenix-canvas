@@ -40,7 +40,7 @@ impl DocumentChanges {
     /// The caller has proved a sequential independent suffix and validated
     /// its envelopes/providers, with all prior objects unchanged.
     pub(crate) fn appended(doc:&Document,start:usize,from:u64,to:u64)->Self{
-        let objects=doc.objects[start..].iter().enumerate().map(|(i,o)|(
+        let objects=doc.objects.suffix(start).iter().enumerate().map(|(i,o)|(
             o.id,ObjectChange{before:None,after:Some(o.clone()),before_pos:None,after_pos:Some(start+i)}
         )).collect();
         Self{from_revision:from,to_revision:to,objects,next_id:doc.next_id,
@@ -53,10 +53,10 @@ impl DocumentChanges {
         if before.paint_catalog!=after.paint_catalog{out.paint_catalog=Some((before.paint_catalog.clone(),after.paint_catalog.clone()));}
         if !before.named_palette.same_slots(&after.named_palette){out.named_palette=Some((before.named_palette.clone(),after.named_palette.clone()));}
         if out.measurement_changed{out.measurement=Some((before.measurement,after.measurement));}
-        let prefix=if Arc::ptr_eq(&before.objects,&after.objects){before.objects.len()}else{before.objects.iter().zip(after.objects.iter()).take_while(|(a,b)|a.id==b.id).count()};
+        let prefix=if crate::ObjectList::same(&before.objects,&after.objects){before.objects.len()}else{before.objects.iter().zip(after.objects.iter()).take_while(|(a,b)|a.id==b.id).count()};
         out.object_order_changed=prefix!=before.objects.len()||prefix!=after.objects.len();
         out.positions_preserved=prefix==before.objects.len().min(after.objects.len());
-        if !Arc::ptr_eq(&before.objects,&after.objects){
+        if !crate::ObjectList::same(&before.objects,&after.objects){
         for (index,(a,b)) in before.objects[..prefix].iter().zip(&after.objects[..prefix]).enumerate(){
             if !a.same_content(b){out.objects.insert(a.id,ObjectChange{before:Some(a.clone()),after:Some(b.clone()),before_pos:Some(index),after_pos:Some(index)});}
         }
@@ -128,12 +128,12 @@ impl DocumentChanges {
     pub(crate) fn apply(&self,doc:&mut Document){
         if !self.objects.is_empty()||self.order.is_some(){
             if let Some((_,order))=&self.order{
-                let mut objects:std::collections::HashMap<_,_>=Arc::unwrap_or_clone(std::mem::take(&mut doc.objects)).into_iter().map(|o|(o.id,o)).collect();
+                let mut objects:std::collections::HashMap<_,_>=std::mem::take(&mut doc.objects).into_vec().into_iter().map(|o|(o.id,o)).collect();
                 for (id,change) in &self.objects{
                     objects.remove(id);
                     if let Some(o)=&change.after{objects.insert(*id,o.clone());}
                 }
-                doc.objects=Arc::new(order.iter().map(|id|objects.remove(id).expect("valid history order")).collect());
+                doc.objects=order.iter().map(|id|objects.remove(id).expect("valid history order")).collect::<Vec<_>>().into();
                 debug_assert!(objects.is_empty());
             }else{
                 let mut placed:Vec<_>=self.objects.values().filter_map(|c|Some((c.after_pos?,c.after.as_ref()?))).collect();
@@ -149,20 +149,20 @@ impl DocumentChanges {
                     _=>false
                 });
                 if replacements{
-                    let objects=Arc::make_mut(&mut doc.objects);
+                    let objects=doc.objects.make_mut();
                     objects.truncate(old_len-removed);
                     for (index,o) in placed{
                         if index<objects.len(){objects[index]=o.clone();}
                         else{debug_assert_eq!(index,objects.len());objects.push(o.clone());}
                     }
                 }else{
-                    let mut unchanged=Arc::unwrap_or_clone(std::mem::take(&mut doc.objects)).into_iter().filter(|o|!self.objects.contains_key(&o.id));
+                    let mut unchanged=std::mem::take(&mut doc.objects).into_vec().into_iter().filter(|o|!self.objects.contains_key(&o.id));
                     let mut out=Vec::with_capacity(old_len+self.objects.len());
                     for (index,o) in placed{
                         while out.len()<index{out.push(unchanged.next().expect("valid history position"));}
                         out.push(o.clone());
                     }
-                    out.extend(unchanged);doc.objects=Arc::new(out);
+                    out.extend(unchanged);doc.objects=out.into();
                 }
             }
         }
@@ -194,7 +194,7 @@ mod tests{
         let asset=b.add_asset("image/test",vec![1,2,3])?;
         let layer=b.add_layer("new")?;
         let fourth=b.insert_with_resources(layer,"test",1,Value::Null,vec![asset])?;
-        Arc::make_mut(&mut b.objects).swap(0,1);
+        b.objects.make_mut().swap(0,1);
         let changes=DocumentChanges::between(&a,&b,0,1);
         assert_eq!(changes.render_ids(),BTreeSet::from([first,second,fourth]));
         assert!(changes.object_order_changed&&changes.layers_changed);
@@ -204,7 +204,7 @@ mod tests{
         assert_eq!(replay.next_id,b.next_id);
         changes.rebased(2,false).apply(&mut replay);equivalent(&replay,&b);
         // Pure reordering of unchanged objects also round trips.
-        let mut c=b.clone();Arc::make_mut(&mut c.objects).reverse();
+        let mut c=b.clone();c.objects.make_mut().reverse();
         let reorder=DocumentChanges::between(&b,&c,3,4);
         assert!(reorder.objects.is_empty());
         reorder.apply(&mut replay);equivalent(&replay,&c);
@@ -242,23 +242,23 @@ mod tests{
         let mut a=Document::default();
         for i in 0..256{a.insert(0,"test",1,serde_json::json!({"i":i}))?;}
         let mut b=a.clone();
-        assert!(Arc::ptr_eq(&a.objects,&b.objects));
+        assert!(crate::ObjectList::same(&a.objects,&b.objects));
         assert!(Arc::ptr_eq(&a.layers,&b.layers));
         b.rename_layer(0,"changed".into())?;
-        assert!(Arc::ptr_eq(&a.objects,&b.objects));
+        assert!(crate::ObjectList::same(&a.objects,&b.objects));
         let patch=DocumentChanges::between(&a,&b,0,1);
         assert!(patch.objects.is_empty()&&patch.layers_changed);
         patch.rebased(1,true).apply(&mut b);
         equivalent(&a,&b);
         b.translate(128,Point::new(3.,4.))?;
-        assert!(!Arc::ptr_eq(&a.objects,&b.objects));
+        assert!(!crate::ObjectList::same(&a.objects,&b.objects));
         assert!(Arc::ptr_eq(&a.object(128).unwrap().payload,&b.object(128).unwrap().payload));
         assert_eq!(DocumentChanges::between(&a,&b,0,1).objects.len(),1);
         let serialized=serde_json::to_value(&b)?;
         assert!(serialized["objects"].is_array()&&serialized["layers"].is_array());
         let decoded:Document=serde_json::from_value(serialized)?;
         assert!(decoded.same_snapshot(&b));
-        let mut imported=a.clone();Arc::make_mut(&mut imported.objects).reverse();
+        let mut imported=a.clone();imported.objects.make_mut().reverse();
         for id in 1..=256{assert_eq!(imported.object(id).unwrap().id,id);}
         assert!(imported.object(257).is_none());
         imported.validate()?;

@@ -234,7 +234,7 @@ impl ClipboardFragment{
             o.transform=o.transform.then(translation);
             if o.attachment.is_none()&&self.selected.contains(&source.id){roots.insert(o.id);}
             o.remap_relations(&ids)?;
-            Arc::make_mut(&mut ctx.document.objects).push(o);
+            ctx.document.objects.make_mut().push(o);
         }
         Ok(roots)
     }

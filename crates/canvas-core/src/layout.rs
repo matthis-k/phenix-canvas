@@ -179,7 +179,7 @@ impl ToolContext<'_> {
             }
             updates.push((i, base));
         }
-        let objects = Arc::make_mut(&mut self.document.objects);
+        let objects = self.document.objects.make_mut();
         objects[index] = frame;
         for (i, base) in updates {
             objects[i].layout_base = Some(base);
@@ -200,7 +200,7 @@ pub(crate) fn reconcile_layout(c:&Contributions,old:&Document,next:&mut Document
     if let Some(at)=origin{
         if let Some(a)=slot_at(c,old,at,layer)?{
             let scope_owners:BTreeSet<_>=next.layers().iter().filter_map(|l|l.frame).collect();
-            for o in Arc::make_mut(&mut next.objects).iter_mut().filter(|o|o.id>=old.next_id&&o.layer==layer){
+            for o in next.objects.make_mut().iter_mut().filter(|o|o.id>=old.next_id&&o.layer==layer){
                 if scope_owners.contains(&o.id)||o.has_geometry_dependencies()||c.objects.get(&o.type_id).is_some_and(|p|p.0.container().is_some()){continue;}
                 o.attachment=Some(a.clone());
             }
@@ -254,7 +254,7 @@ pub(crate) fn reconcile_layout(c:&Contributions,old:&Document,next:&mut Document
             }
             let freeform=c.objects[&parent.type_id].0.container().is_some_and(|l|l.freeform_content());
             let to_world=slot_origin(slot).then(parent.transform);
-            for o in Arc::make_mut(&mut next.objects).iter_mut().filter(|o|group.contains(&o.id)){
+            for o in next.objects.make_mut().iter_mut().filter(|o|group.contains(&o.id)){
                 let before=old.object(o.id);
                 // Reframing explicitly stores the new base and keeps the
                 // original materialized transform, including exact bits.
@@ -285,7 +285,7 @@ pub(crate) fn reconcile_layout(c:&Contributions,old:&Document,next:&mut Document
             let (sx,dx)=axis(slot.horizontal,0.,w,bounds[0],bounds[2])?;
             let (sy,dy)=axis(slot.vertical,0.,h,bounds[1],bounds[3])?;
             let adjustment=Transform([sx,0.,0.,sy,dx,dy]).then(slot_origin(slot)).then(parent.transform);
-            for o in Arc::make_mut(&mut next.objects).iter_mut().filter(|o|group.contains(&o.id)){
+            for o in next.objects.make_mut().iter_mut().filter(|o|group.contains(&o.id)){
                 o.transform=o.layout_base.ok_or("missing intrinsic transform")?.then(adjustment);
             }
         }
@@ -541,7 +541,7 @@ mod container_position_tests{
         update(&mut cache,&previous,&next);
         check(&cache,&next,0,Some(upper))?;
         let before_reorder=next.clone();
-        Arc::make_mut(&mut next.objects).swap(0,1);
+        next.objects.make_mut().swap(0,1);
         update(&mut cache,&before_reorder,&next);
         check(&cache,&next,0,Some(lower))?;
         update(&mut cache,&next,&d);

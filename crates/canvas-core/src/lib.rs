@@ -1,5 +1,7 @@
 //! Domain-neutral document, contribution contracts and retained render vocabulary.
 //! No knowledge of the standard plugins.
+mod object_list;
+use object_list::ObjectList;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
@@ -82,7 +84,7 @@ pub struct Object {
 pub struct Document {
     object_lifetime_version: u8,
     next_id: u64, layers: Arc<Vec<Layer>>,
-    objects: Arc<Vec<Object>>,
+    objects: ObjectList,
     #[serde(default)] measurement:MeasurementSettings,
     #[serde(default,skip_serializing_if="NamedPalette::is_empty")] named_palette:NamedPalette,
     #[serde(default,skip_serializing_if="PaintCatalog::is_empty")] paint_catalog:PaintCatalog,
@@ -100,25 +102,23 @@ impl Document {
     fn same_snapshot(&self,other:&Self)->bool{
         self.next_id==other.next_id&&self.measurement==other.measurement&&self.named_palette.same_slots(&other.named_palette)&&self.paint_catalog==other.paint_catalog
             &&(Arc::ptr_eq(&self.layers,&other.layers)||self.layers==other.layers)
-            &&(Arc::ptr_eq(&self.objects,&other.objects)||(self.objects.len()==other.objects.len()&&self.objects.iter().zip(other.objects.iter()).all(|(a,b)|a.same_content(b))))
+            &&(crate::ObjectList::same(&self.objects,&other.objects)||(self.objects.len()==other.objects.len()&&self.objects.iter().zip(other.objects.iter()).all(|(a,b)|a.same_content(b))))
             &&(Arc::ptr_eq(&self.assets,&other.assets)||(self.assets.len()==other.assets.len()&&self.assets.iter().zip(other.assets.iter()).all(|((id,a),(other,b))|id==other&&a.mime==b.mime&&(Arc::ptr_eq(&a.bytes,&b.bytes)||a.bytes==b.bytes))))
     }
     // Allocation order is normally monotonic. Loaded documents may retain
     // arbitrary paint order, so a failed binary search has an exact fallback.
     fn object_position(&self,id:u64)->Option<usize>{
-        self.objects.binary_search_by_key(&id,|o|o.id).ok()
-            .filter(|&i|self.objects[i].id==id)
-            .or_else(||self.objects.iter().position(|o|o.id==id))
+        self.objects.position(id)
     }
     pub fn object(&self,id:u64)->Option<&Object>{
-        self.object_position(id).map(|i|&self.objects[i])
+        self.object_position(id).map(|i|self.objects.at(i))
     }
     pub fn editable_object(&self,id:u64)->Option<&Object>{
         self.object(id).filter(|o|!o.geometry_unavailable&&self.layer_access(o.layer,true))
     }
     fn editable_position(&self,id:u64)->Result<usize>{
         let i=self.object_position(id).ok_or("unknown object")?;
-        if !self.layer_access(self.objects[i].layer,true){return Err("layer not editable".into());}
+        if !self.layer_access(self.objects.at(i).layer,true){return Err("layer not editable".into());}
         Ok(i)
     }
     pub fn named_palette(&self)->&NamedPalette{&self.named_palette}
@@ -284,7 +284,7 @@ impl Document {
         let index=self.object_position(before).ok_or("missing paint order anchor")?;
         if self.objects[index].layer!=layer{return Err("paint order anchor must be on the destination layer".into());}
         let id=self.insert(layer,type_id,schema,payload)?;
-        Arc::make_mut(&mut self.objects)[index..].rotate_right(1);
+        self.objects.make_mut()[index..].rotate_right(1);
         Ok(id)
     }
     pub fn insert_with_resources(&mut self,layer:u64,type_id:&str,schema:u32,payload:Value,resources:Vec<u64>)->Result<u64> {
@@ -300,19 +300,12 @@ impl Document {
         if resources.iter().any(|id|!self.assets.contains_key(id)) {return Err("missing asset".into());}
         if !self.layer_access(layer,true) { return Err("layer not editable".into()); }
         let id = self.allocate()?;
-        if Arc::get_mut(&mut self.objects).is_none(){
-            // Cloning a Vec into an exact-length allocation and then
-            // appending can immediately move the entire cloned buffer.
-            let mut objects=Vec::with_capacity(self.objects.len()+1);
-            objects.extend(self.objects.iter().cloned());
-            self.objects=Arc::new(objects);
-        }
-        Arc::make_mut(&mut self.objects).push(Object { id, display_name:None, layer, type_id: type_id.into(), schema, transform, payload, outline:None, construction:None, resources,attachment:None,geometry_bindings:BTreeMap::new(),remove_with_geometry_source:false,lifetime:ObjectLifetime::Independent,intersection:None,region_source:None,path_source:None,geometry_unavailable:false,layout_base:None });
+        self.objects.push(Object { id, display_name:None, layer, type_id: type_id.into(), schema, transform, payload, outline:None, construction:None, resources,attachment:None,geometry_bindings:BTreeMap::new(),remove_with_geometry_source:false,lifetime:ObjectLifetime::Independent,intersection:None,region_source:None,path_source:None,geometry_unavailable:false,layout_base:None });
         Ok(id)
     }
     pub fn set_remove_with_geometry_source(&mut self,id:u64,enabled:bool)->Result<()> {
         let i=self.editable_position(id)?;
-        Arc::make_mut(&mut self.objects)[i].remove_with_geometry_source=enabled;
+        self.objects.make_mut()[i].remove_with_geometry_source=enabled;
         Ok(())
     }
     pub fn remove(&mut self, id: u64) -> Result<()> {
@@ -374,7 +367,7 @@ impl Document {
     pub fn remove_many(&mut self,ids:&BTreeSet<u64>)->Result<()>{
         if ids.is_empty(){return Ok(());}
         let removed=self.removal_closure(ids)?;
-        Arc::make_mut(&mut self.objects).retain(|o|!removed.contains(&o.id));
+        self.objects.make_mut().retain(|o|!removed.contains(&o.id));
         if self.layers.iter().any(|l|l.frame.is_some_and(|id|removed.contains(&id))){
             Arc::make_mut(&mut self.layers).retain(|l|l.frame.is_none_or(|id|!removed.contains(&id)));
         }
@@ -385,12 +378,12 @@ impl Document {
         let name=name.trim();
         if !valid_display_name(name){return Err("Use a name of 1–96 characters".into());}
         let i=self.editable_position(id)?;
-        Arc::make_mut(&mut self.objects)[i].display_name=Some(name.into());
+        self.objects.make_mut()[i].display_name=Some(name.into());
         Ok(())
     }
     pub fn set_payload(&mut self,id:u64,payload:Value)->Result<()> {
         let i=self.editable_position(id)?;
-        let object=&mut Arc::make_mut(&mut self.objects)[i];
+        let object=&mut self.objects.make_mut()[i];
         object.payload=std::sync::Arc::new(payload);Ok(())
     }
     /// Replace one object's payload with ordered fragments at the original
@@ -418,7 +411,7 @@ impl Document {
             if i>0{object.id=self.next_id+(i-1) as u64;ids.push(object.id);}
             object.payload=Arc::new(payload);objects.push(object);
         }
-        Arc::make_mut(&mut self.objects).splice(index..=index,objects);
+        self.objects.make_mut().splice(index..=index,objects);
         self.next_id=next;
         Ok(ids)
     }
@@ -427,18 +420,18 @@ impl Document {
     /// (including weak ones) protect the source from collection.
     pub fn set_object_lifetime(&mut self, id:u64, lifetime:ObjectLifetime)->Result<()> {
         let i=self.editable_position(id)?;
-        Arc::make_mut(&mut self.objects)[i].lifetime=lifetime;
+        self.objects.make_mut()[i].lifetime=lifetime;
         Ok(())
     }
     pub fn set_construction(&mut self,id:u64,method:Value)->Result<()>{
         let i=self.editable_position(id)?;
-        let object=&mut Arc::make_mut(&mut self.objects)[i];
+        let object=&mut self.objects.make_mut()[i];
         object.construction=Some(method);Ok(())
     }
     pub fn set_outline(&mut self,id:u64,outline:OutlineStyle)->Result<()>{
         outline.validate()?;
         let i=self.editable_position(id)?;
-        let object=&mut Arc::make_mut(&mut self.objects)[i];
+        let object=&mut self.objects.make_mut()[i];
         object.outline=Some(outline);Ok(())
     }
     pub fn set_transform(&mut self,id:u64,transform:Transform)->Result<()> {
@@ -446,7 +439,7 @@ impl Document {
         let i=self.editable_position(id)?;
         let descendants=self.frame_descendants(id);
         if descendants.is_empty(){
-            Arc::make_mut(&mut self.objects)[i].transform=transform;
+            self.objects.make_mut()[i].transform=transform;
             return Ok(());
         }
         let delta=self.objects[i].transform.inverse().ok_or("invalid frame transform")?.then(transform);
@@ -460,7 +453,7 @@ impl Document {
             if !next.0.iter().all(|v|v.is_finite()){return Err("invalid frame content transform".into());}
             positions.push((index,next));
         }
-        let objects=Arc::make_mut(&mut self.objects);
+        let objects=self.objects.make_mut();
         objects[i].transform=transform;
         for (index,next) in positions{objects[index].transform=next;}
         Ok(())
@@ -479,19 +472,20 @@ impl Document {
             !self.named_palette.same_slots(&after.named_palette)||self.paint_catalog!=after.paint_catalog{
             return None;
         }
-        let new=&after.objects[start..];
+        let new=after.objects.suffix(start);
         if after.next_id.checked_sub(self.next_id)!=Some(new.len() as u64)||
             new.iter().enumerate().any(|(i,o)|o.id!=self.next_id+i as u64||
                 o.attachment.is_some()||o.has_geometry_dependencies()||o.geometry_unavailable){
             return None;
         }
+        if after.objects.shares_prefix(&self.objects){return after.objects.base_available().then_some(start);}
         self.objects.iter().zip(after.objects.iter()).all(|(a,b)|!a.geometry_unavailable&&a.same_content(b)).then_some(start)
     }
     fn validate_scoped_edit(&self,after:&Self,scope:Option<u64>)->Result<()>{
         if !self.layers.iter().chain(after.layers.iter()).any(|l|l.frame.is_some()){return Ok(());}
         let stack=self.scoped_layers(scope).map(|l|l.id).collect::<BTreeSet<_>>();
         let mut allowed=BTreeSet::new();
-        if !Arc::ptr_eq(&self.objects,&after.objects){
+        if !crate::ObjectList::same(&self.objects,&after.objects){
             for id in self.layers.iter().filter_map(|l|l.frame).collect::<BTreeSet<_>>(){
                 let Some(o)=self.object(id).filter(|o|stack.contains(&o.layer))else{continue;};
                 if after.object(o.id).is_none_or(|a|a.transform!=o.transform){
@@ -500,7 +494,7 @@ impl Document {
                 }
             }
         }
-        for o in self.objects.iter().filter(|o|!Arc::ptr_eq(&self.objects,&after.objects)&&!stack.contains(&o.layer)&&!allowed.contains(&o.id)){
+        for o in self.objects.iter().filter(|o|!crate::ObjectList::same(&self.objects,&after.objects)&&!stack.contains(&o.layer)&&!allowed.contains(&o.id)){
             if after.object(o.id).is_none_or(|a|{
                 if Some(o.id)==scope{
                     let mut probe=a.clone();probe.payload=o.payload.clone();probe.display_name=o.display_name.clone();
@@ -987,12 +981,12 @@ impl Contributions {
     }
     fn validate_known(&self, doc: &Document) -> Result<()> {self.validate_changes(doc,None)}
     fn validate_changes(&self,doc:&Document,previous:Option<&Document>)->Result<()>{
-        if previous.is_some_and(|p|doc.next_id>=p.next_id&&Arc::ptr_eq(&p.objects,&doc.objects)&&Arc::ptr_eq(&p.layers,&doc.layers)&&Arc::ptr_eq(&p.assets,&doc.assets)){
+        if previous.is_some_and(|p|doc.next_id>=p.next_id&&crate::ObjectList::same(&p.objects,&doc.objects)&&Arc::ptr_eq(&p.layers,&doc.layers)&&Arc::ptr_eq(&p.assets,&doc.assets)){
             doc.named_palette.validate()?;
             return doc.measurement.validate();
         }
         doc.validate()?;
-        if previous.is_some_and(|p|Arc::ptr_eq(&p.objects,&doc.objects)){return Ok(());}
+        if previous.is_some_and(|p|crate::ObjectList::same(&p.objects,&doc.objects)){return Ok(());}
         // Most edits retain object order, including appending a stroke or
         // editing an existing payload. Compare by position until the first
         // displaced ID; build a lookup only for actual structural edits.
@@ -1057,7 +1051,8 @@ impl Editor {
             requested_tool:None,clipboard:self.clipboard.clone(),clipboard_owner:Arc::new(()),
         }}
     }
-    pub fn new(document: Document, contributions: Contributions) -> Result<Self> {
+    pub fn new(mut document: Document, contributions: Contributions) -> Result<Self> {
+        document.objects.finish();
         contributions.validate_known(&document)?;
         let active_layer=document.scoped_layers(None).rev().find(|l|l.visible&&!l.locked).or_else(||document.scoped_layers(None).next()).ok_or("missing page layer")?.id;
         Ok(Self { fallback_paper:Color(255,255,255),paper_grid:paper::PaperGrid::default(), last_changes:None,spatial:spatial::SpatialCaches::default(),document_revision:0, profile:InteractionProfile::default(), authoring_context:AuthoringContext::default(), quick_draw:false, input_precision:1., screen_extent:[1280.,800.], document, contributions, undo: vec![], redo: vec![], view: Viewport::default(), selection: BTreeSet::new(), active_layer,recent_scope_layers:BTreeMap::new(),settings:BTreeMap::new(),focus:None,control_state:BTreeMap::new(),selection_pivot:None,requested_tool:None,clipboard:None,clipboard_owner:Arc::new(()) })
@@ -1095,8 +1090,12 @@ impl Editor {
         let changes=DocumentChanges::between(&self.document,&next,self.document_revision,self.document_revision.wrapping_add(1));
         self.publish_document(next,changes);
     }
-    fn publish_document(&mut self,next:Document,changes:DocumentChanges){
+    fn publish_document(&mut self,mut next:Document,changes:DocumentChanges){
         let changes=Arc::new(changes);
+        // Validation and history capture are complete. Release this owner so an
+        // append can reuse the allocation when no external snapshot refers to it.
+        self.document.objects=ObjectList::default();
+        next.objects.finish();
         self.document=next;
         self.record_changes(changes.clone());
         self.undo.push(changes);
@@ -1415,6 +1414,7 @@ impl Editor {
     fn apply_transaction(&mut self,id:&str,layer:u64,origin:Option<Point>,edit:impl FnOnce(&dyn Tool,&mut ToolContext<'_>)->Result<()>)->Result<bool>{
         let tool = self.contributions.tools.get(id).ok_or("unknown tool")?;
         let mut next = self.document.clone();
+        next.objects.begin();
         let mut view = self.view;
         let mut selection = self.selection.clone();
         let mut active_layer=self.active_layer;
@@ -1432,7 +1432,7 @@ impl Editor {
             if let Some(start)=independent.filter(|&start|{
                 // A gesture starting inside a container can attach this
                 // suffix and resize other members, so use general reconciliation.
-                !next.objects[start..].iter().any(|o|o.layer==layer)||
+                !next.objects.suffix(start).iter().any(|o|o.layer==layer)||
                     origin.is_none()
             }){
                 Some(start)
@@ -1442,7 +1442,7 @@ impl Editor {
         }else{None};
         if let Some(start)=append{
             let scope=self.document.layer_scope(self.active_layer);
-            for o in &next.objects[start..]{
+            for o in next.objects.suffix(start){
                 if next.layer_scope(o.layer)!=scope{return Err("creation targets a different frame".into());}
                 // Prior object, layer and resource IDs are all below old
                 // next_id; the sequential suffix proves new IDs unique.
@@ -1794,7 +1794,7 @@ impl Editor {
             o.layer=remap.get(&o.layer).copied().unwrap_or(o.layer);
             o.transform=o.transform.then(Transform::translation(delta));
         }
-        Arc::make_mut(&mut next.objects).extend(source_objects);
+        next.objects.make_mut().extend(source_objects);
         self.contributions.validate_changes(&next,Some(&self.document))?;
         self.commit_document(next);
         Ok(new_id)
