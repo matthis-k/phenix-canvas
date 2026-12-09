@@ -2,8 +2,9 @@
 use canvas_core::{PathCommand, Point};
 use unicode_bidi::ParagraphBidiInfo;
 use unicode_segmentation::UnicodeSegmentation;
-use rustybuzz::Direction;
-use ttf_parser::{GlyphId, OutlineBuilder};
+use std::sync::LazyLock;
+use harfrust::{Buffer, Direction, GlyphId, ShaperFont};
+use skrifa::{FontRef, MetadataProvider, instance::{LocationRef, Size}, outline::{DrawSettings, OutlinePen}};
 
 pub struct LabelRun {
     pub advance: f64,
@@ -21,7 +22,7 @@ impl Builder<'_> {
         Point::new(self.x + f64::from(x), self.y - f64::from(y))
     }
 }
-impl OutlineBuilder for Builder<'_> {
+impl OutlinePen for Builder<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.current = self.point(x,y);
         self.commands.push(PathCommand::Move(self.current));
@@ -46,21 +47,24 @@ impl OutlineBuilder for Builder<'_> {
 
 /// Shapes a simple script/direction run. A missing glyph is a failed
 /// coverage result so callers can fall back without silently dropping text.
-fn shape(font: &[u8], text: &str, rtl: bool, outlines: bool) -> Option<LabelRun> {
-    let font = rustybuzz::Face::from_slice(font,0)?;
-    let mut buffer = rustybuzz::UnicodeBuffer::new();
+fn shape(font: Font, text: &str, rtl: bool, outlines: bool) -> Option<LabelRun> {
+    let face = font.face();
+    let mut buffer = Buffer::new();
     buffer.push_str(text);
     buffer.set_direction(if rtl {Direction::RightToLeft} else {Direction::LeftToRight});
     buffer.guess_segment_properties();
-    let shaped = rustybuzz::shape(&font,&[],buffer);
-    if shaped.glyph_infos().iter().any(|id| id.glyph_id == 0) { return None; }
-    let units = f64::from(font.units_per_em());
+    harfrust::shape(&ShaperFont::new(&face.shaping), &mut buffer, Default::default()).ok()?;
+    if buffer.glyph_infos().iter().any(|id| id.glyph_id == 0) { return None; }
+    let units = f64::from(face.shaping.units_per_em());
+    let glyphs = outlines.then(|| face.source.outline_glyphs());
     let mut commands = Vec::new();
     let (mut advance,mut y) = (0.,0.);
-    for (glyph, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+    for (glyph, pos) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
         let sy = y-f64::from(pos.y_offset);
         let mut builder = Builder{x:advance+f64::from(pos.x_offset),y:sy,current:Point::new(0.,0.),commands:&mut commands};
-        if outlines { font.outline_glyph(GlyphId(glyph.glyph_id as u16),&mut builder); }
+        if let Some(outline) = glyphs.as_ref().and_then(|set| set.get(GlyphId::new(glyph.glyph_id))) {
+            outline.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut builder).ok()?;
+        }
         advance += f64::from(pos.x_advance);
         y -= f64::from(pos.y_advance);
     }
@@ -78,22 +82,28 @@ fn shape(font: &[u8], text: &str, rtl: bool, outlines: bool) -> Option<LabelRun>
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Font { Hand, Sans, Han }
-impl Font {
-    fn bytes(self)->&'static [u8]{
-        match self {
-            Self::Hand=>include_bytes!("../fonts/FuzzyBubbles-Regular.ttf"),
-            Self::Sans=>include_bytes!("../fonts/DejaVuSans.ttf"),
-            Self::Han=>include_bytes!("../fonts/PhenixHanFallback-Regular.otf"),
+struct BundledFace {
+    shaping: harfrust::Font,
+    source: FontRef<'static>,
+}
+impl BundledFace {
+    fn new(bytes: &'static [u8]) -> Self {
+        Self {
+            shaping: harfrust::Font::new(bytes, 0).expect("bundled shaping font"),
+            source: FontRef::new(bytes).expect("bundled outline font"),
         }
     }
-    fn covers(self,text:&str)->bool{
-        use std::sync::LazyLock;
-        use ttf_parser::Face;
-        static HAND:LazyLock<Face<'static>>=LazyLock::new(||Face::parse(Font::Hand.bytes(),0).expect("bundled writing font"));
-        static SANS:LazyLock<Face<'static>>=LazyLock::new(||Face::parse(Font::Sans.bytes(),0).expect("bundled sans fallback"));
-        static HAN:LazyLock<Face<'static>>=LazyLock::new(||Face::parse(Font::Han.bytes(),0).expect("bundled Han fallback"));
-        let face=match self { Self::Hand=>&*HAND, Self::Sans=>&*SANS, Self::Han=>&*HAN };
-        text.chars().all(|c|face.glyph_index(c).is_some())
+}
+impl Font {
+    fn face(self) -> &'static BundledFace {
+        static HAND: LazyLock<BundledFace> = LazyLock::new(|| BundledFace::new(include_bytes!("../fonts/FuzzyBubbles-Regular.ttf")));
+        static SANS: LazyLock<BundledFace> = LazyLock::new(|| BundledFace::new(include_bytes!("../fonts/DejaVuSans.ttf")));
+        static HAN: LazyLock<BundledFace> = LazyLock::new(|| BundledFace::new(include_bytes!("../fonts/PhenixHanFallback-Regular.otf")));
+        match self { Self::Hand => &HAND, Self::Sans => &SANS, Self::Han => &HAN }
+    }
+    fn covers(self, text: &str) -> bool {
+        let map = self.face().shaping.charmap();
+        text.chars().all(|c| map.map_unicode(c).is_some_and(|g| g.to_u32() != 0))
     }
 }
 pub const LEADING:f64=1.38;
@@ -116,7 +126,7 @@ fn layout_with_font(text:&str, primary:Font, outlines:bool)->LabelRun {
         }
         if rtl{spans.reverse();}
         for (face,s) in spans{
-            if let Some(span)=shape(face.bytes(),&s,rtl,outlines){
+            if let Some(span)=shape(face,&s,rtl,outlines){
                 let shift=canvas_core::Transform::translation(Point::new(result.advance,0.));
                 result.commands.extend(span.commands.into_iter().map(|p|p.transformed(shift)));
                 result.advance+=span.advance;
@@ -162,4 +172,26 @@ impl LabelRun{
     let t=canvas_core::Transform([size,0.,0.,size,x,baseline]);
     self.commands.into_iter().map(|p|p.transformed(t)).collect()
  }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plain_label, plain_label_advance};
+
+    #[test]
+    fn stored_label_layout_uses_the_same_advances_after_the_shaper_migration() {
+        // Reference widths in em from the shipped fonts and prior renderer.
+        for (text, width) in [
+            ("AV ffi office", 5.650390625),
+            ("e\u{301} café", 3.06298828125),
+            ("123 אבג, שלום!", 7.134765625),
+            ("مرحبا 123", 4.53857421875),
+            ("Graph 图 文档", 6.703125),
+            ("🤖", 1.025390625),
+            (" ", 0.31787109375),
+        ] {
+            assert_eq!(plain_label(text).advance, width, "{text}");
+            assert_eq!(plain_label_advance(text), width, "{text}");
+        }
+    }
 }

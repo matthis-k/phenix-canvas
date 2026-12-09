@@ -9,7 +9,7 @@ canvas-core.workspace = true
 phenix-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-rustybuzz = "=0.20.1"
-ttf-parser = "=0.25.1"
+harfrust = "=0.16.2"
+skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 unicode-bidi = "=0.3.18"
 unicode-segmentation = "=1.12.0"
