@@ -180,7 +180,7 @@ qt_add_qml_module(phenix-canvas
         "${REPO}/plugins/diagram/qt/mermaid_clipboard.h"
     QML_FILES Main.qml NotebookCloseGuard.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js
         WheelPresenter.qml ToolPopupPresenterHost.qml CanvasToolIcon.qml CanvasChoiceIcon.qml CanvasStrokePreview.qml
-        SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasSemanticTrack.qml
+        SidebarNavigation.qml SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasSemanticTrack.qml
         CanvasPenScroll.qml CanvasScrollView.qml CanvasListView.qml CanvasFlickable.qml CanvasStylusSlider.qml GuideAngleDial.qml
     RESOURCES presenters.json examples/ToolPopup.qml examples/Sidebar.qml
     RESOURCE_PREFIX /qt/qml

@@ -59,12 +59,20 @@ ApplicationWindow {
     readonly property int panelRadius:16
     property string toolGroup: "All"
     // The root is permanent; branch visibility never deactivates a tool.
-    property string openDockBranch: ""
-    property var dockBranches: ({})
+    SidebarNavigation {
+        id: sidebarNavigation
+        capacity: root.sidebarCapacity
+        layouts: root.sidebarLayouts
+        onBranchRemembered: branches => {
+            if (root.preferencesReady) canvas.setUiPreference("dockBranches", JSON.stringify(branches))
+        }
+    }
+    property alias openDockBranch: sidebarNavigation.branch
+    property alias dockBranches: sidebarNavigation.remembered
     property bool dockActivating: false
-    property real sidebarSpan: 0
-    property bool sidebarResizing: false
-    property real sidebarSnapWidth: 0
+    property alias sidebarSpan: sidebarNavigation.span
+    property alias sidebarResizing: sidebarNavigation.resizing
+    property alias sidebarSnapWidth: sidebarNavigation.snapWidth
     property var sidebarUtility: null
     property real toolSidebarSpan:0
     function supportsSidebar(t) {
@@ -146,7 +154,7 @@ ApplicationWindow {
     function dockKey(t) {
         return t && t.id ? (t.directShortcut ? "shortcut:"+t.id : t.gesture && t.group && dockMembers(t).length>1 ? "group:"+t.group.id : "tool:"+t.id) : ""
     }
-    function branchState(key) { return dockBranches[key] || ({tool:""}) }
+    function branchState(key) { return sidebarNavigation.branchState(key) }
     readonly property string currentBranch:openDockBranch||dockKey(activeToolDescriptor)
     readonly property var familyMembers: {
         const representative=canvas.tools.find(t=>currentBranch==="tool:"+t.id||
@@ -164,8 +172,7 @@ ApplicationWindow {
             familyAvailable ? sidebarHost.familyLayouts : [],
             inspectorAvailable ? sidebarHost.settingsLayouts : []
         ])
-    readonly property real sidebarRequested:Math.min(sidebarCapacity,Math.max(0,sidebarSpan))
-    readonly property var sidebarPresentation:SidebarLayout.fitting(sidebarLayouts,sidebarRequested)
+    readonly property var sidebarPresentation:sidebarNavigation.presentation
     readonly property real sidebarExtent:sidebarPresentation.minimum
     readonly property bool familyVisible:!sidebarUtility&&familyAvailable&&sidebarPresentation.minimum>=familyInset
     readonly property bool settingsVisible:!sidebarUtility&&(sidebarPresentation.mode==="quick"||sidebarPresentation.mode==="full")
@@ -189,31 +196,15 @@ ApplicationWindow {
         }
         if(key && settings.dockMode)settings.resetScroll()
     }
-    function resizeSidebar(width) { sidebarSpan=Math.max(0,Math.min(sidebarCapacity,width)) }
-    function previewSidebarResize(width, velocity) {
-        sidebarSnapWidth=SidebarLayout.settled(sidebarLayouts,width,velocity,sidebarCapacity)
-    }
+    function resizeSidebar(width) { sidebarNavigation.resizeTo(width) }
     function finishSidebarResize(width, velocity) {
-        previewSidebarResize(width,velocity)
-        const end=sidebarSnapWidth
-        sidebarSpan=end
-        sidebarResizing=false
-        if(sidebarUtility&&end===0){sidebarUtility.close();sidebarSpan=0}
+        if(sidebarNavigation.settle(width,velocity)===0 && sidebarUtility){sidebarUtility.close();sidebarSpan=0}
         canvas.forceActiveFocus()
     }
-    function requestSidebar(mode) {
-        const layout=sidebarLayouts.find(entry=>entry.mode===mode)
-        if(layout)resizeSidebar(layout.minimum)
-    }
-    function rememberBranch(key, state) {
-        let next=Object.assign({},dockBranches)
-        next[key]=state
-        dockBranches=next
-        if(preferencesReady)canvas.setUiPreference("dockBranches",JSON.stringify(next))
-    }
+    function requestSidebar(mode) { sidebarNavigation.request(mode) }
     function rememberVariant(t) {
         if(t?.variant && branchState("variant:"+t.variant.family).tool!==t.id)
-            rememberBranch("variant:"+t.variant.family,{tool:t.id})
+            sidebarNavigation.remember("variant:"+t.variant.family,{tool:t.id})
     }
     function preferredVariant(t){
         if(!t?.variant||t.directShortcut)return t
@@ -230,7 +221,7 @@ ApplicationWindow {
     }
     function rememberDockTool(t) {
         const key=dockKey(t)
-        if(key&&branchState(key).tool!==t.id)rememberBranch(key,{tool:t.id})
+        if(key&&branchState(key).tool!==t.id)sidebarNavigation.remember(key,{tool:t.id})
     }
     function recalledDockMember(t,state) {
         const key=dockKey(t)
@@ -256,13 +247,10 @@ ApplicationWindow {
             const member=dockKey(activeToolDescriptor)!==key ? recalledDockMember(t,branchState(key)) : null
             const close=!member&&openDockBranch===key&&familyVisible
             if(member)activateDockMember(member)
-            openDockBranch=close?"":key
-            resizeSidebar(close?0:familyRailWidth)
+            sidebarNavigation.selectFamily(key,close,familyRailWidth)
         }else{
             activateDockMember(t)
-            openDockBranch=key
-            resizeSidebar(0)
-            if(t.menu)requestSidebar("quick")
+            sidebarNavigation.selectRoot(key,!!t.menu)
         }
         syncToolSettings()
         canvas.forceActiveFocus()
@@ -272,8 +260,7 @@ ApplicationWindow {
         const keepFull=fullSettings
         const key=dockKey(t)
         activateDockMember(t)
-        openDockBranch=key
-        requestSidebar(t.menu?(keepFull?"full":"quick"):"family")
+        sidebarNavigation.selectMember(key,!!t.menu,keepFull)
         syncToolSettings()
         canvas.forceActiveFocus()
     }
@@ -285,9 +272,7 @@ ApplicationWindow {
         const fold=toggle&&settingsVisible&&canvas.tool===member.id
         closeSidebarUtility()
         activateDockMember(member)
-        openDockBranch=key
-        if(fold)resizeSidebar(familyInset)
-        else requestSidebar("quick")
+        sidebarNavigation.toggleSettings(key,fold,familyInset)
         syncToolSettings()
         canvas.forceActiveFocus()
     }
@@ -300,11 +285,7 @@ ApplicationWindow {
         const layer=sidebarUtility?"":sidebarPresentation.mode
         const key=dockKey(t)
         rememberDockTool(t)
-        if(openDockBranch)openDockBranch=key
-        if(layer==="full"||layer==="quick"){
-            if(t.menu)requestSidebar(layer)
-            else resizeSidebar(familyInset)
-        }
+        sidebarNavigation.followTool(key,layer,!!t.menu,familyInset)
         syncToolSettings()
     }
     function syncToolSettings() {
@@ -1587,7 +1568,7 @@ ApplicationWindow {
             root.sidebarSnapWidth=root.sidebarExtent
             root.sidebarResizing=true
         }
-        function previewResize(width,velocity){root.previewSidebarResize(width,velocity)}
+        function previewResize(width,velocity){sidebarNavigation.preview(width,velocity)}
         function cancelResize(){root.sidebarResizing=false}
         function dockTools(){return root.dockTools()}
         function dockMembers(tool){return root.dockMembers(tool)}
