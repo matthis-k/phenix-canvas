@@ -44,6 +44,7 @@ wait_landscape_frame() {
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install "$apk"
 # Verify the first-launch default independently of persisted preferences.
+adb shell cmd uimode night no
 adb shell pm clear "$pkg"
 adb shell am wait-for-broadcast-idle
 adb logcat -c
@@ -103,7 +104,7 @@ visual_status=0
 from PIL import Image
 im=Image.open("qt-android-start.png").convert("RGB")
 w,h=im.size
-paper=(250,249,244)
+paper=(239,241,245)  # Catppuccin Latte paper on the explicitly light emulator.
 wrong=[]
 for x in (.35,.50,.65,.80,.90):
     for y in (.25,.40,.55,.70):
@@ -127,28 +128,8 @@ PY
 # Query accessible geometry instead of assuming the desktop/phone layout.
 adb shell uiautomator dump /sdcard/canvas-ui.xml
 adb pull /sdcard/canvas-ui.xml /tmp/canvas-ui.xml
-geometry="$(python3 - <<'PY'
-import xml.etree.ElementTree as ET,re
-nodes=list(ET.parse("/tmp/canvas-ui.xml").iter("node"))
-def bounds(name):
-    for n in nodes:
-        if n.get("content-desc")==name or n.get("text")==name:
-            b=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
-            if len(b)==4 and b[2]>b[0] and b[3]>b[1]: return b
-    raise SystemExit("Missing accessible "+name)
-# The emulator uses 240 dpi (1.5 physical pixels/logical pixel).
-# Undo/redo must remain fully reachable above the Android taskbar.
-for name in ("Undo","Redo"):
-    x,y,r,b=bounds(name)
-    assert b<=1200-96, ("Dock action clipped by system bars",name,(x,y,r,b))
-    # Accessibility reports integer physical edges; allow one pixel of
-    # rounding. Desktop separately asserts the actual 48dp item size.
-    assert b-y>=71 and r-x>=71, ("Dock touch target too small",name,(x,y,r,b))
-a,b,c,d=bounds("Finger drawing")
-l,t,r,bt=bounds("Drawing surface")
-print((a+c)//2,(b+d)//2,l+(r-l)//4,t+(bt-t)//4,l+(r-l)*3//4,t+(bt-t)//2)
-PY
-)"
+adb shell dumpsys window displays > /tmp/canvas-android-display.txt
+geometry="$(python3 nix/android-dock-targets.py /tmp/canvas-ui.xml /tmp/canvas-android-display.txt)"
 read -r fx fy x1 y1 x2 y2 <<< "$geometry"
 check_strokes() {
     adb exec-out run-as "$pkg" cat "$file" > "$tmp"
@@ -214,6 +195,12 @@ tap_accessible() {
     adb shell input tap "$x" "$y"
     sleep 1
 }
+# Verify real tap delivery as well as advertised bounds. This also catches
+# an overlay intercepting taps inside an otherwise correctly sized target.
+tap_accessible "Undo"
+check_strokes 0
+tap_accessible "Redo"
+check_strokes 1
 # The root starts closed. Discover the brush family and open the
 # family with a swipe, then invoke the active item with a hold.
 swipe_accessible_inward() {
