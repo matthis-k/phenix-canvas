@@ -39,6 +39,14 @@ run_case() {
         printf '%s\tpass\t0\n' "$name" >> "$out/results.tsv"
     fi
 }
+# Run the provider failure cases on the same Qt runtime as the verifier.
+provider="$(dirname "$exe")/../libexec/phenix-canvas-tests/canvas-notebook-provider-test"
+if [[ ! -x "$provider" ]]; then provider="$(dirname "$exe")/canvas-notebook-provider-test"; fi
+provider_status=0
+"$provider" > "$out/canvas-notebook-provider.log" 2>&1 || provider_status=$?
+cat "$out/canvas-notebook-provider.log"
+if (( provider_status )); then failed=1; provider_result=fail; else provider_result=pass; fi
+printf 'canvas-notebook-provider\t%s\t%s\n' "$provider_result" "$provider_status" >> "$out/results.tsv"
 # CTest and the installed-app gate consume the same app-level cases.
 check_count=0
 while IFS='|' read -r name override arguments; do

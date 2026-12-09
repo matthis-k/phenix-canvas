@@ -121,6 +121,11 @@ mkdir -p "$dist_dir"
 cp "${apks[0]}" "$dist_dir/phenix-canvas-qt-preview.apk"
 python3 nix/android-package-manifest.py record "$dist_dir/phenix-canvas-qt-preview.apk" \
     "$dist_dir/package.json" "$revision" "$abi" "$QT_ANDROID_PATH/lib/libavformat.so"
+case "$abi" in
+    arm64-v8a) rust_target=aarch64-linux-android ;;
+    x86_64) rust_target=x86_64-linux-android ;;
+esac
+cargo tree --locked --offline -p canvas-app --target "$rust_target" -e normal,build > "$dist_dir/rust-dependencies.txt"
 printf 'revision=%s\nversion_code=%s\nrenderer=automatic-contact-accumulation\n' \
     "$revision" "$version_code" > "$dist_dir/build-reference.txt"
 cat "$dist_dir/build-reference.txt"

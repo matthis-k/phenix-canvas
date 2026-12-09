@@ -35,7 +35,11 @@ nix develop .#qt-android --command bash nix/build-qt-android.sh arm64-v8a
 The build only stages the signed APK after every bundled native library passes
 the 16 KiB ELF check and Android's `zipalign -c -P 16` verifies the final ZIP.
 CI also installs the x86-64 build in both 4 KiB and 16 KiB Android emulators and
-checks the kernel page size before launch. The standalone Android experiment below
+checks the kernel page size before launch. Each preview artifact includes the signed
+APK hash, signer details, native-library hashes and the resolved Rust dependency
+tree. The Linux package check cold-launches the installed application twice and
+checks its mapped native files against the Nix runtime closure.
+The standalone Android experiment below
 uses a different toolchain.
 
 ## Android APK experiment

@@ -126,6 +126,23 @@ jobs:
           path: qt-results/
           retention-days: 90
           if-no-files-found: warn
+  qt-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Install and exercise the shipping Linux package
+        run: |
+          nix build .#qt --out-link result-product --print-build-logs
+          mkdir -p qt-package
+          nix path-info -r --json ./result-product > qt-package/closure.json
+          python3 nix/verify-qt-package.py ./result-product/bin/phenix-canvas qt-package/runtime.json "$GITHUB_SHA" --closure qt-package/closure.json
+          nix develop .#qt --command cargo tree --locked -p canvas-app --target x86_64-unknown-linux-gnu -e normal,build > qt-package/rust-dependencies.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qt-linux-package-inventory
+          path: qt-package/
+          if-no-files-found: error
   contact-render:
     # This job runs the actual Qt shader scene graph using Mesa llvmpipe
     # on a hosted runner. The timing is a CPU-backed RHI reference, not
@@ -327,6 +344,7 @@ jobs:
             dist/phenix-canvas-qt-preview.apk
             dist/build-reference.txt
             dist/package.json
+            dist/rust-dependencies.txt
             dist/signature.txt
           if-no-files-found: error
   qt-android-smoke:
