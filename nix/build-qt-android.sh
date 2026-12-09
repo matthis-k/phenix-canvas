@@ -37,6 +37,20 @@ export GRADLE_USER_HOME="${PHENIX_GRADLE_HOME:-$repo/build/gradle-qt}"
 mkdir -p "$GRADLE_USER_HOME/init.d"
 cat > "$GRADLE_USER_HOME/init.d/phenix-offline.init.gradle" <<'GRADLE'
 gradle.startParameter.offline = System.getenv('PHENIX_GRADLE_OFFLINE') == '1'
+// On a throttled cold cache, keep Google's Android repository and its order,
+// and use the read-only Google-hosted mirror for Maven Central itself.
+if (System.getenv('PHENIX_CENTRAL_MIRROR') == '1') {
+    def centralMirror = { repo ->
+        if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                repo.url.host == 'repo.maven.apache.org') {
+            repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+        }
+    }
+    gradle.beforeProject { project ->
+        project.buildscript.repositories.all(centralMirror)
+        project.repositories.all(centralMirror)
+    }
+}
 GRADLE
 
 # Qt's FindEGL/FindGLESv2 compile probes succeed with the NDK,
@@ -85,6 +99,9 @@ case "${PHENIX_GRADLE_OFFLINE:-0}" in
             if [[ "$attempt" == 3 ]] || ! grep -Eiq '429|Too Many Requests' "$log"; then
                 rm -f "$log"
                 exit 1
+            fi
+            if grep -Fq 'repo.maven.apache.org' "$log"; then
+                export PHENIX_CENTRAL_MIRROR=1
             fi
             rm -f "$log"
             sleep "$((attempt * 20))"

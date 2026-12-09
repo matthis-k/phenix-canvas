@@ -294,6 +294,16 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert objects[-1]["payload"]["texture"] is not None, "Expected a persisted graphite stroke"
 PY
 adb exec-out screencap -p > qt-android-gpu-graphite.png
+# Make the inked page inactive, then export via Qt and Android DocumentsUI.
+# A copy containing only the active page must fail the full database comparison.
+tap_accessible "Notebook"
+tap_accessible "Add matching page"
+if ! accessible_center "Share / Export" >/dev/null 2>&1; then
+    tap_accessible "Notebook"
+fi
+tap_accessible "Share / Export"
+tap_accessible "Save editable copy…"
+python3 nix/verify-android-notebook-copy.py "$pkg" "$file" "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:?}"
 # Diagnostic comparison only, not a replacement for the accelerated smoke.
 activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)"
 adb shell am force-stop "$pkg"
