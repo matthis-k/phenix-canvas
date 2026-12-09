@@ -22,6 +22,8 @@ canvas-qt-diagram|-|--diagram-test
 canvas-qt-design-frames|-|--design-test
 canvas-qt-mermaid-frame|-|--mermaid-frame-test
 canvas-qt-live-viewports|-|--live-viewports-test
+canvas-qt-failed-close|CANVAS_TEST_FAILED_CLOSE=1|--live-viewports-test
+canvas-qt-sibling-export|CANVAS_TEST_SIBLING_EXPORT=1|--live-viewports-test
 canvas-qt-frames-index|-|--frames-index-test
 canvas-qt-frame-layers|-|--frame-layers-test
 canvas-qt-zoom-ux|-|--zoom-ux-test

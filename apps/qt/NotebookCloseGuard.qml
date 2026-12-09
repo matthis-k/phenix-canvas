@@ -28,9 +28,9 @@ Dialog {
     contentItem: Column {
         spacing: 8
         Label { width: parent.width; wrapMode: Text.WordWrap; text: qsTr("The original file could not be saved. You can keep editing, retry, or save your work to a separate notebook.") }
-        Button { width: parent.width; enabled: !guard.copying; text: qsTr("Retry save"); onClicked: if (guard.editor.flushForClose()) guard.finish() }
+        Button { width: parent.width; enabled: !guard.copying; objectName: "retryFailedClose"; text: qsTr("Retry save"); onClicked: if (guard.editor.flushForClose()) guard.finish() }
         Button { width: parent.width; enabled: !guard.copying; text: qsTr("Save a copy and close"); onClicked: destination.open() }
-        Button { width: parent.width; enabled: !guard.copying; text: qsTr("Keep editing"); onClicked: guard.close() }
+        Button { width: parent.width; enabled: !guard.copying; objectName: "keepEditingAfterSaveFailure"; text: qsTr("Keep editing"); onClicked: guard.close() }
         Button { width: parent.width; enabled: !guard.copying; text: qsTr("Discard changes and close"); onClicked: guard.finish() }
     }
     Native.FileDialog {

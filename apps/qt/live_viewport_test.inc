@@ -58,6 +58,7 @@ if(liveViewportTest){
     drag({521,355},{657,213});drag({657,213},{793,355});drag({793,355},{521,355});
     drag({603,355},{603,309});drag({603,309},{710,309});drag({710,309},{710,355});
     if(!check(canvas->frameRows("phenix.ink.stroke").size()==6,"source artwork authored with real pointer input"))return 8;
+#include "notebook_regression_test.inc"
     if(!canvas->saveViewportDestination("Roof study",QRectF(477,152,360,260)))return 8;
     if(!click("notebooksActionsButton")||!click("openFramesIndex"))return 8;
     auto *picker=findUi("frameTypePicker");
