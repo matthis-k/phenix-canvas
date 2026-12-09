@@ -5223,7 +5223,10 @@ ApplicationWindow {
         property var menuData: ({})
         property var descriptorParameters:[]
         readonly property bool contextual:(toolDescriptor.surfaces||[]).includes("canvas.surface.selection-inspector")
-        property var inlineKeys:[]
+        // Preserve the text delegates (and their focus) while values change.
+        // Track the actual action list and selection capability as bindings.
+        readonly property string inlineKeySignature:JSON.stringify(rowActions.filter(a=>isInline(a)).map(a=>a.label))
+        readonly property var inlineKeys:JSON.parse(inlineKeySignature)
         readonly property var rowActions:menuData.rows_panel?.actions || []
         readonly property bool compactRowActions:!!menuData.rows_panel?.reorder &&
             rowActions.length>0&&rowActions.every(action=>!!action.icon)
@@ -5240,8 +5243,6 @@ ApplicationWindow {
         onMenuDataChanged:{
             let next=menuData.panel?(menuData.panel.parameters||[]):[]
             if(JSON.stringify(next)!==JSON.stringify(descriptorParameters))descriptorParameters=next
-            const keys=rowActions.filter(isInline).map(a=>a.label)
-            if(JSON.stringify(keys)!==JSON.stringify(inlineKeys))inlineKeys=keys
         }
         readonly property var values:menuData.panel?.values||({})
         readonly property var constructionModes:menuData.panel?(menuData.panel.construction_modes||[]):[]

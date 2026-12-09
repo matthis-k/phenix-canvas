@@ -505,8 +505,23 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
             };
             canvas->setTool(wire);pause(160);
             gesture({{450,125},{620,275},{785,425},{950,590}});
-            if(!check(canvas->frameRows(kind).size()==1&&visual("selectionProperty-corners"),
-                      "drawing a screen opens its Quick Settings sidebar"))return 8;
+            const auto inspectorReady = [&] { return visual("selectionProperty-corners") != nullptr; };
+            for (int attempt = 0; attempt < 30 && !inspectorReady(); ++attempt) pause(20);
+            const int screenCount = canvas->frameRows(kind).size();
+            if (!check(screenCount == 1 && inspectorReady(), "drawing a screen opens its Quick Settings sidebar")) {
+                qWarning() << "screens" << screenCount << "tool" << canvas->tool()
+                           << "sidebar available" << window->property("inspectorAvailable")
+                           << "selection" << window->property("inspectorSelection")
+                           << "sidebar span" << window->property("sidebarSpan")
+                           << "shown" << window->property("inspectorShown");
+                if (auto *panel=window->findChild<QQuickItem*>("toolSettingsPanel")) {
+                    QQmlExpression state(qmlContext(panel), panel, QStringLiteral(
+                        "JSON.stringify({tool:toolId,opened:opened,contextual:contextual,keys:inlineKeys,"
+                        "actions:rowActions.length,menuActions:menuData.rows_panel?.actions?.length,visible:visible})"));
+                    qWarning() << "settings panel" << state.evaluate().toString();
+                }
+                return 8;
+            }
             if(!enter("corners","18")||!check(radius(payload().value("root").toMap())==18.,
                       "inline radius edits the current screen"))return 8;
             if(!click("toolRowAction-Add button")||!check(visual("selectionProperty-label")&&component(0).value("kind")=="button",
@@ -515,7 +530,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 !check(component(0).value("label")=="Save draft"&&radius(component(0))==12.,
                        "inline edits reach only the button"))return 8;
             if(!click("toolRowAction-Add slider")||!check(component(1).value("kind")=="slider"&&radius(component(1))==0.&&
-                    visual("selectionProperty-corners")->property("text").toString()=="0",
+                    inspectorReady()&&visual("selectionProperty-corners")->property("text").toString()=="0",
                     "a new slider gets its own values, not the button's radius"))return 8;
             const auto row=canvas->frameRows(kind).value(0).toMap();
             const auto stale=canvas->actionResult(wire,QVariantMap{
