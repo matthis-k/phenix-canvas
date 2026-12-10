@@ -66,7 +66,7 @@ wait_for_canvas() {
         candidate="$(adb shell run-as "$pkg" find files -name default.canvas 2>/dev/null | tr -d '\r' | head -1 || true)"
         if [[ -n "$candidate" ]] &&
             adb shell uiautomator dump /sdcard/canvas-ready.xml >/dev/null 2>&1 &&
-            adb shell cat /sdcard/canvas-ready.xml | grep -q 'content-desc="Drawing surface"'; then
+            adb shell cat /sdcard/canvas-ready.xml | grep 'content-desc="Drawing surface"' >/dev/null; then
             file="$candidate"
             return 0
         fi
@@ -286,7 +286,7 @@ python3 nix/verify-android-notebook-copy.py "$pkg" "$file" "${CANVAS_ANDROID_EXP
 # Diagnostic comparison only, not a replacement for the accelerated smoke.
 activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)"
 adb shell am force-stop "$pkg"
-if adb shell am start -n "$activity" --es applicationArguments "--software-scenegraph"; then
+if adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$activity" --es applicationArguments "--software-scenegraph"; then
     if wait_for_canvas; then
         sleep 2
         adb exec-out screencap -p > qt-android-software-diagnostic.png
@@ -297,7 +297,7 @@ if adb shell am start -n "$activity" --es applicationArguments "--software-scene
     fi
 fi
 rm -f "$tmp"
-if adb logcat -d -b crash | grep -Fq "Process: $pkg"; then
+if adb logcat -d -b crash | grep -F "Process: $pkg" >/dev/null; then
     exit 1
 fi
 exit "$visual_status"

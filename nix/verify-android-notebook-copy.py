@@ -15,20 +15,55 @@ def adb(*args):
     return subprocess.check_output(["adb", *args])
 
 
-def tap_control(matches):
+def picker_tree():
+    adb("shell", "uiautomator", "dump", "/sdcard/canvas-picker.xml")
+    return ET.fromstring(adb("exec-out", "cat", "/sdcard/canvas-picker.xml"))
+
+
+def control(label, matches):
     for _ in range(12):
-        adb("shell", "uiautomator", "dump", "/sdcard/canvas-picker.xml")
-        nodes = ET.fromstring(adb("exec-out", "cat", "/sdcard/canvas-picker.xml")).iter("node")
-        for node in nodes:
-            if node.get("package", "").endswith(".documentsui") and matches(node):
-                coords = re.findall(r"\d+", node.get("bounds", ""))
-                if len(coords) == 4:
-                    left, top, right, bottom = map(int, coords)
-                    if right > left and bottom > top:
-                        adb("shell", "input", "tap", str((left+right)//2), str((top+bottom)//2))
-                        return
+        for node in picker_tree().iter("node"):
+            if (node.get("package", "").endswith(".documentsui")
+                    and node.get("enabled") == "true" and matches(node)):
+                return node
         time.sleep(0.25)
-    raise RuntimeError("The Android document picker did not expose the requested control")
+    raise RuntimeError(f"Android document picker did not expose {label}")
+
+
+def tap(node):
+    left, top, right, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
+    assert right > left and bottom > top, f"Empty picker control: {node.attrib}"
+    adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
+def name_copy_in_downloads(name):
+    def filename(node):
+        return node.get("class") == "android.widget.EditText"
+
+    control("filename field", filename)
+    tree = picker_tree()
+    # Tablet DocumentsUI can show permanent roots or a collapsible drawer.
+    # Its toolbar breadcrumb identifies the directory when it is already open.
+    in_downloads = any(
+        any(child.get("text") == "Downloads" for child in node.iter("node"))
+        for node in tree.iter("node") if node.get("resource-id", "").endswith(("/toolbar", "/dir_breadcrumb")))
+    if not in_downloads:
+        drawer = next((node for node in tree.iter("node") if node.get("content-desc", "").casefold()
+                       in {"show roots", "open navigation drawer", "show navigation drawer"}), None)
+        if drawer is not None:
+            tap(drawer)
+        tap(control("Downloads location", lambda n: n.get("text") == "Downloads"))
+
+    field = control("filename field", filename)
+    tap(field)
+    # The AOSP and Google keyboards differ in their handling of Ctrl+A and
+    # whether the extension is selected. Clear the complete existing value.
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * (len(field.get("text", "")) + 1)))
+    adb("shell", "input", "text", name)
+    entered = control("edited filename", filename).get("text")
+    assert entered == name, f"DocumentsUI filename is {entered!r}, expected {name!r}"
+    tap(control("Save button", lambda n: n.get("resource-id", "").endswith("/button_save")
+                or any(n.get(key, "").casefold() == "save" for key in ("content-desc", "text"))))
 
 
 def rows(path):
@@ -43,24 +78,22 @@ def rows(path):
 
 def verify(package, notebook, page_size):
     name = f"canvas-qa-{page_size}.canvas"
-    tap_control(lambda n: n.get("class") == "android.widget.EditText")
-    adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-    adb("shell", "input", "text", name)
-    tap_control(lambda n: any(n.get(key, "").casefold() == "save" for key in ("content-desc", "text"))
-                or n.get("resource-id", "").endswith("/button_save"))
+    name_copy_in_downloads(name)
+    problem = "no matching file in Downloads"
     with tempfile.TemporaryDirectory() as tmp:
         source, copy = (Path(tmp) / s for s in ("source.canvas", "copy.canvas"))
         for _ in range(30):
-            # DocumentsUI uses the emulator's primary shared storage. Its last
-            # directory varies between system images, so resolve the chosen name.
-            paths = adb("shell", "find", "/sdcard/", "-type", "f", "-name", name).decode().splitlines()
+            paths = adb("shell", "find", "/sdcard/Download/", "-maxdepth", "1",
+                        "-type", "f", "-name", name).decode().splitlines()
             if len(paths) == 1:
                 copy.write_bytes(adb("exec-out", "cat", paths[0]))
+                problem = f"{paths[0]} contains {copy.stat().st_size} bytes"
                 if copy.stat().st_size:
                     source.write_bytes(adb("exec-out", "run-as", package, "cat", notebook))
                     try:
                         expected, actual = rows(source), rows(copy)
-                    except (sqlite3.DatabaseError, AssertionError):
+                    except (sqlite3.DatabaseError, AssertionError) as error:
+                        problem += f", SQLite validation failed: {error!r}"
                         time.sleep(0.5)
                         continue
                     assert len(expected["notebook_page"]) >= 2, "Fixture must include an inactive page"
@@ -72,7 +105,8 @@ def verify(package, notebook, page_size):
                           f"{len(actual['notebook_page'])} pages, {len(actual)} tables identical")
                     return
             time.sleep(0.5)
-    raise RuntimeError("The document provider did not publish a readable backup")
+    listing = adb("shell", "ls", "-l", "/sdcard/Download/").decode()
+    raise RuntimeError(f"Could not reopen {name}: {problem}. Downloads listing:\n{listing}")
 
 
 if __name__ == "__main__":

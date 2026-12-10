@@ -633,10 +633,14 @@ fn page_layout(input:&Value,base:PageLayout)->Result<PageLayout>{
 
 #[no_mangle]
 pub extern "C" fn canvas_notebook_pages()->*mut c_char{
-    result_string(|| session(|s|{
-        let pages=if s.file.exists(){Notebook::open(&s.file)?.catalog()?.pages}else{vec![s.page]};
-        Ok(json!({"active":s.page.id.get().to_string(),"pages":pages.into_iter().map(page_wire).collect::<Vec<_>>()}))
-    }))
+    result_string(|| {
+        let (book, active) = session(|s| Ok((s.notebook.clone(), s.page)))?;
+        let pages = match book {
+            Some(book) => book.catalog()?.pages,
+            None => vec![active],
+        };
+        Ok(json!({"active":active.id.get().to_string(),"pages":pages.into_iter().map(page_wire).collect::<Vec<_>>()}))
+    })
 }
 
 /// # Safety
@@ -1366,19 +1370,19 @@ pub unsafe extern "C" fn canvas_diagnostic_native_finish(bundle:*const c_char)->
 }
 // Caller holds SAVE_LOCK, which pins the notebook and page while the
 // snapshot is flushed. Input can continue against the live editor.
-fn flush_current_notebook() -> Result<PathBuf> {
-    let (path, pending) = session(|s| {
-        let pending = s.dirty.then(|| (s.page.id, s.editor.document().clone(), s.notebook.clone()));
+fn flush_current_notebook() -> Result<()> {
+    let pending = session(|s| {
+        let pending = s.dirty.then(|| (s.file.clone(), s.page.id, s.editor.document().clone(), s.notebook.clone()));
         s.dirty = false;
-        Ok((s.file.clone(), pending))
+        Ok(pending)
     })?;
-    if let Some((page, document, book))=pending {
+    if let Some((path, page, document, book))=pending {
         match save_page_snapshot(&path,page,&document,book.as_ref()) {
             Ok(saved) => session(|s| {s.notebook=Some(saved);s.awaiting_first_save=false;Ok(())})?,
             Err(error) => {session(|s| {s.dirty=true;Ok(())})?;return Err(error);}
         }
     }
-    Ok(path)
+    Ok(())
 }
 
 #[no_mangle]
@@ -1963,8 +1967,9 @@ pub unsafe extern "C" fn canvas_export_notebook(path: *const c_char) -> bool {
     guard(false, || {
         let path = PathBuf::from(unsafe { string(path) }?);
         let _save = SAVE_LOCK.lock().map_err(|_| "save lock poisoned")?;
-        let source = flush_current_notebook()?;
-        Notebook::open(source)?.snapshot_to(&path)?;
+        flush_current_notebook()?;
+        let source = session(|s| s.notebook.clone().ok_or_else(|| "notebook has not been saved".into()))?;
+        source.snapshot_to(&path)?;
         Ok(true)
     })
 }

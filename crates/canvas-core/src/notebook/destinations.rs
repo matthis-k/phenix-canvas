@@ -73,31 +73,31 @@ fn checked(destination: SavedDestination) -> Result<SavedDestination> {
 
 impl Notebook {
     pub fn saved_destinations(&self) -> Result<Vec<SavedDestination>> {
-        let mut db = self.connect(false)?;
-        let tx = db.transaction()?;
-        version(&tx)?;
-        if !exists(&tx)? {
-            return Ok(Vec::new());
-        }
-        let mut stmt = tx.prepare(&format!("{SELECT} ORDER BY id LIMIT ?1"))?;
-        let mut destinations = Vec::new();
-        for row in stmt.query_map([MAX_DESTINATIONS + 1], row_destination)? {
-            if destinations.len() == MAX_DESTINATIONS {
-                return Err("too many saved destinations".into());
+        self.read(|tx| {
+            version(tx)?;
+            if !exists(tx)? {
+                return Ok(Vec::new());
             }
-            destinations.push(checked(row?)?);
-        }
-        Ok(destinations)
+            let mut stmt = tx.prepare(&format!("{SELECT} ORDER BY id LIMIT ?1"))?;
+            let mut destinations = Vec::new();
+            for row in stmt.query_map([MAX_DESTINATIONS + 1], row_destination)? {
+                if destinations.len() == MAX_DESTINATIONS {
+                    return Err("too many saved destinations".into());
+                }
+                destinations.push(checked(row?)?);
+            }
+            Ok(destinations)
+        })
     }
 
     pub fn saved_destination(&self, id: i64) -> Result<SavedDestination> {
-        let mut db = self.connect(false)?;
-        let tx = db.transaction()?;
-        version(&tx)?;
-        if id <= 0 || !exists(&tx)? {
-            return Err("saved destination not found".into());
-        }
-        checked(tx.query_row(&format!("{SELECT} WHERE id=?1"), [id], row_destination)?)
+        self.read(|tx| {
+            version(tx)?;
+            if id <= 0 || !exists(tx)? {
+                return Err("saved destination not found".into());
+            }
+            checked(tx.query_row(&format!("{SELECT} WHERE id=?1"), [id], row_destination)?)
+        })
     }
 
     pub fn add_saved_destination(

@@ -49,8 +49,10 @@ artwork/assets before copying. A page switch can still pay for one outgoing
 serialization and one incoming deserialization; no latency guarantee is
 claimed for very large pages. Catalogs are bounded to 10,000 pages and each
 page has the existing 64 MiB snapshot and 256 MiB total asset budget (128 MiB
-per asset). Active-ID checks prevent applying a stale snapshot to a different
-page, not concurrent editing of the same page or external file replacement.
+per asset). The editor retains its SQLite connection for the session. A save
+checks the file identity and detects another connection's commits inside the
+write transaction. The page list and saved views follow the opened file if
+another notebook takes its place at the same path.
 
 ## Qt page workflow
 
@@ -89,10 +91,11 @@ cannot start outside a sheet. Once started, it may cross its edge; geometry is
 kept, not trimmed. Pan and zoom still work outside the sheet. A changed size
 does not crop, move, or scale the document’s artwork.
 
-Switching saves outgoing ink and stores that page’s view locally. Each opened
-page receives a fresh editor, so selections, unfinished gestures, snap tool
-state and undo/redo do not carry between pages. Persistent content and the last
-active page reopen normally. Export is documented in [Share and export](share-export.md).
+Switching saves outgoing ink and stores that page’s view locally. Selection,
+unfinished gestures and snapping state reset on a page switch. Recently visited
+pages retain their own undo and redo history within the session's cache limits.
+Restarting opens the saved artwork on the last active page with fresh history.
+See [Share and export](share-export.md).
 The legacy Android frontend does not implement this Qt page workflow.
 
 ### Finding a notebook
@@ -125,7 +128,10 @@ pages, stored in the notebook file, or included in exports.
 ### Editable copies
 
 Use **Notebook → Share / Export → Save editable copy…** to make a standalone `.canvas`
-notebook, with the current edits saved first. The copy keeps the page order,
+notebook. Canvas flushes current edits and copies the opened database on a
+worker. If its path was replaced or another writer committed changes, Canvas
+makes a separate recovery copy from the original database and overlays the
+active page as seen in the editor. The copy keeps the page order,
 layouts, active page, and embedded assets. Device-local titles, bookmarks
 and view settings do not travel with it. Unlike PDF or image export, the
 copy remains editable. Open it via **Notebook → Open notebook → Browse

@@ -1,5 +1,5 @@
 //! Notebook bookmarks and an app-owned viewport destination provider.
-use super::{guard, json, result_string, session, string, Notebook, PageId, Result, Session, Value, SAVE_LOCK};
+use super::{guard, json, result_string, session, string, PageId, Result, Session, Value, SAVE_LOCK};
 use canvas_core::{notebook::{SavedDestination, MAX_DESTINATION_PAYLOAD}, Point, Viewport};
 use serde::{Deserialize, Serialize};
 use std::ffi::c_char;
@@ -101,8 +101,11 @@ fn viewport_destination(row: &SavedDestination) -> Result<SavedView> {
 #[no_mangle]
 pub extern "C" fn canvas_saved_destinations_json() -> *mut c_char {
     result_string(|| {
-        let file = session(|s| Ok(s.file.clone()))?;
-        let rows = if file.exists() { Notebook::open(file)?.saved_destinations()? } else { Vec::new() };
+        let book = session(|s| Ok(s.notebook.clone()))?;
+        let rows = match book {
+            Some(book) => book.saved_destinations()?,
+            None => Vec::new(),
+        };
         Ok(Value::Array(rows.into_iter().map(|row|{
             // An unrecognized provider remains listable even if its payload
             // isn't one of this frontend's JSON objects.
@@ -176,7 +179,7 @@ pub unsafe extern "C" fn canvas_add_saved_destination(
 }
 
 fn restore_viewport(s: &mut Session, id: i64, rect: ScreenRect) -> Result<()> {
-    let notebook = Notebook::open(&s.file)?;
+    let notebook = s.notebook.as_ref().ok_or("notebook has not been saved")?;
     let row = notebook.saved_destination(id)?;
     let saved = viewport_destination(&row)?;
     // The frontend selects the destination page through its ordinary
@@ -282,7 +285,7 @@ mod tests {
 
     #[test]
     fn restoring_only_changes_the_active_page_view_after_explicit_navigation() -> Result<()> {
-        use canvas_core::notebook::PageLayout;
+        use canvas_core::notebook::{Notebook, PageLayout};
 
         struct TempFile(std::path::PathBuf);
         impl Drop for TempFile {

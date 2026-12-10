@@ -2,11 +2,22 @@ use canvas_app::*;
 use canvas_core::notebook::{Notebook, PageId, PageLayout, PageSize};
 use canvas_core::{Document, Result};
 use serde_json::json;
-use std::ffi::CString;
+use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 
 fn path_string(path: &Path) -> CString {
     CString::new(path.to_str().unwrap()).unwrap()
+}
+
+extern "C" {
+    fn canvas_saved_destinations_json() -> *mut c_char;
+}
+
+fn read_json(value: *mut c_char) -> Result<serde_json::Value> {
+    assert!(!value.is_null());
+    let result = serde_json::from_slice(unsafe { CStr::from_ptr(value) }.to_bytes());
+    unsafe { canvas_free_string(value) };
+    Ok(result?)
 }
 
 fn page_action(input: serde_json::Value) -> bool {
@@ -106,6 +117,17 @@ fn rejected_page_transitions_preserve_live_edits_and_backup_copies_every_page() 
     let missing_copy=dir.0.join("missing-copy.canvas");
     assert!(!unsafe{canvas_export_notebook(path_string(&missing_copy).as_ptr())});
     assert!(!missing_copy.exists(), "a missing clean source cannot be exported");
+    // A valid but unrelated notebook now occupies the open editor's path.
+    // Its page IDs overlap with the original, so checking IDs alone is insufficient.
+    let replacement = Notebook::create(&backup_path, PageLayout::default())?;
+    let wrong_copy = dir.0.join("wrong-copy.canvas");
+    assert!(!unsafe { canvas_export_notebook(path_string(&wrong_copy).as_ptr()) },
+            "a clean export acknowledged a copy of the replacement notebook");
+    assert!(!wrong_copy.exists());
+    assert_eq!(read_json(canvas_notebook_pages())?["pages"].as_array().unwrap().len(), 2);
+    assert_eq!(read_json(unsafe { canvas_saved_destinations_json() })?[0]["label"], "Second page");
+    assert!(replacement.saved_destinations()?.is_empty());
+    std::fs::remove_file(&backup_path)?;
     ink(40.);
     assert!(!canvas_save());
     assert!(!backup_path.exists(), "must not replace a vanished multipage notebook with one page");
@@ -115,6 +137,18 @@ fn rejected_page_transitions_preserve_live_edits_and_backup_copies_every_page() 
     assert!(canvas_save(), "restoring the source must let pending edits save");
     assert_eq!(copy.catalog()?.pages.len(), 2);
     assert_eq!(copy.load_page(first)?.document.objects().len(), 2);
+
+    // A committed peer edit at the same path must also be detected when
+    // the local editor is clean. Recovery retains the page we actually saw.
+    copy.save_active(first, &Document::default())?;
+    assert!(!unsafe { canvas_export_notebook(path_string(&wrong_copy).as_ptr()) });
+    assert!(!wrong_copy.exists());
+    let recovery = dir.0.join("recovery.canvas");
+    assert!(unsafe { canvas_recover_notebook(path_string(&recovery).as_ptr()) });
+    let recovered = Notebook::open(recovery)?;
+    assert_eq!(recovered.load_page(first)?.document.objects().len(), 2);
+    assert_eq!(recovered.load_page(second)?.document, copy.load_page(second)?.document);
+    assert!(copy.load_page(first)?.document.objects().is_empty());
 
     // A fresh tab must not overwrite an independently created notebook.
     let new_path = dir.0.join("fresh.canvas");

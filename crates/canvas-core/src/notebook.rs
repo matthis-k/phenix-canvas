@@ -171,8 +171,8 @@ pub struct Page {
     pub document: Document,
 }
 
-/// Lightweight path handle. Reads and writes have independent SQLite snapshots.
-/// Callers still serialize local session changes with persistence operations.
+/// A notebook opened by an editor stays bound to its original SQLite file.
+/// Standalone handles open the supplied path for each operation.
 #[derive(Clone, Debug)]
 pub struct Notebook {
     path: PathBuf,
@@ -194,21 +194,36 @@ impl Notebook {
     /// live editor or include device-local preferences.
     /// Call from a background worker; a large notebook may take time to copy.
     pub fn snapshot_to(&self, destination: impl AsRef<Path>) -> Result<()> {
-        Self::copy_database(&self.connect(false)?, destination.as_ref(), |_| Ok(()))
+        let destination = destination.as_ref();
+        Self::copy_database(destination, |output| match &self.editor {
+            Some(editor) => editor.lock().map_err(|_| "notebook lock poisoned")?
+                .backup_to(&self.path, output),
+            None => Self::backup_to(&self.connect(false)?, output),
+        }, |_| Ok(()))
     }
-    fn copy_database(source:&Connection,destination:&Path,overlay:impl FnOnce(&Self)->Result<()>) -> Result<()> {
+
+    fn backup_to(source: &Connection, output: &mut Connection) -> Result<()> {
         version(source)?;
+        // A single step sees one source revision, including committed WAL pages.
+        if !matches!(Backup::new(source, output)?.step(-1)?, StepResult::Done) {
+            return Err("notebook is busy; try making the copy again".into());
+        }
+        Ok(())
+    }
+
+    fn copy_database(
+        destination: &Path,
+        transfer: impl FnOnce(&mut Connection) -> Result<()>,
+        overlay: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<()> {
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(destination)?;
         let result = (|| {
             let mut output = Connection::open_with_flags(destination, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            // Copy in one step so the snapshot sees a single committed
-            // source transaction, including pages still held in a WAL.
-            if !matches!(Backup::new(source, &mut output)?.step(-1)?, StepResult::Done) {
-                return Err("notebook is busy; try making the copy again".into());
-            }
+            // Release the source before validating or modifying the standalone copy.
+            transfer(&mut output)?;
             let mode: String = output.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
             if mode != "delete" {
                 return Err("could not finish the standalone notebook copy".into());
@@ -251,21 +266,19 @@ impl Notebook {
     }
 
     pub fn catalog(&self) -> Result<PageCatalog> {
-        let mut db = self.connect(false)?;
-        let tx = db.transaction()?;
-        Self::read_catalog(&tx, version(&tx)?)
+        self.read(|tx| Self::read_catalog(tx, version(tx)?))
     }
 
     /// Check every page against one read snapshot without opening an editor.
     /// This deliberately preserves structurally valid unknown provider data.
     pub fn validate_pages(&self) -> Result<()> {
-        let mut db = self.connect(false)?;
-        let tx = db.transaction()?;
-        let format = version(&tx)?;
-        for page in Self::read_catalog(&tx, format)?.pages {
-            read_page(&tx, format, page.id)?;
-        }
-        Ok(())
+        self.read(|tx| {
+            let format = version(tx)?;
+            for page in Self::read_catalog(tx, format)?.pages {
+                read_page(tx, format, page.id)?;
+            }
+            Ok(())
+        })
     }
 
     fn read_catalog(tx: &Transaction<'_>, version: i64) -> Result<PageCatalog> {
@@ -302,16 +315,14 @@ impl Notebook {
     }
 
     pub fn active_page(&self) -> Result<Page> {
-        let mut db = self.connect(false)?;
-        let tx = db.transaction()?;
-        let version = version(&tx)?;
-        read_page(&tx, version, active_id(&tx, version)?)
+        self.read(|tx| {
+            let format = version(tx)?;
+            read_page(tx, format, active_id(tx, format)?)
+        })
     }
 
     pub fn load_page(&self, id: PageId) -> Result<Page> {
-        let mut db = self.connect(false)?;
-        let tx = db.transaction()?;
-        read_page(&tx, version(&tx)?, id)
+        self.read(|tx| read_page(tx, version(tx)?, id))
     }
 
     /// Saves only the page the caller opened; refuses a stale active-page ID.

@@ -39,20 +39,24 @@ bool CanvasItem::saveNotebookCopy(const QUrl &destination,bool recovery) {
            (target.exists()&&target.canonicalFilePath()==source.canonicalFilePath()))
             return fail(tr("Choose a different .canvas file for the copy."));
     }
-    if(!recovery&&!save())recovery=true;
+    emit inlineEditCommitRequested();
+    if(m_inlineInputExclusion&&m_inlineInputExclusion->isVisible())return false;
+    if(!recovery)savePageView();
     const auto revision=m_saveRevision;
     if(!m_error.isEmpty()){m_error.clear();emit errorChanged();}
-    const auto source=m_notebookPath;
     m_pageExportBusy=true;emit pageExportBusyChanged();
-    m_pageWorkers.start([this,source,destination,recovery,revision]{
+    m_pageWorkers.start([this,destination,recovery,revision]{
+        bool fromRecovery=recovery;
         const bool ok=[&]{
             if(m_pageStopping.load(std::memory_order_relaxed))return false;
             QTemporaryDir staging;
             if(!staging.isValid())return false;
             const auto snapshot=staging.filePath("notebook.canvas");
             const auto path=snapshot.toUtf8();
-            if(!(recovery?canvas_recover_notebook(path.constData()):
-                    canvas_notebook_snapshot_to(source.toUtf8().constData(),path.constData())))return false;
+            // Both paths retain the opened database. A conflict can only be
+            // published as a separate copy containing the user's active page.
+            if(!fromRecovery)fromRecovery=!canvas_export_notebook(path.constData());
+            if(fromRecovery&&!canvas_recover_notebook(path.constData()))return false;
             QFile staged(snapshot);
             if(!staged.open(QIODevice::ReadOnly)||m_pageStopping.load(std::memory_order_relaxed))return false;
             if(destination.isLocalFile()){
@@ -66,12 +70,16 @@ bool CanvasItem::saveNotebookCopy(const QUrl &destination,bool recovery) {
             };
             return canvas_notebook::publishNew(staged,openProvider,m_pageStopping);
         }();
-        QMetaObject::invokeMethod(this,[this,ok,destination,recovery,revision]{
+        QMetaObject::invokeMethod(this,[this,ok,destination,fromRecovery,revision]{
             m_pageExportBusy=false;emit pageExportBusyChanged();
             if(!ok)fail(tr("Could not save or verify the notebook copy. Choose a new, empty file and retry."));
-            const bool current=!recovery||revision==m_saveRevision;
-            if(ok&&!current)fail(tr("The copy was saved. Newer edits are still open."));
-            emit notebookCopyFinished(ok&&current,destination);
+            const bool current=revision==m_saveRevision;
+            if(ok&&current){
+                if(fromRecovery)setNotebookStatus(tr("Separate copy saved. Check the original notebook."));
+                else reportSaveSuccess();
+            }
+            if(ok&&fromRecovery&&!current)fail(tr("The copy was saved. Newer edits are still open."));
+            emit notebookCopyFinished(ok&&(!fromRecovery||current),destination);
         },Qt::QueuedConnection);
     });
     return true;

@@ -51,6 +51,8 @@ if(liveViewportTest){
     const auto first=canvas->notebookPages().value("active").toString();
 #include "frame_limit_test.inc"
     const auto subject=camera(first,657,282,360,260);
+    if(qEnvironmentVariableIsSet("CANVAS_TEST_FAILED_CLOSE") &&
+       !canvas_export_notebook(dir.filePath("blank.canvas").toUtf8().constData()))return 8;
     settle();
     canvas->setTool(pen);
     if(!canvas->setParameter(pen,"color",QVariantList{220,30,30}))return 8;

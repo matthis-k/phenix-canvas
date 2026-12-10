@@ -28,6 +28,14 @@ pub(super) struct EditorFile {
 fn data_version(db: &Connection) -> Result<i64> {
     Ok(db.pragma_query_value(None, "data_version", |r| r.get(0))?)
 }
+
+fn require_revision(db: &Connection, expected: i64) -> Result<()> {
+    if data_version(db)? != expected {
+        return Err("another writer changed this notebook; save a separate copy".into());
+    }
+    Ok(())
+}
+
 impl EditorFile {
     fn open(book: &Notebook, identity: Identity) -> Result<Self> {
         let db = book.connect(true).or_else(|_| book.connect(false))?;
@@ -46,14 +54,33 @@ impl EditorFile {
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // data_version detects other connections' commits, never our own. Check it
         // only after acquiring the write transaction on the original connection.
-        if data_version(&tx)? != self.version {return Err("another writer changed this notebook; save a separate copy".into());}
+        require_revision(&tx, self.version)?;
         let value = action(&tx)?;
         if self.identity != Identity::from_path(path)? {return Err("the notebook moved during save".into());}
         tx.commit()?;
         Ok(value)
     }
+
+    pub(super) fn backup_to(&mut self, path: &Path, output: &mut Connection) -> Result<()> {
+        self.check_path(path)?;
+        let tx = self.db.transaction()?;
+        // Check and copy on the original connection in the same read transaction.
+        // A later rename cannot redirect the backup to a different database.
+        require_revision(&tx, self.version)?;
+        Notebook::backup_to(&tx, output)
+    }
 }
 impl Notebook {
+    // An open editor retains its original file even if its path moves.
+    // Read-only path handles, used by importers and standalone checks, resolve on demand.
+    pub(super) fn read<T>(&self, action: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+        let read = |db: &mut Connection| action(&db.transaction()?);
+        match &self.editor {
+            Some(editor) => read(&mut editor.lock().map_err(|_| "notebook lock poisoned")?.db),
+            None => read(&mut self.connect(false)?),
+        }
+    }
+
     pub fn open_editor(path: &Path) -> Result<(Self, Page)> {
         let mut book = Self { path: path.into(), editor: None };
         let mut file = EditorFile::open(&book, Identity::from_path(path)?)?;
@@ -84,8 +111,11 @@ impl Notebook {
     /// Copy the originally opened file, including inactive pages. Overlay the
     /// pending page on the copy, even if the primary moved or a peer changed it.
     pub fn recovery_copy(&self, path: &Path, page: PageId, doc: &Document) -> Result<()> {
-        let file = self.editor.as_ref().ok_or("missing editor file")?.lock().map_err(|_| "notebook lock poisoned")?;
-        Self::copy_database(&file.db, path, |copy| copy.write(|tx| {
+        let editor = self.editor.as_ref().ok_or("missing editor file")?;
+        Self::copy_database(path, |output| {
+            let file = editor.lock().map_err(|_| "notebook lock poisoned")?;
+            Self::backup_to(&file.db, output)
+        }, |copy| copy.write(|tx| {
             let format=version(tx)?;
             read_page(tx,format,page)?;
             save_page(tx,format,page,doc)?;
@@ -100,10 +130,14 @@ impl Notebook {
 pub struct NotebookReadSnapshot { db: Connection, format: i64, detach: bool }
 impl Notebook {
     pub fn read_snapshot(&self) -> Result<NotebookReadSnapshot> {
+        // Take the editor lock before starting a rollback-journal reader. A writer
+        // holding this lock can otherwise wait for that same reader to release it.
+        let editor = self.editor.as_ref().map(|editor| editor.lock())
+            .transpose().map_err(|_| "notebook lock poisoned")?;
         let db=self.connect(false)?;
         db.execute_batch("BEGIN DEFERRED")?;
         let format=version(&db)?;
-        if let Some(editor)=&self.editor {editor.lock().map_err(|_| "notebook lock poisoned")?.check_path(&self.path)?;}
+        if let Some(editor) = editor { editor.check_path(&self.path)?; }
         let mode:String=db.pragma_query_value(None,"journal_mode",|r|r.get(0))?;
         Ok(NotebookReadSnapshot {db,format,detach:mode!="wal"})
     }

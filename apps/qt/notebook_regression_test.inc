@@ -1,7 +1,21 @@
     if (qEnvironmentVariableIsSet("CANVAS_TEST_FAILED_CLOSE")) {
         if (!canvas->save()) return 8;
+        const auto saveCopy = [&](const QUrl &copy, bool recovery) {
+            bool done = false, saved = false;
+            const auto connection = QObject::connect(canvas, &CanvasItem::notebookCopyFinished, canvas,
+                [&](bool ok, const QUrl &url) { if (url == copy) { done = true; saved = ok; } });
+            const bool started = canvas->saveNotebookCopy(copy, recovery);
+            for (int i = 0; started && !done && i < 1000; ++i) {
+                QCoreApplication::processEvents(); QThread::msleep(5);
+            }
+            QObject::disconnect(connection);
+            return saved;
+        };
         const QString moved = dir.filePath("moved.canvas");
         if (!QFile::rename(fixture.toLocalFile(), moved)) return 8;
+        const auto cleanCopy = QUrl::fromLocalFile(dir.filePath("clean-copy.canvas"));
+        if (!QFile::copy(dir.filePath("blank.canvas"), fixture.toLocalFile()) ||
+            !saveCopy(cleanCopy, false) || !QFile::remove(fixture.toLocalFile())) return 8;
         canvas->setTool(pen);
         drag({670,245}, {670,295});
         if (!check(canvas->frameRows("phenix.ink.stroke").size() == 7, "unsaved seventh stroke exists")) return 8;
@@ -11,16 +25,10 @@
         if (!check(guard && guard->property("visible").toBool(), "the recovery choices are visible")) return 8;
         if (!click("keepEditingAfterSaveFailure") || guard->property("visible").toBool()) return 8;
         const auto copy = QUrl::fromLocalFile(dir.filePath("saved-copy.canvas"));
-        bool done = false, saved = false;
-        const auto connection = QObject::connect(canvas, &CanvasItem::notebookCopyFinished, canvas,
-            [&](bool ok, const QUrl &url) { if (url == copy) { done = true; saved = ok; } });
-        const bool started = canvas->saveNotebookCopy(copy, true);
-        for (int i = 0; started && !done && i < 1000; ++i) {
-            QCoreApplication::processEvents(); QThread::msleep(5);
-        }
-        QObject::disconnect(connection);
-        if (!check(saved && !QFileInfo::exists(fixture.toLocalFile()), "save a separate copy after losing the original path")) return 8;
-        if (!QFile::rename(moved, fixture.toLocalFile()) || !canvas->open(copy)) return 8;
+        if (!check(saveCopy(copy, true) && !QFileInfo::exists(fixture.toLocalFile()), "save a separate copy after losing the original path")) return 8;
+        if (!QFile::rename(moved, fixture.toLocalFile()) || !canvas->open(cleanCopy) ||
+            !check(canvas->frameRows("phenix.ink.stroke").size() == 6, "ordinary editable copy uses the open notebook after replacement")) return 8;
+        if (!canvas->open(copy)) return 8;
         return check(canvas->frameRows("phenix.ink.stroke").size() == 7, "the reopened copy contains all seven strokes") ? 0 : 8;
     }
     if (qEnvironmentVariableIsSet("CANVAS_TEST_SIBLING_EXPORT")) {
