@@ -24,6 +24,24 @@ function fitting(variants, width) {
     return variants[0]
 }
 
+function adjacent(variants, width, direction, floor, capacity) {
+    const index=variants.indexOf(fitting(variants,width))
+    const next=variants[index+direction]
+    return next && next.minimum>=floor && next.minimum<=capacity ? next : null
+}
+
+function caption(layout, variants) {
+    switch(layout?.mode) {
+    case "rail": return qsTr("Icons only")
+    case "family": return qsTr("Tool picker")
+    case "quick": return qsTr("Quick settings")
+    case "full": return qsTr("Full settings")
+    case "utility": return layout.minimum===variants[1]?.minimum && variants.length>2
+        ? qsTr("Compact panel") : qsTr("Panel")
+    }
+    return ""
+}
+
 function settled(variants, width, velocity, capacity) {
     const limit=Math.min(width,capacity)
     const current=fitting(variants,limit)

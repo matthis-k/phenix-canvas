@@ -180,7 +180,7 @@ qt_add_qml_module(phenix-canvas
         "${REPO}/plugins/diagram/qt/mermaid_clipboard.h"
     QML_FILES Main.qml NotebookCloseGuard.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js
         WheelPresenter.qml ToolPopupPresenterHost.qml CanvasToolIcon.qml CanvasChoiceIcon.qml CanvasStrokePreview.qml
-        SidebarNavigation.qml SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasSemanticTrack.qml
+        SidebarNavigation.qml CanvasSidebarGrip.qml SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasDrawingTips.qml CanvasSemanticTrack.qml
         CanvasPenScroll.qml CanvasScrollView.qml CanvasListView.qml CanvasFlickable.qml CanvasStylusSlider.qml GuideAngleDial.qml
     RESOURCES presenters.json examples/ToolPopup.qml examples/Sidebar.qml
     RESOURCE_PREFIX /qt/qml
@@ -234,12 +234,13 @@ if(NOT ANDROID AND CANVAS_BUILD_VERIFICATION)
         add_test(NAME canvas-qt-semantic-track COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_semantic_track.qml")
         add_test(NAME canvas-qt-setting-field COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_setting_field.qml")
         add_test(NAME canvas-qt-tool-labels COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_tool_labels.qml")
+        add_test(NAME canvas-qt-sidebar-grip COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_sidebar_grip.qml")
         add_test(NAME canvas-qt-multimedia-frame COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_multimedia_frame.qml")
         add_test(NAME canvas-qt-pdf-frame-ui COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_pdf_frame.qml")
         add_test(NAME canvas-qt-youtube-frame COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_youtube_frame.qml")
         add_test(NAME canvas-qt-frame-placement COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${REPO}/plugins/frame-ui/qt/tests")
         add_test(NAME canvas-qt-mermaid-draft COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${REPO}/plugins/diagram/qt/tests")
-        set_tests_properties(canvas-qt-mermaid-draft canvas-qt-radial-separators canvas-qt-semantic-track canvas-qt-setting-field canvas-qt-tool-labels canvas-qt-multimedia-frame canvas-qt-pdf-frame-ui canvas-qt-youtube-frame canvas-qt-frame-placement PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        set_tests_properties(canvas-qt-sidebar-grip canvas-qt-mermaid-draft canvas-qt-radial-separators canvas-qt-semantic-track canvas-qt-setting-field canvas-qt-tool-labels canvas-qt-multimedia-frame canvas-qt-pdf-frame-ui canvas-qt-youtube-frame canvas-qt-frame-placement PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     endif()
     # The installed-app gate reads this same manifest. Separate unit/QML
     # runners above do not have an equivalent command on the installed app.

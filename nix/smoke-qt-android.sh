@@ -153,6 +153,31 @@ check_strokes 0
 adb shell input swipe "$x1" "$y1" "$x2" "$y2" 400
 sleep 1
 check_strokes 0
+# A new user can opt into ink from the first-use hint. The original
+# sidebar control must then switch it off and back on independently.
+read -r hint_x hint_y < <(python3 - <<'PY'
+import re
+import xml.etree.ElementTree as ET
+nodes = list(ET.parse("/tmp/canvas-ui.xml").iter("node"))
+def button(name):
+    return next(n for n in nodes if n.get("resource-id", "").endswith("." + name))
+x, y, right, bottom = map(int, re.findall(r"-?\d+", button("startFingerDrawing").get("bounds")))
+assert right-x >= 71 and bottom-y >= 71 and button("dismissDrawingTip").get("enabled") == "true"
+print((x+right)//2, (y+bottom)//2)
+PY
+)
+adb shell input tap "$hint_x" "$hint_y"
+adb shell uiautomator dump /sdcard/canvas-ui.xml
+adb pull /sdcard/canvas-ui.xml /tmp/canvas-ui.xml
+python3 - <<'PY'
+import xml.etree.ElementTree as ET
+nodes = list(ET.parse("/tmp/canvas-ui.xml").iter("node"))
+assert any(n.get("resource-id", "").endswith(".fingerDrawButton") and n.get("checked")=="true" for n in nodes)
+assert not any(n.get("resource-id", "").endswith(".startFingerDrawing") for n in nodes)
+PY
+adb shell input tap "$fx" "$fy"
+sleep 1
+check_strokes 0
 adb shell input tap "$fx" "$fy"
 adb shell uiautomator dump /sdcard/canvas-ui.xml
 adb pull /sdcard/canvas-ui.xml /tmp/canvas-ui.xml
@@ -209,6 +234,11 @@ adb shell am force-stop "$pkg"
 adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
 wait_for_canvas
 check_strokes 1
+refresh_accessibility
+if grep -q '\.startFingerDrawing"' /tmp/canvas-ui.xml; then
+    echo "First-use hint returned after a cold start"
+    exit 1
+fi
 lock_landscape
 wait_landscape_frame qt-android-reopened.png
 # Tap the family to open the picker, then hold the pen to open settings.
@@ -232,6 +262,11 @@ assert full == (sys.argv[1] == "true"), ("Unexpected full settings visibility", 
 PYFULL
 }
 read -r quick_x grip_y < <(accessible_center "sidebarWidthGrip")
+tap_accessible "sidebarWidthGrip"
+expect_full_settings true
+tap_accessible "sidebarWidthGrip"
+expect_full_settings false
+check_strokes 1
 direction=1
 if (( quick_x > 960 )); then direction=-1; fi
 adb shell input swipe "$quick_x" "$grip_y" "$((quick_x+direction*620))" "$grip_y" 600

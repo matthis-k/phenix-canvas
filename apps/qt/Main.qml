@@ -422,6 +422,7 @@ ApplicationWindow {
     readonly property string activeColorHex:root.hex(activeColor)
     property var variants: ({})
     property bool preferencesReady: false
+    property bool firstDrawing: false
     readonly property int safeMargin: Qt.platform.os === "android" ? 40 : 8
     // Android supplies only the part of its current system inset that
     // actually overlaps the Qt content. Keep ordinary chrome padding.
@@ -449,6 +450,8 @@ ApplicationWindow {
     }
     function loadPreferences() {
         if (preferencesReady || canvas.tools.length === 0) return
+        // The notebook is added to recents after the first successful open.
+        firstDrawing=canvas.uiPreference("recentNotebooks",[]).length===0
         pins=canvas.sidebarPins()
         recentColors=JSON.parse(String(canvas.uiPreference("recentColors","[]")))
         variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
@@ -1006,6 +1009,8 @@ ApplicationWindow {
     }
     Connections {
         target: canvas
+        function onHistoryAvailabilityChanged() { if (canvas.canUndo) root.firstDrawing=false }
+        function onFingerDrawChanged() { root.firstDrawing=false }
         function onToolsChanged() { root.previewContext++;root.loadPreferences();root.refreshDockModel();root.colorRevision++ }
         function onParameterPreviewsReady(results,valid){root.finishPreviewBatch(results,valid)}
         function onToolChanged() {
@@ -1946,12 +1951,18 @@ ApplicationWindow {
     // has a pending edit. Keep the tool's readiness information alongside it.
     readonly property string interactionHint:canvas.interaction.hint||""
     readonly property bool activeToolWip:!!root.activeToolDescriptor.id && root.activeToolDescriptor.readiness!=="approved"
-    readonly property bool hasToolGuidance:!!interactionHint||canFinishAdjustment||!!canvas.interaction.pending||!!canvas.interaction.secondary||activeToolWip
+    readonly property bool hasToolGuidance:!!root.interactionHint||root.canFinishAdjustment||
+        !!canvas.interaction.pending||!!canvas.interaction.secondary||root.activeToolWip
     Rectangle {
         id:interactionStrip
         objectName:"interactionStatusStrip"
         z:6
-        visible:root.paperSnapModes.length>1||canvas.diagnosticRecording||root.hasToolGuidance||root.hasViewportRotation||root.hasViewportZoom
+        readonly property bool inUse:root.paperSnapModes.length>1||canvas.diagnosticRecording||root.hasToolGuidance||
+            root.hasViewportRotation||root.hasViewportZoom||inlineText.editing
+        readonly property bool showTip:root.firstDrawing && !inUse && sidebarHost.hasToolLayouts &&
+            !!root.activeToolDescriptor.requires_finger_ink && canvas.enabled && !root.sidebarResizing &&
+            !root.sidebarUtility && root.sidebarExtent===0 && root.guidanceRight-root.guidanceLeft>=272 && root.safeHeight>=300
+        visible:inUse||showTip
         width:Math.max(1,Math.min(statusBody.implicitWidth+12,root.guidanceRight-root.guidanceLeft-16))
         height:statusBody.implicitHeight+6+root.guidanceContentInset
         x:(root.guidanceLeft+root.guidanceRight-width)/2
@@ -1962,6 +1973,27 @@ ApplicationWindow {
         Rectangle {anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right;height:1;color:parent.color}
         RowLayout {
             id:statusBody
+            CanvasDrawingTips {
+                objectName:"firstDrawingTip"
+                visible:interactionStrip.showTip
+                compact:true
+                theme:sidebarServices
+                fingerDrawing:canvas.fingerDraw
+                onToggleDrawing:{canvas.fingerDraw=!canvas.fingerDraw;canvas.forceActiveFocus()}
+                Layout.topMargin:6
+                Layout.bottomMargin:6
+                Layout.preferredWidth:380
+                Layout.minimumWidth:0
+                Layout.fillWidth:true
+            }
+            IconButton {
+                objectName:"dismissDrawingTip"
+                visible:interactionStrip.showTip
+                label:qsTr("Dismiss drawing tip")
+                glyph:glyphs.close
+                Layout.minimumWidth:root.touchTarget
+                onClicked:{root.firstDrawing=false;canvas.forceActiveFocus()}
+            }
             ToolButton {
                 objectName:"canvasInlineDone"
                 visible:inlineText.editing
@@ -2643,6 +2675,7 @@ ApplicationWindow {
         readonly property bool browsing:section==="open"
         readonly property bool notebookMore:section==="notebookMore"
         readonly property bool appSettings:section==="settings"
+        readonly property bool drawingTips:section==="tips"
         readonly property bool diagnostics:section==="diagnostics"
         readonly property bool notebookSection:notebookHome||browsing||notebookMore
         readonly property string query:notebookSearch.text.trim().toLocaleLowerCase()
@@ -2671,17 +2704,27 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth:true
                 IconButton {
-                    visible:fileMenu.browsing||fileMenu.diagnostics||fileMenu.notebookMore
+                    visible:fileMenu.browsing||fileMenu.diagnostics||fileMenu.drawingTips||fileMenu.notebookMore
                     glyph:glyphs.arrowRight
                     rotation:180
-                    label:fileMenu.diagnostics?"Back to app settings":"Back to notebook"
-                    onClicked:fileMenu.section=fileMenu.diagnostics?"settings":"notebook"
+                    label:fileMenu.diagnostics||fileMenu.drawingTips?"Back to app settings":"Back to notebook"
+                    onClicked:fileMenu.section=fileMenu.diagnostics||fileMenu.drawingTips?"settings":"notebook"
                 }
                 Label {
                     text:({
-                        notebook:"Notebook",open:"Open notebook",notebookMore:qsTr("Notebook actions"),settings:"App settings",diagnostics:"Diagnostics"
+                        notebook:"Notebook",open:"Open notebook",notebookMore:qsTr("Notebook actions"),settings:"App settings",tips:qsTr("Drawing tips"),diagnostics:"Diagnostics"
                     })[fileMenu.section]
                     font.pixelSize:23;font.weight:Font.Medium;Layout.fillWidth:true
+                    Layout.minimumWidth:0;elide:Text.ElideRight
+                }
+                ToolButton {
+                    objectName:"openDrawingTips"
+                    visible:fileMenu.appSettings && sidebarHost.hasToolLayouts
+                    text:qsTr("Tips")
+                    Accessible.name:qsTr("Drawing tips")
+                    implicitHeight:root.touchTarget
+                    Layout.minimumWidth:root.touchTarget
+                    onClicked:fileMenu.section="tips"
                 }
                 IconButton{glyph:glyphs.close;label:"Close panel";onClicked:fileMenu.close()}
             }
@@ -3061,6 +3104,17 @@ ApplicationWindow {
                 ColumnLayout {
                     width:parent ? fileMenu.availableWidth : 0
                     spacing:2
+                    CanvasDrawingTips {
+                        objectName:"drawingTips"
+                        visible:fileMenu.drawingTips
+                        Layout.fillWidth:true
+                        Layout.topMargin:8
+                        theme:sidebarServices
+                        fingerDrawing:canvas.fingerDraw
+                        onToggleDrawing:canvas.fingerDraw=!canvas.fingerDraw
+                        pageSwipe:canvas.threeFingerPageSwipe
+                        toolPopup:!!toolPopupHost.capability
+                    }
                     UtilitySection{
                         text:fileMenu.query?qsTr("MATCHES"):qsTr("NOTEBOOKS")
                         visible:fileMenu.browsing&&fileMenu.matches.length>0
@@ -5350,7 +5404,6 @@ ApplicationWindow {
                         font.pixelSize:11
                     }
                     Label {
-                        id:interactionHint
                         visible:settingsIntro.hasHint
                         Layout.fillWidth:true
                         wrapMode:Text.Wrap

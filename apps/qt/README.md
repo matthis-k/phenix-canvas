@@ -468,7 +468,13 @@ cached region, compares with a full redraw and repeats through undo.
 
 ### Notebook and tools sidebar
 
-Tap to navigate into an icon family or choose a tool. Drag the sidebar's
+On first use the hand in the drawing tip enables finger drawing. The
+sidebar hand shows **Pan** or **Draw** while a brush is selected.
+**Settings → Tips** reopens the gesture guide and the same switch.
+
+Tap to navigate into an icon family or choose a tool. Hold a tool for
+Quick settings. Tap the arrow on the sidebar edge to open the next
+available layout. At full width, tap again to return to Quick. Drag the sidebar's
 canvas-side divider to reveal or fold columns without changing tools.
 The icon columns stay narrow; when settings have enough room, the same
 column switches from the vertical Quick controls to the full settings.

@@ -7,11 +7,13 @@ ToolButton {
     id: iconButton
     property string glyph: ""
     property string label: ""
+    property string caption: label
     property bool hasVariants:false
     property bool previewed:false
     property bool showVariantLabel:false
     property bool stackedVariantLabel:false
     property bool compactRootLabel:false
+    readonly property int compactIconHeight: height<52 ? 28 : 32
     property var toolColor:null
     property string glyphColorSample:""
     readonly property string toolColorHex:services.hex(toolColor)
@@ -26,7 +28,7 @@ ToolButton {
         anchors.horizontalCenter:parent.horizontalCenter
         anchors.top:parent.top
         width:iconButton.stackedVariantLabel?Math.min(services.touchTarget,parent.width):iconButton.showVariantLabel?Math.min(services.touchTarget,parent.width):parent.width
-        height:iconButton.compactRootLabel?32:iconButton.stackedVariantLabel?width:iconButton.showVariantLabel?36:parent.height
+        height:iconButton.compactRootLabel?iconButton.compactIconHeight:iconButton.stackedVariantLabel?width:iconButton.showVariantLabel?36:parent.height
         CanvasToolIcon {
             theme:iconButton.services
             id:buttonGlyph
@@ -74,20 +76,27 @@ ToolButton {
             visible:iconButton.showVariantLabel||iconButton.stackedVariantLabel
             x:0
             width:parent.width
-            y:iconButton.compactRootLabel?34:iconButton.stackedVariantLabel?Math.min(services.touchTarget,parent.width):37
-            text:iconButton.label;font.pixelSize:iconButton.compactRootLabel?9:iconButton.stackedVariantLabel?10:11
+            y:iconButton.compactRootLabel?iconButton.compactIconHeight+1:iconButton.stackedVariantLabel?Math.min(services.touchTarget,parent.width):37
+            height:Math.max(0,parent.height-y)
+            text:iconButton.caption
+            font.pixelSize:11
+            font.weight:iconButton.checked?Font.DemiBold:Font.Normal
+            fontSizeMode:Text.Fit
+            minimumPixelSize:9
             wrapMode:iconButton.compactRootLabel?Text.NoWrap:Text.WordWrap;maximumLineCount:iconButton.compactRootLabel?1:2;elide:Text.ElideRight
             horizontalAlignment:Text.AlignHCenter;color:services.uiOnSurface
         }
     }
     background:Item {
         Rectangle {
-            anchors.fill:parent;anchors.margins:4
+            anchors.fill:parent;anchors.margins:iconButton.stackedVariantLabel?2:4
             radius:(iconButton.showVariantLabel||iconButton.stackedVariantLabel)?10:20
             color:iconButton.checked?services.uiSelected:"transparent"
+            border.width:iconButton.checked&&iconButton.stackedVariantLabel?1:0
+            border.color:services.uiFocus
         }
         Rectangle {
-            anchors.fill:parent;anchors.margins:4
+            anchors.fill:parent;anchors.margins:iconButton.stackedVariantLabel?2:4
             radius:(iconButton.showVariantLabel||iconButton.stackedVariantLabel)?10:20
             color:services.uiOnSurface
             opacity:!iconButton.enabled?0:iconButton.down?0.12:iconButton.activeFocus?0.10:iconButton.hovered?0.08:0

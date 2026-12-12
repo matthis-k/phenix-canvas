@@ -2581,6 +2581,19 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     settle();
                     if(!check(visible("variantLabel-notebooksActionsButton")&&visible("variantLabel-allToolsButton"),
                               "Notebook and Tools have visible rail labels"))return 8;
+                    auto fingerCaption=[&](const char *expected){
+                        const auto *label=findUi("variantLabel-fingerDrawButton");
+                        return label&&label->property("visible").toBool()&&!label->property("truncated").toBool()&&
+                            label->property("text").toString()==QString::fromUtf8(expected);
+                    };
+                    if(!check(!visible("firstDrawingTip")&&!visible("interactionStatusStrip")&&fingerCaption("Pan")&&
+                              click("fingerDrawButton")&&canvas->fingerDraw()&&fingerCaption("Draw")&&
+                              click("fingerDrawButton")&&!canvas->fingerDraw()&&fingerCaption("Pan"),
+                              "brush touch mode follows the saved toggle and no empty hint blocks the canvas"))return 8;
+                    if(!check(click("appSettingsSidebarButton")&&click("openDrawingTips")&&visible("drawingTips")&&
+                              image("qt-drawing-tips")&&click("tipsFingerDrawing")&&canvas->fingerDraw()&&fingerCaption("Draw")&&
+                              click("tipsFingerDrawing")&&!canvas->fingerDraw()&&invoke("notebookSidebar","close"),
+                              "Settings reopens the guide with the same live finger drawing switch"))return 8;
                     if(!check(state(false,false,false)&&click("dockTool-phenix.ink.eraser")&&
                               canvas->tool()=="phenix.ink.eraser"&&click("dockTool-phenix.ink.pen")&&
                               canvas->tool()=="phenix.ink.pen"&&state(true,false,false)&&
@@ -2609,6 +2622,11 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               "full-height divider is the only settings width control; blue cue stays flush"))return 8;
                     const auto family=stop("family"),quick=stop("quick"),full=stop("full");
                     if(!check(family>0&&quick>family&&full>quick,"declared detents increase by actual layout width"))return 8;
+                    if(!check(visible("sidebarStepArrow")&&click("sidebarWidthGrip")&&state(true,true,false)&&
+                              click("sidebarWidthGrip")&&state(true,false,true)&&click("sidebarWidthGrip")&&
+                              state(true,true,false)&&canvas->tool()=="phenix.ink.pen"&&
+                              click("dockTool-phenix.ink.pen")&&click("dockTool-phenix.ink.pen")&&state(true,false,false),
+                              "tapping the divider steps through Quick and Full without changing the brush"))return 8;
                     const auto partialQuick=std::ceil((quick-family)*.62);
                     if(!check(drag("sidebarWidthGrip",partialQuick,145,family)&&state(true,false,false)&&width()==family,
                               "pause above midpoint still settles to the smaller fitting width")||
