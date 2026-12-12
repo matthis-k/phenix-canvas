@@ -65,20 +65,22 @@ adb shell pidof "$pkg"
 adb shell dumpsys window displays | grep "mCurrentFocus=.*$pkg"
 # Activity focus is not application readiness: Android can focus the Qt
 # window while native initialization is still running behind its splash.
-# Require a saved Rust notebook and an accessible drawing surface.
+# Require a saved Rust notebook and an accessible drawing surface. Qt may
+# append the page navigation hint to the name after adding a second page.
 wait_for_canvas() {
     local attempt candidate
     for attempt in {1..30}; do
         candidate="$(adb shell run-as "$pkg" find files -name default.canvas 2>/dev/null | tr -d '\r' | head -1 || true)"
         if [[ -n "$candidate" ]] &&
             adb shell uiautomator dump /sdcard/canvas-ready.xml >/dev/null 2>&1 &&
-            adb shell cat /sdcard/canvas-ready.xml | grep 'content-desc="Drawing surface"' >/dev/null; then
+            adb shell cat /sdcard/canvas-ready.xml | grep -F -e '.canvasSurface"' -e 'content-desc="Drawing surface' >/dev/null; then
             file="$candidate"
             return 0
         fi
         sleep 2
     done
     echo "Qt application did not expose a notebook and drawing surface"
+    adb exec-out cat /sdcard/canvas-ready.xml | tr '>' '\n' | grep -E 'canvasSurface|Drawing surface' || true
     adb shell dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp' || true
     return 1
 }

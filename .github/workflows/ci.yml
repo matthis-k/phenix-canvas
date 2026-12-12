@@ -333,6 +333,7 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis_ps16k
+          ram-size: 4096M
           emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: CANVAS_ANDROID_EXPECT_PAGE_SIZE=16384 bash nix/smoke-qt-android.sh dist/phenix-canvas-qt-preview.apk
@@ -378,6 +379,9 @@ jobs:
           api-level: 35
           arch: x86_64
           target: ${{ matrix.target }}
+          # Google Play services on the 16 KiB image can exhaust the default
+          # 2560 MiB during boot. Exercise process death in the picker explicitly.
+          ram-size: 4096M
           emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: CANVAS_ANDROID_EXPECT_PAGE_SIZE=${{ matrix.page_size }} bash nix/smoke-qt-android.sh smoke-qt/phenix-canvas-qt-preview.apk
