@@ -2295,7 +2295,11 @@ ApplicationWindow {
                     enabled:!canvas.diagnosticRecording&&!canvas.pageExportBusy&&!canvas.fileImportBusy
                     text:qsTr("Save editable copy…")
                     Accessible.description:qsTr("Save all pages as an editable Canvas notebook.")
-                    onClicked:{sharePanel.close();notebookCopyFile.open()}
+                    onClicked:{
+                        sharePanel.close()
+                        if(Qt.platform.os==="android") canvas.chooseNotebookCopy(false)
+                        else notebookCopyFile.open()
+                    }
                 }
                 UtilitySection{text:qsTr("FORMAT")}
                 ComboBox {

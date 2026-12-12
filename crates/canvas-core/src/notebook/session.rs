@@ -71,6 +71,15 @@ impl EditorFile {
     }
 }
 impl Notebook {
+    /// An explicit Save on an unmodified editor must still refer to the
+    /// revision the user sees. This needs no write lock or page decoding.
+    pub fn verify_editor_revision(&self) -> Result<()> {
+        let editor = self.editor.as_ref().ok_or("missing editor file")?;
+        let file = editor.lock().map_err(|_| "notebook lock poisoned")?;
+        file.check_path(&self.path)?;
+        require_revision(&file.db, file.version)
+    }
+
     // An open editor retains its original file even if its path moves.
     // Read-only path handles, used by importers and standalone checks, resolve on demand.
     pub(super) fn read<T>(&self, action: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {

@@ -12,7 +12,13 @@ if [[ -n "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:-}" ]]; then
         exit 1
     fi
 fi
-trap 'adb logcat -d -b crash; adb logcat -d -t 1000 | tail -200; adb exec-out screencap -p > qt-android-failure.png' ERR
+capture_failure() {
+    adb logcat -d -b crash
+    adb logcat -d | grep -Ei "($pkg|PhenixCanvas|Canvas notebook|QFile|QtNative|qt\.qpa|ContentResolver|FATAL EXCEPTION)" | tail -100 || true
+    adb logcat -d -t 200
+    adb exec-out screencap -p > qt-android-failure.png
+}
+trap capture_failure ERR
 # Tablet-only target: 1920x1200 physical pixels at 240dpi, i.e.
 # the same 1280x800 logical viewport. The phone AVD capped the previous
 # 2560-pixel override at 1920; keep both dimensions within that limit.
@@ -281,8 +287,10 @@ if ! accessible_center "Share / Export" >/dev/null 2>&1; then
     tap_accessible "Notebook"
 fi
 tap_accessible "Share / Export"
+editor_pid="$(adb shell pidof -s "$pkg" | tr -d '\r')"
 tap_accessible "Save editable copy…"
-python3 nix/verify-android-notebook-copy.py "$pkg" "$file" "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:?}"
+python3 nix/verify-android-notebook-copy.py "$pkg" "$file" "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:?}" "$editor_pid"
+adb logcat -d | grep -F "Canvas notebook copy verified"
 # Diagnostic comparison only, not a replacement for the accelerated smoke.
 activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)"
 adb shell am force-stop "$pkg"

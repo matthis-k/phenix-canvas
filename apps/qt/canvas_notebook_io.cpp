@@ -1,6 +1,7 @@
 #include "canvas_item.h"
 
 #include <iterator>
+#include <QUuid>
 #include "notebook_provider.h"
 // Native file-provider, thumbnail and export jobs. Each worker uses a
 // staged source or immutable page snapshot; only the UI publishes results.
@@ -25,65 +26,148 @@ bool copyNotebookBytes(QFile &source,QIODevice &output,const std::atomic_bool &s
     }
     return false;
 }
+
+bool stageNotebook(const QString &snapshot, bool &recovery) {
+    const auto path = snapshot.toUtf8();
+    if (!recovery && canvas_export_notebook(path.constData())) return true;
+    recovery = true;
+    return canvas_recover_notebook(path.constData());
 }
 
-bool CanvasItem::saveNotebookCopy(const QUrl &destination,bool recovery) {
-    if(!m_open||m_pageExportBusy||m_fileImportBusy||m_drawing||m_navigating||m_tablet||m_diagnosticRecording)
-        return false;
-    if(!destination.isLocalFile()&&destination.scheme()!=QStringLiteral("content"))
+bool publishNotebook(const QString &snapshot, const QUrl &destination, const std::atomic_bool &stopping) {
+    QFile staged(snapshot);
+    if (stopping.load() || !staged.open(QIODevice::ReadOnly) || staged.size() <= 0) return false;
+    if (destination.isLocalFile()) {
+        QSaveFile target(destination.toLocalFile());
+        return target.open(QIODevice::WriteOnly) && copyNotebookBytes(staged, target, stopping) && target.commit();
+    }
+    if (destination.scheme() != QStringLiteral("content")) return false;
+    const auto openProvider = [&](QIODevice::OpenMode mode) {
+        auto file = std::make_unique<QFile>(providerFileName(destination));
+        if (!file->open(mode)) file.reset();
+        return file;
+    };
+    return canvas_notebook::publishNew(staged, openProvider, stopping);
+}
+}
+
+bool CanvasItem::beginNotebookCopy(bool recovery) {
+    if (!m_open || m_pageExportBusy || m_fileImportBusy || m_drawing || m_navigating ||
+        m_tablet || m_diagnosticRecording) return false;
+    emit inlineEditCommitRequested();
+    if (m_inlineInputExclusion && m_inlineInputExclusion->isVisible()) return false;
+    if (!recovery) savePageView();
+    if (!m_error.isEmpty()) { m_error.clear(); emit errorChanged(); }
+    m_pageExportBusy = true;
+    emit pageExportBusyChanged();
+    return true;
+}
+
+void CanvasItem::finishNotebookCopy(bool ok, const QUrl &destination, bool recovery,
+                                    std::optional<quint64> revision, bool canceled) {
+    m_pageExportBusy = false;
+    emit pageExportBusyChanged();
+    if (!ok && !canceled)
+        fail(tr("Could not save or verify the notebook copy. Choose a new, empty file and retry."));
+    if (ok) qInfo("Canvas notebook copy verified");
+    // A restarted Android process may have opened a different notebook.
+    // Publishing the staged file cannot mark that editor saved or close it.
+    const bool current = revision && *revision == m_saveRevision;
+    if (ok && current) {
+        if (recovery) setNotebookStatus(tr("Separate copy saved. Check the original notebook."));
+        else reportSaveSuccess();
+    }
+    if (ok && recovery && !current) fail(tr("The copy was saved. Newer edits are still open."));
+    emit notebookCopyFinished(ok && (!recovery || current), destination);
+}
+
+bool CanvasItem::saveNotebookCopy(const QUrl &destination, bool recovery) {
+    if (!destination.isLocalFile() && destination.scheme() != QStringLiteral("content"))
         return fail(tr("Choose where to save the notebook copy."));
-    if(destination.isLocalFile()){
-        const QFileInfo target(destination.toLocalFile()),source(m_notebookPath);
-        if(target.suffix().compare("canvas",Qt::CaseInsensitive)!=0||
-           target.absoluteFilePath()==source.absoluteFilePath()||
-           (target.exists()&&target.canonicalFilePath()==source.canonicalFilePath()))
+    if (destination.isLocalFile()) {
+        const QFileInfo target(destination.toLocalFile()), source(m_notebookPath);
+        if (target.suffix().compare("canvas", Qt::CaseInsensitive) != 0 ||
+            target.absoluteFilePath() == source.absoluteFilePath() ||
+            (target.exists() && target.canonicalFilePath() == source.canonicalFilePath()))
             return fail(tr("Choose a different .canvas file for the copy."));
     }
-    emit inlineEditCommitRequested();
-    if(m_inlineInputExclusion&&m_inlineInputExclusion->isVisible())return false;
-    if(!recovery)savePageView();
-    const auto revision=m_saveRevision;
-    if(!m_error.isEmpty()){m_error.clear();emit errorChanged();}
-    m_pageExportBusy=true;emit pageExportBusyChanged();
-    m_pageWorkers.start([this,destination,recovery,revision]{
-        bool fromRecovery=recovery;
-        const bool ok=[&]{
-            if(m_pageStopping.load(std::memory_order_relaxed))return false;
-            QTemporaryDir staging;
-            if(!staging.isValid())return false;
-            const auto snapshot=staging.filePath("notebook.canvas");
-            const auto path=snapshot.toUtf8();
-            // Both paths retain the opened database. A conflict can only be
-            // published as a separate copy containing the user's active page.
-            if(!fromRecovery)fromRecovery=!canvas_export_notebook(path.constData());
-            if(fromRecovery&&!canvas_recover_notebook(path.constData()))return false;
-            QFile staged(snapshot);
-            if(!staged.open(QIODevice::ReadOnly)||m_pageStopping.load(std::memory_order_relaxed))return false;
-            if(destination.isLocalFile()){
-                QSaveFile target(destination.toLocalFile());
-                return target.open(QIODevice::WriteOnly)&&copyNotebookBytes(staged,target,m_pageStopping)&&target.commit();
-            }
-            const auto openProvider=[&](QIODevice::OpenMode mode){
-                auto file=std::make_unique<QFile>(providerFileName(destination));
-                if(!file->open(mode))file.reset();
-                return file;
-            };
-            return canvas_notebook::publishNew(staged,openProvider,m_pageStopping);
-        }();
-        QMetaObject::invokeMethod(this,[this,ok,destination,fromRecovery,revision]{
-            m_pageExportBusy=false;emit pageExportBusyChanged();
-            if(!ok)fail(tr("Could not save or verify the notebook copy. Choose a new, empty file and retry."));
-            const bool current=revision==m_saveRevision;
-            if(ok&&current){
-                if(fromRecovery)setNotebookStatus(tr("Separate copy saved. Check the original notebook."));
-                else reportSaveSuccess();
-            }
-            if(ok&&fromRecovery&&!current)fail(tr("The copy was saved. Newer edits are still open."));
-            emit notebookCopyFinished(ok&&(!fromRecovery||current),destination);
-        },Qt::QueuedConnection);
+    if (!beginNotebookCopy(recovery)) return false;
+    m_pageWorkers.start([this, destination, recovery, revision = m_saveRevision]() mutable {
+        QTemporaryDir staging;
+        const auto snapshot = staging.filePath("notebook.canvas");
+        const bool ok = !m_pageStopping.load() && staging.isValid() && stageNotebook(snapshot, recovery)
+            && publishNotebook(snapshot, destination, m_pageStopping);
+        QMetaObject::invokeMethod(this, [this, ok, destination, recovery, revision] {
+            finishNotebookCopy(ok, destination, recovery, revision);
+        }, Qt::QueuedConnection);
     });
     return true;
 }
+
+#ifdef Q_OS_ANDROID
+namespace {
+QString copyDirectory() {
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    const auto root = context.callObjectMethod("getNoBackupFilesDir", "()Ljava/io/File;");
+    if (!root.isValid()) return {};
+    return root.callObjectMethod("getAbsolutePath", "()Ljava/lang/String;").toString() + "/notebook-copies";
+}
+}
+
+bool CanvasItem::chooseNotebookCopy(bool recovery) {
+    if (!beginNotebookCopy(recovery)) return false;
+    m_copyToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_copyRevision = m_saveRevision;
+    m_pageWorkers.start([this, token = m_copyToken, recovery]() mutable {
+        const auto folder = copyDirectory();
+        bool staged = false;
+        if (!folder.isEmpty() && QDir().mkpath(folder) && !m_pageStopping.load()) {
+            // Only one picker is active. Remove copies abandoned with an earlier task.
+            QDir dir(folder);
+            for (const auto &name : dir.entryList({"*.canvas"}, QDir::Files)) dir.remove(name);
+            staged = stageNotebook(dir.filePath(token + ".canvas"), recovery);
+        }
+        QMetaObject::invokeMethod(this, [this, token, recovery, staged] {
+            m_copyRecovery = recovery;
+            const auto context = QNativeInterface::QAndroidApplication::context();
+            if (!staged || !QJniObject::callStaticMethod<jboolean>(
+                    "dev/phenix/canvas/qtpreview/NotebookCopyPicker", "launch",
+                    "(Landroid/content/Context;Ljava/lang/String;)Z", context.object<jobject>(),
+                    QJniObject::fromString(token).object<jstring>()))
+                resumeNotebookCopy(token, {});
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+void CanvasItem::resumeNotebookCopy(const QString &token, const QString &uri) {
+    if (QUuid(token).isNull() || QUuid(token).toString(QUuid::WithoutBraces) != token) return;
+    if (!m_copyToken.isEmpty() && token != m_copyToken) return;
+    const bool restored = m_copyToken.isEmpty();
+    const auto revision = restored ? std::nullopt : std::optional<quint64>(m_copyRevision);
+    const bool recovery = !restored && m_copyRecovery;
+    if (restored) {
+        m_pageExportBusy = true;
+        emit pageExportBusyChanged();
+    }
+    m_copyToken.clear();
+    const QUrl destination(uri);
+    const bool canceled = !uri.isNull() && uri.isEmpty();
+    m_pageWorkers.start([this, token, destination, recovery, revision, canceled] {
+        const auto folder = copyDirectory();
+        bool ok = false;
+        if (!folder.isEmpty()) {
+            const auto snapshot = QDir(folder).filePath(token + ".canvas");
+            if (destination.scheme() == QStringLiteral("content"))
+                ok = publishNotebook(snapshot, destination, m_pageStopping);
+            QFile::remove(snapshot);
+        }
+        QMetaObject::invokeMethod(this, [this, ok, destination, recovery, revision, canceled] {
+            finishNotebookCopy(ok, destination, recovery, revision, canceled);
+        }, Qt::QueuedConnection);
+    });
+}
+#endif
 
 bool CanvasItem::openNotebookFile(const QUrl &url,bool importAsCopy) {
     if(url.isLocalFile()&&!importAsCopy)return openRecentNotebook(url);

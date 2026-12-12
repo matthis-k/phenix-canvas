@@ -26,26 +26,40 @@
 #ifdef Q_OS_ANDROID
 #include <QJniEnvironment>
 namespace {
-QPointer<CanvasItem> androidHoverCanvas;
+QPointer<CanvasItem> androidCanvas;
 void JNICALL nativeBarrelState(JNIEnv *,jclass,jfloat x,jfloat y,jboolean down,jboolean contact,jboolean reset){
     // Activity callbacks run on Android's UI thread, not Qt's GUI thread.
     // Forward normalized state, not a platform-specific menu decision.
     if(auto *app=QCoreApplication::instance()){
         QMetaObject::invokeMethod(app,[x,y,down,contact,reset]{
-            if(androidHoverCanvas)androidHoverCanvas->observeNativeBarrel({x,y},down,contact,reset);
+            if(androidCanvas)androidCanvas->observeNativeBarrel({x,y},down,contact,reset);
         },Qt::QueuedConnection);
     }
 }
 void JNICALL nativeBottomInset(JNIEnv *,jclass,jint pixels) {
     if(auto *app=QCoreApplication::instance())
         QMetaObject::invokeMethod(app,[pixels]{
-            if(androidHoverCanvas)androidHoverCanvas->setSystemBottomInsetPixels(pixels);
+            if(androidCanvas)androidCanvas->setSystemBottomInsetPixels(pixels);
         },Qt::QueuedConnection);
 }
-void installAndroidHoverBridge(CanvasItem *canvas){
+void JNICALL nativeNotebookResult(JNIEnv *, jclass, jstring id, jstring uri) {
+    const auto token = QJniObject(id).toString();
+    const auto destination = uri ? QJniObject(uri).toString() : QString();
+    if (auto *app = QCoreApplication::instance()) {
+        QMetaObject::invokeMethod(app, [token, destination] {
+            if (androidCanvas) androidCanvas->resumeNotebookCopy(token, destination);
+        }, Qt::QueuedConnection);
+    }
+}
+void installAndroidBridges(CanvasItem *canvas){
     constexpr auto activity="dev/phenix/canvas/qtpreview/CanvasActivity";
-    androidHoverCanvas=canvas;
+    androidCanvas=canvas;
     QJniEnvironment env;
+    constexpr auto picker = "dev/phenix/canvas/qtpreview/NotebookCopyPicker";
+    if (env.registerNativeMethods(picker, {{"nativeResult", "(Ljava/lang/String;Ljava/lang/String;)V",
+                                             reinterpret_cast<void*>(&nativeNotebookResult)}}))
+        QJniObject::callStaticMethod<void>(picker, "connect", "()V");
+    else qWarning("Android notebook result registration failed");
     constexpr auto dock="dev/phenix/canvas/qtpreview/DockGestures";
     if(env.registerNativeMethods(dock,{{"nativeBottomInset","(I)V",reinterpret_cast<void*>(&nativeBottomInset)}}))
         QJniObject::callStaticMethod<void>(dock,"setBottomInsetBridgeReady","()V");
@@ -176,7 +190,7 @@ int main(int argc,char **argv) {
     auto openDefault=[canvas] {
         if(!canvas->hasOpenNotebook()&&!canvas->openDefault())qWarning("Could not open default notebook");
 #ifdef Q_OS_ANDROID
-        installAndroidHoverBridge(canvas);
+        installAndroidBridges(canvas);
 #endif
     };
     if(QFileInfo::exists(canvas->defaultNotebookPath())||appearance.initialReady())openDefault();

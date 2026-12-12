@@ -40,7 +40,6 @@ def name_copy_in_downloads(name):
     def filename(node):
         return node.get("class") == "android.widget.EditText"
 
-    control("filename field", filename)
     tree = picker_tree()
     # Tablet DocumentsUI can show permanent roots or a collapsible drawer.
     # Its toolbar breadcrumb identifies the directory when it is already open.
@@ -76,31 +75,57 @@ def rows(path):
                 for name in names}
 
 
-def verify(package, notebook, page_size):
+def stop_background_editor(package, pid):
+    # Keep the system picker and its result alive, just as on a low-memory
+    # device. Force-stopping a package would discard its activity record.
+    for _ in range(10):
+        adb("shell", "am", "kill", "--user", "current", package)
+        time.sleep(0.5)
+        running = subprocess.run(["adb", "shell", "pidof", package], capture_output=True)
+        if running.returncode == 1 and not running.stdout.strip():
+            print(f"Background editor {pid} stopped while DocumentsUI was open")
+            return
+    raise RuntimeError(f"Could not stop the background editor {pid}")
+
+
+def verify(package, notebook, page_size, editor_pid):
     name = f"canvas-qa-{page_size}.canvas"
-    name_copy_in_downloads(name)
+    control("filename field", lambda n: n.get("class") == "android.widget.EditText")
+    staging = "no_backup/notebook-copies"
+    staged = adb("shell", "run-as", package, "ls", staging).decode().splitlines()
+    assert len(staged) == 1 and staged[0].endswith(".canvas"), f"Unexpected staged files: {staged}"
     problem = "no matching file in Downloads"
     with tempfile.TemporaryDirectory() as tmp:
         source, copy = (Path(tmp) / s for s in ("source.canvas", "copy.canvas"))
+        source.write_bytes(adb("exec-out", "run-as", package, "cat", notebook))
+        expected = rows(source)
+        assert len(expected["notebook_page"]) >= 2, "Fixture must include an inactive page"
+        active = expected["notebook"][0][1]
+        assert any(page_id != active and len(json.loads(payload)["objects"]) >= 2
+                   for page_id, _, payload in expected["notebook_page"]), "Missing inactive ink and graphite"
+        if page_size == "16384":
+            stop_background_editor(package, editor_pid)
+            # A fresh default on restart detects an export of the wrong notebook.
+            adb("shell", "run-as", package, "mv", notebook, "files/before-picker.canvas")
+        name_copy_in_downloads(name)
         for _ in range(30):
             paths = adb("shell", "find", "/sdcard/Download/", "-maxdepth", "1",
                         "-type", "f", "-name", name).decode().splitlines()
             if len(paths) == 1:
                 copy.write_bytes(adb("exec-out", "cat", paths[0]))
                 problem = f"{paths[0]} contains {copy.stat().st_size} bytes"
-                if copy.stat().st_size:
-                    source.write_bytes(adb("exec-out", "run-as", package, "cat", notebook))
+                if copy.stat().st_size and not adb("shell", "run-as", package, "ls", staging).strip():
                     try:
-                        expected, actual = rows(source), rows(copy)
+                        actual = rows(copy)
                     except (sqlite3.DatabaseError, AssertionError) as error:
                         problem += f", SQLite validation failed: {error!r}"
                         time.sleep(0.5)
                         continue
-                    assert len(expected["notebook_page"]) >= 2, "Fixture must include an inactive page"
-                    active = expected["notebook"][0][1]
-                    assert any(page_id != active and len(json.loads(payload)["objects"]) >= 2
-                               for page_id, _, payload in expected["notebook_page"]), "Missing inactive ink and graphite"
-                    assert actual == expected, "The provider copy differs from the open notebook"
+                    assert actual == expected, "The provider copy differs from the pre-picker notebook"
+                    if page_size == "16384":
+                        new_pid = adb("shell", "pidof", "-s", package).decode().strip()
+                        assert new_pid and new_pid != editor_pid, "Editor process was not recreated"
+                        print(f"Result delivered to restarted editor {new_pid}")
                     print(f"Android {page_size}-byte pages: reopened editable backup, "
                           f"{len(actual['notebook_page'])} pages, {len(actual)} tables identical")
                     return

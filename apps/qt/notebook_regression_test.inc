@@ -15,6 +15,7 @@
         if (!QFile::rename(fixture.toLocalFile(), moved)) return 8;
         const auto cleanCopy = QUrl::fromLocalFile(dir.filePath("clean-copy.canvas"));
         if (!QFile::copy(dir.filePath("blank.canvas"), fixture.toLocalFile()) ||
+            !check(!canvas->save(), "Save reports a replaced file even before the next edit") ||
             !saveCopy(cleanCopy, false) || !QFile::remove(fixture.toLocalFile())) return 8;
         canvas->setTool(pen);
         drag({670,245}, {670,295});

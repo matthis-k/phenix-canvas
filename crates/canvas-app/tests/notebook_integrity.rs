@@ -114,12 +114,14 @@ fn rejected_page_transitions_preserve_live_edits_and_backup_copies_every_page() 
     assert!(page_action(json!({"action":"switch","id":first.get().to_string()})));
     let moved = dir.0.join("moved.canvas");
     std::fs::rename(&backup_path, &moved)?;
+    assert!(!canvas_save(), "a clean save acknowledged a missing file");
     let missing_copy=dir.0.join("missing-copy.canvas");
     assert!(!unsafe{canvas_export_notebook(path_string(&missing_copy).as_ptr())});
     assert!(!missing_copy.exists(), "a missing clean source cannot be exported");
     // A valid but unrelated notebook now occupies the open editor's path.
     // Its page IDs overlap with the original, so checking IDs alone is insufficient.
     let replacement = Notebook::create(&backup_path, PageLayout::default())?;
+    assert!(!canvas_save(), "a clean save acknowledged a different notebook at the same path");
     let wrong_copy = dir.0.join("wrong-copy.canvas");
     assert!(!unsafe { canvas_export_notebook(path_string(&wrong_copy).as_ptr()) },
             "a clean export acknowledged a copy of the replacement notebook");
@@ -141,6 +143,7 @@ fn rejected_page_transitions_preserve_live_edits_and_backup_copies_every_page() 
     // A committed peer edit at the same path must also be detected when
     // the local editor is clean. Recovery retains the page we actually saw.
     copy.save_active(first, &Document::default())?;
+    assert!(!canvas_save(), "a clean save acknowledged a peer's different revision");
     assert!(!unsafe { canvas_export_notebook(path_string(&wrong_copy).as_ptr()) });
     assert!(!wrong_copy.exists());
     let recovery = dir.0.join("recovery.canvas");

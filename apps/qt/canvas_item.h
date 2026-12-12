@@ -590,6 +590,10 @@ public:
     Q_INVOKABLE bool openDefault();
     Q_INVOKABLE bool openNotebookFile(const QUrl &url,bool importAsCopy=false);
     Q_INVOKABLE bool saveNotebookCopy(const QUrl &destination,bool recovery=false);
+#ifdef Q_OS_ANDROID
+    Q_INVOKABLE bool chooseNotebookCopy(bool recovery);
+    void resumeNotebookCopy(const QString &token, const QString &uri);
+#endif
     Q_INVOKABLE bool flushForClose();
     Q_INVOKABLE void finishClose();
     Q_INVOKABLE bool saveWithInlineEdit() {
@@ -601,6 +605,14 @@ private:
     QString saveFailureMessage() const;
     bool reportSaveFailure();
     void reportSaveSuccess();
+    bool beginNotebookCopy(bool recovery);
+    void finishNotebookCopy(bool ok, const QUrl &destination, bool recovery,
+                            std::optional<quint64> revision, bool canceled = false);
+#ifdef Q_OS_ANDROID
+    QString m_copyToken;
+    quint64 m_copyRevision = 0;
+    bool m_copyRecovery = false;
+#endif
     void autosave();
     void drainAutosave();
     void preserveOnShutdown();

@@ -1,5 +1,7 @@
 package dev.phenix.canvas.qtpreview;
 
+import android.content.Intent;
+import android.os.Bundle;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import org.qtproject.qt.android.bindings.QtActivity;
@@ -11,6 +13,23 @@ import java.util.Iterator;
  * No synthetic pointer events or device-specific graphite logic.
  */
 public class CanvasActivity extends QtActivity {
+    final NotebookCopyPicker notebookCopy = new NotebookCopyPicker();
+
+    @Override public void onCreate(Bundle state) {
+        notebookCopy.restore(state);
+        super.onCreate(state);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        notebookCopy.save(state);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (!notebookCopy.accept(requestCode, resultCode, data))
+            super.onActivityResult(requestCode, resultCode, data);
+    }
+
     private static final int CAPACITY = 256;
     private static final long MISSING = -1L;
     private static final ArrayDeque<StylusRecord> pending = new ArrayDeque<>();

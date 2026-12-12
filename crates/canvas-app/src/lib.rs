@@ -1370,19 +1370,28 @@ pub unsafe extern "C" fn canvas_diagnostic_native_finish(bundle:*const c_char)->
 }
 // Caller holds SAVE_LOCK, which pins the notebook and page while the
 // snapshot is flushed. Input can continue against the live editor.
-fn flush_current_notebook() -> Result<()> {
-    let pending = session(|s| {
-        let pending = s.dirty.then(|| (s.file.clone(), s.page.id, s.editor.document().clone(), s.notebook.clone()));
+fn flush_current_notebook() -> Result<Notebook> {
+    let (book, pending) = session(|s| {
+        let pending = s.dirty.then(|| (s.file.clone(), s.page.id, s.editor.document().clone()));
         s.dirty = false;
-        Ok(pending)
+        Ok((s.notebook.clone(), pending))
     })?;
-    if let Some((path, page, document, book))=pending {
-        match save_page_snapshot(&path,page,&document,book.as_ref()) {
-            Ok(saved) => session(|s| {s.notebook=Some(saved);s.awaiting_first_save=false;Ok(())})?,
-            Err(error) => {session(|s| {s.dirty=true;Ok(())})?;return Err(error);}
+    let Some((path, page, document)) = pending else {
+        let book = book.ok_or("notebook has not been saved")?;
+        book.verify_editor_revision()?;
+        return Ok(book);
+    };
+    match save_page_snapshot(&path, page, &document, book.as_ref()) {
+        Ok(saved) => session(|s| {
+            s.notebook = Some(saved.clone());
+            s.awaiting_first_save = false;
+            Ok(saved)
+        }),
+        Err(error) => {
+            session(|s| { s.dirty = true; Ok(()) })?;
+            Err(error)
         }
     }
-    Ok(())
 }
 
 #[no_mangle]
@@ -1967,9 +1976,7 @@ pub unsafe extern "C" fn canvas_export_notebook(path: *const c_char) -> bool {
     guard(false, || {
         let path = PathBuf::from(unsafe { string(path) }?);
         let _save = SAVE_LOCK.lock().map_err(|_| "save lock poisoned")?;
-        flush_current_notebook()?;
-        let source = session(|s| s.notebook.clone().ok_or_else(|| "notebook has not been saved".into()))?;
-        source.snapshot_to(&path)?;
+        flush_current_notebook()?.snapshot_to(&path)?;
         Ok(true)
     })
 }

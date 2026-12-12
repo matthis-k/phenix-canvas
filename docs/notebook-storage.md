@@ -50,8 +50,9 @@ serialization and one incoming deserialization; no latency guarantee is
 claimed for very large pages. Catalogs are bounded to 10,000 pages and each
 page has the existing 64 MiB snapshot and 256 MiB total asset budget (128 MiB
 per asset). The editor retains its SQLite connection for the session. A save
-checks the file identity and detects another connection's commits inside the
-write transaction. The page list and saved views follow the opened file if
+checks the file identity and detects another connection's commits even when
+there are no pending edits. Writes check the revision inside the write
+transaction. The page list and saved views follow the opened file if
 another notebook takes its place at the same path.
 
 ## Qt page workflow
@@ -139,7 +140,12 @@ files…**. Canvas checks every page in the staged copy before publishing it;
 if any page cannot be decoded, the original remains unchanged and the copy
 is not offered as complete. This is a structural check, not a requirement
 to install all the notebook’s plugins. On Android, a file chosen from a document provider is imported
-as a new local notebook; the provider's source stays unchanged.
+as a new local notebook; the provider's source stays unchanged. Before opening
+the Android save picker, Canvas stages a verified snapshot in private storage
+excluded from device backups. If Android restarts Canvas while the picker is
+open, the chosen destination still receives that snapshot. Canvas reads the
+provider file back before confirming success and removes the staged file on
+completion or cancellation.
 
 ### Paper appearance
 
