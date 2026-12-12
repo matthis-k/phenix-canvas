@@ -4578,10 +4578,11 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 // The production catalog currently has two levels; the
                 // child arc is centered on its root folder, not the screen.
                 const double groupAngle=(groupIndex+.5)*360./groups.size();
-                const double boundary=radialInner+radialThickness, childRadius=boundary+radialThickness/2.;
+                const double navThickness=radialPopup->property("navigationThickness").toDouble();
+                const double boundary=radialInner+navThickness, childRadius=boundary+navThickness/2.;
                 const double target=radialPopup->property("navigationTarget").toDouble();
                 const double childStep=std::min(360./members.size(),std::max(24.,2.*std::asin(std::min(1.,target/(2.*childRadius)))*180./3.14159265358979323846));
-                const double rootRadius=radialInner+radialThickness/2.;
+                const double rootRadius=radialInner+navThickness/2.;
                 const auto groupTap=radialPoint(groupAngle,rootRadius);
                 const auto childCenter=radialPoint(groupAngle,childRadius);
                 const auto pencilTap=radialPoint(groupAngle+(pencilIndex-(members.size()-1)/2.)*childStep,childRadius);
@@ -4593,7 +4594,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     "return Math.abs((deep[0].start + deep[1].end)/2 - angle) < 0.01 && deep.every(entry => {"
                     "const box = navigationTextBox(entry);"
                     "const glyphBottom = box.glyphCenter + box.glyphSize/2;"
-                    "return entry.outer-entry.inner === ringThickness && box.glyphSize === 20 &&"
+                    "return entry.outer-entry.inner === navigationThickness && box.glyphSize === 20 &&"
                     "box.halfWidth >= 10 && box.firstBaseline - 10 - glyphBottom >= 2.9;"
                     "});"
                     "})"));
@@ -4613,6 +4614,14 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 if(!state(0))return 8;
                 release(centerTap);
                 if(!state(1)||!capture("qt-radial-tool-groups"))return 8;
+                for(const auto &group:groups){
+                    const auto name=("radialLabel-"+group.toMap().value("id").toString()).toUtf8();
+                    const auto *label=findUi(name.constData());
+                    if(!visible(name.constData())||label->property("truncated").toBool()||
+                       label->property("text").toString().isEmpty()){
+                        std::fprintf(stderr,"Unreadable tool wheel label: %s\n",name.constData());return 8;
+                    }
+                }
                 // A folder opens during contact; releasing on it does not
                 // select or close. Ancestor sectors remain rendered.
                 press(groupTap);

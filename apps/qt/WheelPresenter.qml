@@ -123,6 +123,9 @@ Popup {
     readonly property real outerRadius:180
     readonly property real innerRadius:48
     readonly property real ringThickness:66
+    // Two tool rings fit inside the existing palette wheel (48 + 2*98 < 180 + 66).
+    // Leave the palette, value tracks and the hub at their original radii.
+    readonly property real navigationThickness:98
     readonly property real choiceRingThickness:96
     readonly property real navigationTarget:66
     // Reserve stable space for the deepest ring before the gesture.
@@ -167,7 +170,7 @@ Popup {
         return depth
     }
     function angleDelta(a,b){return ((a-b+540)%360+360)%360-180}
-    function ringBoundary(depth){return innerRadius+ringThickness*depth}
+    function ringBoundary(depth){return innerRadius+navigationThickness*depth}
     function layoutRing(items,depth,parent){
         const ri=ringBoundary(depth),ro=ringBoundary(depth+1)
         const radius=(ri+ro)/2
@@ -353,8 +356,7 @@ Popup {
             if(!t.gesture||t.file_input?.length||t.variant&&t.id!==t.variant.primary)continue
             const id=t.group?"group:"+t.group.id:"tool:"+t.id
             if(!groupsById.has(id)){
-                const ringLabel=t.group?.id==="canvas.construction.references"?qsTr("Guides")
-                    :t.group?.id==="phenix.navigation.tools"?qsTr("View"):""
+                const ringLabel=t.group?.compact_label || (t.group?.id==="phenix.navigation.tools"?qsTr("View"):"")
                 groupsById.set(id,{id,label:t.group?.label||t.label,ringLabel,icon:t.icon,members:[]})
             }
             const current=t.variant?services.preferredVariant(t):t
@@ -692,7 +694,6 @@ Popup {
                             ctx.beginPath();ctx.arc(c+Math.cos(angle)*r,c+Math.sin(angle)*r,2.5,0,2*Math.PI)
                             ctx.fillStyle=accent;ctx.fill()
                         }
-                        sectorLabel(entry.start,entry.end,entry.node.ringLabel||entry.node.label,undefined,true,entry)
                     }
                     paintHub(false)
                     return
@@ -787,21 +788,55 @@ Popup {
         }
         Repeater {
             model:radialWheel.navigationItems
-            delegate:CanvasToolIcon{
-            theme:radialWheel.services
+            delegate:Item {
+                id:navItem
                 required property var modelData
                 readonly property var labelBox:radialWheel.navigationTextBox(modelData)
+                readonly property real factor:radialWheel.wheelScale
+                readonly property var entry:modelData.node
+                readonly property var toolDescriptor:services.tools.find(t=>t.id===entry.id)||({})
                 visible:labelBox.glyphSize>0
-                width:radialWheel.wheelScale*labelBox.glyphSize;height:width
-                x:labelBox.x*radialWheel.wheelScale-width/2
-                y:labelBox.glyphCenter*radialWheel.wheelScale-height/2
-                readonly property var toolDescriptor:services.tools.find(t=>t.id===modelData.node.id)||({})
-                objectName:"radialGlyph-"+modelData.node.id
-                svg:modelData.node.icon||""
-                colorSample:toolDescriptor.icon_color_sample||""
-                sampleColorHex:colorSample?services.hex(services.toolColor(toolDescriptor.id,services.colorRevision)):""
-                sampleBackdrop:radialWheel.navigationFill(modelData)
-                ink:services.uiOnSurface
+                width:Math.max(labelBox.glyphSize,2*labelBox.halfWidth-2)*factor
+                height:(modelData.depth===0?34:46)*factor
+                x:labelBox.x*factor-width/2
+                y:labelBox.y*factor-height/2
+                Accessible.role:Accessible.Button
+                Accessible.name:entry.label
+                Accessible.onPressAction:{
+                    const px=labelBox.x*factor,py=labelBox.y*factor
+                    radialWheel.startAt(px,py)
+                    radialWheel.finishAt(px,py)
+                }
+                CanvasToolIcon {
+                    theme:radialWheel.services
+                    objectName:"radialGlyph-"+navItem.entry.id
+                    width:navItem.factor*navItem.labelBox.glyphSize;height:width
+                    anchors.horizontalCenter:parent.horizontalCenter
+                    y:navItem.labelBox.glyphCenter*navItem.factor-navItem.y-height/2
+                    svg:navItem.entry.icon||""
+                    colorSample:navItem.toolDescriptor.icon_color_sample||""
+                    sampleColorHex:colorSample?services.hex(services.toolColor(navItem.toolDescriptor.id,services.colorRevision)):""
+                    sampleBackdrop:radialWheel.navigationFill(navItem.modelData)
+                    ink:services.uiOnSurface
+                }
+                Label {
+                    objectName:"radialLabel-"+navItem.entry.id
+                    visible:navItem.labelBox.halfWidth>0
+                    width:parent.width
+                    height:parent.height-21*navItem.factor
+                    anchors.bottom:parent.bottom
+                    text:navItem.entry.ringLabel||navItem.entry.label
+                    maximumLineCount:navItem.modelData.depth===0?1:2
+                    wrapMode:Text.WordWrap
+                    font.pixelSize:Math.max(1,Math.round(11*navItem.factor))
+                    minimumPixelSize:Math.max(1,Math.floor(10*navItem.factor))
+                    fontSizeMode:Text.Fit
+                    horizontalAlignment:Text.AlignHCenter
+                    verticalAlignment:Text.AlignVCenter
+                    elide:Text.ElideRight
+                    color:services.uiOnSurface
+                    Accessible.ignored:true
+                }
             }
         }
         Repeater {
