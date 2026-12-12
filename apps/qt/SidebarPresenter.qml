@@ -292,17 +292,6 @@ Rectangle {
                     }
                     return Math.max(adaptive.touchTarget*2,quickScroll.availableHeight-used)
                 }
-                PreviewTrack {
-                    objectName:"compact-live-stroke"
-                    sample:true;sampleHeight:adaptive.touchTarget;toolId:adaptive.activeTool;vertical:adaptive.sideDock
-                    width:adaptive.sideDock?adaptive.touchTarget:112
-                    height:adaptive.sideDock?76:adaptive.touchTarget
-                    visible:rendered.length>0
-                    // A hidden unsupported sample must still be probed
-                    // when the tool changes, without occupying rail space.
-                    previewEnabled:compactPanel.visible
-                    values:adaptive.quickMenu.panel?adaptive.quickMenu.panel.values:({})
-                }
                 Repeater {
                     model: adaptive.quickParameters
                     delegate: Column {
@@ -491,7 +480,7 @@ Rectangle {
                         }
                     }
                 }
-                                Repeater {
+                Repeater {
                     model: adaptive.pendingActions
                     delegate: Button {
                         required property var modelData
@@ -501,6 +490,18 @@ Rectangle {
                         contentItem:Label{text:modelData.label;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;font.pixelSize:11}
                         onClicked:adaptive.invokeToolAction(adaptive.activeTool,modelData)
                     }
+                }
+                // Keep the sliders stationary while the first sample renders.
+                PreviewTrack {
+                    objectName:"compact-live-stroke"
+                    sample:true;sampleHeight:adaptive.touchTarget;toolId:adaptive.activeTool;vertical:adaptive.sideDock
+                    width:adaptive.sideDock?adaptive.touchTarget:112
+                    height:adaptive.sideDock?76:adaptive.touchTarget
+                    visible:renderedPreview
+                    // A hidden unsupported sample must still be probed
+                    // when the tool changes, without occupying rail space.
+                    previewEnabled:compactPanel.visible
+                    values:adaptive.quickMenu.panel?adaptive.quickMenu.panel.values:({})
                 }
             GridLayout {
                 id:quickPalette

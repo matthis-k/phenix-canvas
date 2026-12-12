@@ -4919,6 +4919,22 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     std::fprintf(stderr,"Live reference preview must outrank optional help sweeps\n");return 8;
                 }
                 if(!previewReady("compact-live-stroke"))return 8;
+                // A worker can return the right image while the QML item is
+                // hidden. Sample inside the preview border on the actual window.
+                const auto compactPixels=[&]() -> QImage {
+                    auto *track=qobject_cast<QQuickItem*>(findUi("compact-live-stroke"));
+                    if(!track||!track->isVisible())return {};
+                    const auto area=track->mapRectToScene(track->boundingRect().adjusted(5,5,-5,-5));
+                    const auto frame=window->grabWindow();
+                    const auto scale=frame.devicePixelRatio();
+                    const QRect pixels(qRound(area.x()*scale),qRound(area.y()*scale),
+                                       qRound(area.width()*scale),qRound(area.height()*scale));
+                    return frame.rect().contains(pixels)?frame.copy(pixels):QImage{};
+                };
+                const auto initialCompact=compactPixels();
+                if(initialCompact.isNull()){
+                    std::fprintf(stderr,"Compact stroke preview is offscreen or hidden\n");return 8;
+                }
                 auto semanticTrack=[&](const char *name,const char *style){
                     auto *track=findUi(name);
                     if(!track)return false;
@@ -4944,6 +4960,10 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                    !QMetaObject::invokeMethod(direct,"moved",Qt::DirectConnection))return 8;
                 settle();
                 if(std::abs(value("opacity").toDouble()-.75)>0.00001||!previewReady("compact-live-stroke"))return 8;
+                const auto adjustedCompact=compactPixels();
+                if(adjustedCompact.size()!=initialCompact.size()||adjustedCompact==initialCompact){
+                    std::fprintf(stderr,"Visible compact preview did not update with opacity\n");return 8;
+                }
                 std::fprintf(stderr,"Latest-value slider burst and preview: PASS\n");
                 if(!invoke("direct-color-2","clicked")||!checkValue("color",QVariantList{185,45,45}))return 8;
                 auto *selectedSwatch=findUi("direct-color-2");
