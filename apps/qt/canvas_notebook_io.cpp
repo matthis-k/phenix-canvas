@@ -107,7 +107,8 @@ bool CanvasItem::saveNotebookCopy(const QUrl &destination, bool recovery) {
 #ifdef Q_OS_ANDROID
 namespace {
 QString copyDirectory() {
-    const auto context = QNativeInterface::QAndroidApplication::context();
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid()) return {};
     const auto root = context.callObjectMethod("getNoBackupFilesDir", "()Ljava/io/File;");
     if (!root.isValid()) return {};
     return root.callObjectMethod("getAbsolutePath", "()Ljava/lang/String;").toString() + "/notebook-copies";
@@ -343,7 +344,7 @@ bool CanvasItem::exportPages(const QUrl &url,const QString &kind,const QStringLi
     // Use notebook row order, not creation IDs or the order in which
     // the picker was tapped. Every selected page shares one read revision.
     auto root=pageOutput(active);
-    if(!root)return fail(tr("Could not read the notebook for export."));
+    if(!root)return fail(tr("The notebook changed or could not be read. Save an editable copy and open it to export."));
     for(const auto &row:m_pages.value("pages").toList()){
         const auto id=row.toMap().value("id").toString();
         if(!selected.remove(id))continue;

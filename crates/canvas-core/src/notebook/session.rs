@@ -49,6 +49,11 @@ impl EditorFile {
         }
         Ok(())
     }
+    fn check_revision(&self, path: &Path) -> Result<()> {
+        self.check_path(path)?;
+        require_revision(&self.db, self.version)
+    }
+
     pub(super) fn write<T>(&mut self, path: &Path, action: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
         self.check_path(path)?;
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -75,9 +80,7 @@ impl Notebook {
     /// revision the user sees. This needs no write lock or page decoding.
     pub fn verify_editor_revision(&self) -> Result<()> {
         let editor = self.editor.as_ref().ok_or("missing editor file")?;
-        let file = editor.lock().map_err(|_| "notebook lock poisoned")?;
-        file.check_path(&self.path)?;
-        require_revision(&file.db, file.version)
+        editor.lock().map_err(|_| "notebook lock poisoned")?.check_revision(&self.path)
     }
 
     // An open editor retains its original file even if its path moves.
@@ -146,7 +149,10 @@ impl Notebook {
         let db=self.connect(false)?;
         db.execute_batch("BEGIN DEFERRED")?;
         let format=version(&db)?;
-        if let Some(editor) = editor { editor.check_path(&self.path)?; }
+        // Pin the reader first. Compare data_version on the original connection,
+        // where the editor's baseline was recorded. Otherwise a peer can change
+        // both pages and leave an export mixing old active and new sibling data.
+        if let Some(editor) = editor { editor.check_revision(&self.path)?; }
         let mode:String=db.pragma_query_value(None,"journal_mode",|r|r.get(0))?;
         Ok(NotebookReadSnapshot {db,format,detach:mode!="wal"})
     }

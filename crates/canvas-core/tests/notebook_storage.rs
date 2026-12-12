@@ -60,6 +60,31 @@ fn artwork(name: &str, data: u8) -> Document {
 }
 
 #[test]
+fn editor_exports_pin_wal_assets_and_refuse_a_new_job_after_a_peer_commit() -> Result<()> {
+    let case = Case::new();
+    let path = case.file();
+    let writer = Notebook::create(&path, PageLayout::default())?;
+    let wal = Connection::open(&path)?;
+    let mode: String = wal.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+    assert_eq!(mode, "wal");
+    let original = artwork("original", 10);
+    writer.save_active(PageId::FIRST, &original)?;
+    let (editor, _) = Notebook::open_editor(&path)?;
+    let mut previous = editor.read_snapshot()?;
+    let changed = artwork("peer", 20);
+    writer.save_active(PageId::FIRST, &changed)?;
+    assert_eq!(previous.page(PageId::FIRST)?.document, original);
+    assert!(editor.read_snapshot().is_err());
+    assert!(editor.verify_editor_revision().is_err());
+    let refused = case.0.join("refused.canvas");
+    assert!(editor.snapshot_to(&refused).is_err());
+    assert!(!refused.exists());
+    let (reopened, _) = Notebook::open_editor(&path)?;
+    assert_eq!(reopened.read_snapshot()?.page(PageId::FIRST)?.document, changed);
+    Ok(())
+}
+
+#[test]
 fn notebook_snapshot_copies_committed_wal_and_stays_independently_editable() {
     let case = Case::new();
     let src = case.file();

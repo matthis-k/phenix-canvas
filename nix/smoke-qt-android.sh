@@ -283,12 +283,20 @@ adb exec-out screencap -p > qt-android-gpu-graphite.png
 # A copy containing only the active page must fail the full database comparison.
 tap_accessible "Notebook"
 tap_accessible "Add matching page"
-if ! accessible_center "Share / Export" >/dev/null 2>&1; then
-    tap_accessible "Notebook"
+start_notebook_copy() {
+    if ! accessible_center "Share / Export" >/dev/null 2>&1; then
+        tap_accessible "Notebook"
+    fi
+    tap_accessible "Share / Export"
+    editor_pid="$(adb shell pidof -s "$pkg" | tr -d '\r')"
+    tap_accessible "Save editable copy…"
+}
+start_notebook_copy
+if [[ "$CANVAS_ANDROID_EXPECT_PAGE_SIZE" == 4096 ]]; then
+    python3 nix/verify-android-notebook-copy.py --cancel "$pkg"
+    wait_for_canvas
+    start_notebook_copy
 fi
-tap_accessible "Share / Export"
-editor_pid="$(adb shell pidof -s "$pkg" | tr -d '\r')"
-tap_accessible "Save editable copy…"
 python3 nix/verify-android-notebook-copy.py "$pkg" "$file" "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:?}" "$editor_pid"
 adb logcat -d | grep -F "Canvas notebook copy verified"
 # Diagnostic comparison only, not a replacement for the accelerated smoke.
@@ -301,6 +309,10 @@ if adb shell am start -a android.intent.action.MAIN -c android.intent.category.L
         adb logcat -d | grep -F "Canvas diagnostic: software scenegraph requested" || echo "Software backend request not confirmed"
     else
         adb exec-out screencap -p > qt-android-software-not-ready.png
+        diagnostic_pid="$(adb shell pidof -s "$pkg" | tr -d '\r' || true)"
+        if [[ -n "$diagnostic_pid" ]]; then
+            adb logcat -d --pid="$diagnostic_pid" | tail -80
+        fi
         echo "::warning::Software diagnostic did not initialize a drawing surface; no valid comparison"
     fi
 fi

@@ -74,18 +74,36 @@ fn recover(path: &Path) {
     assert!(unsafe { canvas_app::canvas_recover_notebook(name.as_ptr()) });
 }
 
+fn export_counts() -> Option<(usize, usize)> {
+    unsafe {
+        let root = canvas_page_output(c"1".as_ptr());
+        if root.is_null() {
+            return None;
+        }
+        let sibling = canvas_page_output_related(root, c"2".as_ptr());
+        let counts = (scene_objects(root), scene_objects(sibling));
+        canvas_page_output_free(sibling);
+        canvas_page_output_free(root);
+        Some(counts)
+    }
+}
+
 #[test]
 fn competing_edits_and_export_revision() -> Result<()> {
     if let Some(mode) = std::env::var_os("CANVAS_CONFLICT_PEER") {
         let path = std::env::var_os("CANVAS_CONFLICT_PATH").unwrap();
         open(Path::new(&path));
-        if mode == "inactive" {
+        if mode == "both" {
+            draw(125.);
+            assert!(canvas_app::canvas_save());
+        }
+        if mode == "both" || mode == "inactive" {
             switch("2");
         }
         draw(180.);
         draw(185.);
         assert!(canvas_app::canvas_save());
-        if mode == "inactive" {
+        if mode == "both" || mode == "inactive" {
             switch("1");
         }
         return Ok(());
@@ -129,16 +147,22 @@ fn competing_edits_and_export_revision() -> Result<()> {
     }
     assert_eq!(book.load_page(second)?.document.objects().len(), 3);
     open(&file);
+    // This peer finishes *before* a new job pins its read revision. A job
+    // using the old active page and new sibling would never have existed.
+    write_in_peer("both", &file);
+    assert_eq!(export_counts(), None, "accepted an export mixing revisions");
+    open(&file);
+    assert_eq!(export_counts(), Some((2, 5)));
     draw(150.);
     write_in_peer("active", &file);
     assert!(!canvas_app::canvas_save());
-    assert_eq!(book.load_page(first)?.document.objects().len(), 3);
+    assert_eq!(book.load_page(first)?.document.objects().len(), 4);
     let verify_copy = |name| -> Result<()> {
         let copy = dir.0.join(name);
         recover(&copy);
         let saved = Notebook::open(copy)?;
-        assert_eq!(saved.load_page(first)?.document.objects().len(), 2);
-        assert_eq!(saved.load_page(second)?.document.objects().len(), 3);
+        assert_eq!(saved.load_page(first)?.document.objects().len(), 3);
+        assert_eq!(saved.load_page(second)?.document.objects().len(), 5);
         Ok(())
     };
     verify_copy("recovered.canvas")?;

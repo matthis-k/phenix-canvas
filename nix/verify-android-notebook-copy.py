@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+STAGING = "no_backup/notebook-copies"
+
 
 def adb(*args):
     return subprocess.check_output(["adb", *args])
@@ -88,12 +90,32 @@ def stop_background_editor(package, pid):
     raise RuntimeError(f"Could not stop the background editor {pid}")
 
 
+def check_staging(package):
+    control("filename field", lambda n: n.get("class") == "android.widget.EditText")
+    staged = adb("shell", "run-as", package, "ls", STAGING).decode().splitlines()
+    assert len(staged) == 1 and staged[0].endswith(".canvas"), f"Unexpected staged files: {staged}"
+
+
+def cancel_copy(package):
+    check_staging(package)
+    # Back can first hide the soft keyboard. Never send the next Back to Canvas.
+    for _ in range(3):
+        if not any(n.get("package", "").endswith(".documentsui") for n in picker_tree().iter("node")):
+            break
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(0.5)
+    for _ in range(20):
+        if not adb("shell", "run-as", package, "ls", STAGING).strip():
+            assert b"Canvas notebook copy verified" not in adb("logcat", "-d")
+            print("Picker canceled, staged copy removed without acknowledging a save")
+            return
+        time.sleep(0.5)
+    raise RuntimeError("Canceling the picker left an unfinished export")
+
+
 def verify(package, notebook, page_size, editor_pid):
     name = f"canvas-qa-{page_size}.canvas"
-    control("filename field", lambda n: n.get("class") == "android.widget.EditText")
-    staging = "no_backup/notebook-copies"
-    staged = adb("shell", "run-as", package, "ls", staging).decode().splitlines()
-    assert len(staged) == 1 and staged[0].endswith(".canvas"), f"Unexpected staged files: {staged}"
+    check_staging(package)
     problem = "no matching file in Downloads"
     with tempfile.TemporaryDirectory() as tmp:
         source, copy = (Path(tmp) / s for s in ("source.canvas", "copy.canvas"))
@@ -114,7 +136,7 @@ def verify(package, notebook, page_size, editor_pid):
             if len(paths) == 1:
                 copy.write_bytes(adb("exec-out", "cat", paths[0]))
                 problem = f"{paths[0]} contains {copy.stat().st_size} bytes"
-                if copy.stat().st_size and not adb("shell", "run-as", package, "ls", staging).strip():
+                if copy.stat().st_size and not adb("shell", "run-as", package, "ls", STAGING).strip():
                     try:
                         actual = rows(copy)
                     except (sqlite3.DatabaseError, AssertionError) as error:
@@ -135,4 +157,7 @@ def verify(package, notebook, page_size, editor_pid):
 
 
 if __name__ == "__main__":
-    verify(*sys.argv[1:])
+    if sys.argv[1] == "--cancel":
+        cancel_copy(sys.argv[2])
+    else:
+        verify(*sys.argv[1:])
