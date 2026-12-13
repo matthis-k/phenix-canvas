@@ -49,7 +49,7 @@ Item {
         {id:"phenix.media.raster",label:qsTr("Image")},
         {id:"phenix.media.playback-frame",label:qsTr("Media"),kinds:{
             audio:qsTr("Audio"),video:qsTr("Video"),youtube:qsTr("YouTube"),web_image:qsTr("Web image / GIF")}}
-    ]
+    ].map(descriptor=>Object.assign({notebookTab:"media"},descriptor))
     readonly property var actions: [
         {id: "placePdfFrame", order:20, shortLabel:qsTr("PDF"), label: qsTr("Place PDF frame…"),
          contextLabel:qsTr("Insert PDF…")},
@@ -80,7 +80,7 @@ Item {
     }
     function clipboardChoices(snapshot) {
         if (snapshot.hasImage) return {choices:[{label:qsTr("Paste image"),
-            input:{pasteImage:true,image:snapshot.image,imageUri:snapshot.imageUri}}]}
+            input:{pasteImage:true,imageKey:snapshot.imageKey,imageUri:snapshot.imageUri}}]}
         const link = snapshot.hasUrls ? snapshot.url.toString() : snapshot.text.trim()
         const kind = runtime.clipboardLinkKind(link)
         if (!kind) return null
@@ -89,7 +89,7 @@ Item {
     }
     function invokeClipboard(input, point) {
         const scene=services.mapToItem(null,point.x,point.y)
-        if (input.pasteImage) return {ok:runtime.pasteClipboardImageAt(scene,input.image,input.imageUri)}
+        if (input.pasteImage) return {ok:runtime.pasteClipboardImageAt(scene,input.imageKey,input.imageUri)}
         return {ok:runtime.pasteMediaLinkAt(scene,input.link)}
     }
 

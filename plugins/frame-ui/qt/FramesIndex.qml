@@ -11,13 +11,17 @@ ColumnLayout {
     required property var chrome
     required property var closePanel
     required property rect captureArea
+    property bool mediaOnly:false
     property var placements:[]
     property var editRow:null
     property string editError:""
-    readonly property bool savedTab:tabs.currentIndex===1
+    readonly property bool savedTab:!mediaOnly&&tabs.currentIndex===1
+    readonly property var creationActions:mediaOnly
+        ? host.actions.filter(a=>a.notebookTab==="media") : host.actions
     readonly property var kinds: {
         const out=Object.create(null)
-        for(const descriptor of host.indexTypes) out[descriptor.id]=descriptor
+        for(const descriptor of host.indexTypes)
+            if(!mediaOnly||descriptor.notebookTab==="media")out[descriptor.id]=descriptor
         return out
     }
     readonly property var entries: savedTab ? services.savedDestinations : placements
@@ -74,12 +78,13 @@ ColumnLayout {
     }
     RowLayout{
         Layout.fillWidth:true
-        Label{text:qsTr("Frames");font.pixelSize:23;Layout.fillWidth:true}
+        Label{text:index.mediaOnly?qsTr("Media frames"):qsTr("Frames");font.pixelSize:23;Layout.fillWidth:true}
         FrameUi.VectorAction {symbol: "close"; iconColor: index.chrome.text;Accessible.name:qsTr("Close frames");onClicked:index.closePanel()}
     }
     TabBar{
         id:tabs
         objectName:"framesIndexTabs"
+        visible:!index.mediaOnly
         Layout.fillWidth:true
         TabButton{text:qsTr("On this page");objectName:"framePlacementsTab"}
         TabButton{text:qsTr("Saved views");objectName:"frameViewsTab"}
@@ -91,7 +96,7 @@ ColumnLayout {
             id:picker
             objectName:"frameTypePicker"
             Layout.fillWidth:true
-            model:index.host.actions.map(a=>Object.assign({},a,{choiceName:a.shortLabel||a.label}))
+            model:index.creationActions.map(a=>Object.assign({},a,{choiceName:a.shortLabel||a.label}))
             textRole:"choiceName"
             currentIndex:0
             Accessible.name:qsTr("Frame type to create")
@@ -99,10 +104,10 @@ ColumnLayout {
         Button {
             objectName:"addIndexedFrame"
             highlighted:true
-            text:index.host.actions[picker.currentIndex]?.buttonLabel||qsTr("Add")
+            text:index.creationActions[picker.currentIndex]?.buttonLabel||qsTr("Add")
             enabled:picker.currentIndex>=0
             onClicked:{
-                const action=index.host.actions[picker.currentIndex]
+                const action=index.creationActions[picker.currentIndex]
                 if(action)index.startCreation(action.slot,action.id)
             }
         }

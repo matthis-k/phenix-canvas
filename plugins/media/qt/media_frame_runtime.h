@@ -40,7 +40,7 @@ public:
     Q_INVOKABLE void stopYouTubeInline(const QString &id);
     Q_INVOKABLE bool requestYouTubePreview(const QString &id,bool allowNetwork=false);
     Q_INVOKABLE bool pasteMediaLinkAt(const QPointF &scenePosition, const QString &link);
-    Q_INVOKABLE bool pasteClipboardImageAt(const QPointF &scenePosition,const QVariant &image,const QUrl &uri);
+    Q_INVOKABLE bool pasteClipboardImageAt(const QPointF &scenePosition,const QString &imageKey,const QUrl &uri);
     Q_INVOKABLE bool placeImageFile(const QUrl &url,const QVariant &position={});
     Q_INVOKABLE QString clipboardLinkKind(const QString &link) const;
     bool pdfTextSupported()const;

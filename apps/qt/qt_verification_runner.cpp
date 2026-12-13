@@ -1540,8 +1540,12 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!check(openings==beforeKey+1&&shown()&&offered.value(0).toMap().value("tool")==select&&
                   focusedAction("Properties"),
                   "Shift+F10 opens and focuses the explicit selection menu without a pointer hit"))return 8;
-        key(Qt::Key_Escape);
+        if(!QMetaObject::invokeMethod(bubble,"close"))return 8;
+        pause(280);
+        if(!check(!shown()&&canvas->isEnabled(),"the keyboard popup is closed before the finger fixture"))return 8;
         if(!canvas->open(QUrl::fromLocalFile(scratch.filePath("mixed-touch.canvas"))))return 8;
+        window->requestActivate();
+        canvas->forceActiveFocus();
         canvas->setTool(select);
         const auto pointMap=[](qreal x,qreal y){return QVariantMap{{"x",x},{"y",y}};};
         const auto camera=canvas_detail::viewTransform(canvas->extensionView());

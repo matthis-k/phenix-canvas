@@ -81,6 +81,7 @@ Item {
             if(!result.ok)chrome.notice(result.error)
         }
     }
+    function releaseClipboardSnapshot() { ClipboardSnapshot.clearImage() }
     function clipboardSections() {
         const snapshot = ClipboardSnapshot.read()
         if (!snapshot.text && !snapshot.hasUrls && !snapshot.hasImage) return []

@@ -6,6 +6,7 @@
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
+#include <utility>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
 #endif
@@ -16,6 +17,11 @@ class ClipboardSnapshot final : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
+    struct ImageSnapshot { QImage image; quint64 generation=0; };
+    static ImageSnapshot &imageSnapshot() {
+        static thread_local ImageSnapshot snapshot;
+        return snapshot;
+    }
 #ifdef Q_OS_ANDROID
     static QUrl androidImageUri() {
         const auto context = QNativeInterface::QAndroidApplication::context();
@@ -45,6 +51,12 @@ class ClipboardSnapshot final : public QObject {
 #endif
 public:
     using QObject::QObject;
+    static QImage takeImage(const QString &key) {
+        auto &snapshot=imageSnapshot();
+        if (key.isEmpty() || key!=QString::number(snapshot.generation)) return {};
+        return std::exchange(snapshot.image,{});
+    }
+    Q_INVOKABLE void clearImage() const { imageSnapshot().image={}; }
     Q_INVOKABLE QVariantMap read() const {
         constexpr qsizetype maxUnits = 256 * 1024;
         const auto *clipboard = QGuiApplication::clipboard();
@@ -54,6 +66,11 @@ public:
         constexpr qsizetype maxImageBytes = 64 * 1024 * 1024;
         const auto image = data && data->hasImage() ? clipboard->image() : QImage{};
         const bool hasImage = !image.isNull() && image.sizeInBytes() <= maxImageBytes;
+        auto &snapshot=imageSnapshot();
+        ++snapshot.generation;
+        // Context rows cross C++ and QML model boundaries. Keep pixels on
+        // the GUI thread; only the token crosses those boundaries.
+        snapshot.image=hasImage ? image : QImage{};
         QUrl imageUri;
 #ifdef Q_OS_ANDROID
         if (!hasImage) imageUri = androidImageUri();
@@ -62,7 +79,7 @@ public:
                 {QStringLiteral("url"), urls.size() == 1 ? urls.front() : QUrl{}},
                 {QStringLiteral("hasUrls"), !urls.isEmpty()},
                 {QStringLiteral("hasImage"), hasImage || !imageUri.isEmpty()},
-                {QStringLiteral("image"), hasImage ? QVariant::fromValue(image) : QVariant{}},
+                {QStringLiteral("imageKey"), hasImage ? QString::number(snapshot.generation) : QString{}},
                 {QStringLiteral("imageUri"), imageUri}};
     }
 };

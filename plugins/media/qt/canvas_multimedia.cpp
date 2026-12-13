@@ -1,3 +1,4 @@
+#include "clipboard_snapshot.h"
 #include "media_frame_runtime.h"
 
 #include <QDesktopServices>
@@ -299,7 +300,7 @@ bool MediaFrameRuntime::placeImageFile(const QUrl &url,const QVariant &position)
     return m_surface->importFileAt(QStringLiteral("phenix.media.import"),url,anchor);
 }
 
-bool MediaFrameRuntime::pasteClipboardImageAt(const QPointF &scenePosition,const QVariant &snapshot,const QUrl &uri)
+bool MediaFrameRuntime::pasteClipboardImageAt(const QPointF &scenePosition,const QString &imageKey,const QUrl &uri)
 {
     if (busy()) return false;
     const auto local = m_surface->mapFromScene(scenePosition);
@@ -307,7 +308,7 @@ bool MediaFrameRuntime::pasteClipboardImageAt(const QPointF &scenePosition,const
     const auto importer = QStringLiteral("phenix.media.import");
     if (uri.scheme() == QStringLiteral("content") && uri.isValid() && !uri.authority().isEmpty())
         return m_surface->importFileAt(importer,uri,local);
-    const auto image = snapshot.value<QImage>();
+    const auto image = ClipboardSnapshot::takeImage(imageKey);
     if (image.isNull() || image.sizeInBytes() > 64 * 1024 * 1024)
         return fail(tr("The clipboard image is empty or too large."));
     QTemporaryDir scratch;

@@ -1701,7 +1701,9 @@ ApplicationWindow {
         objectName:"framesIndexPanel"
         desiredWidth:360
         property rect originalArea
-        function begin(){
+        property bool mediaOnly:false
+        function begin(media=false){
+            mediaOnly=media
             originalArea=root.visibleViewArea()
             open()
         }
@@ -1710,6 +1712,7 @@ ApplicationWindow {
             host:framePresenters
             chrome:framePresenters.chrome
             captureArea:framesIndexPanel.originalArea
+            mediaOnly:framesIndexPanel.mediaOnly
             closePanel:()=>framesIndexPanel.close()
         }
     }
@@ -3221,6 +3224,13 @@ ApplicationWindow {
                             onClicked:{fileMenu.close();framePresenters.invokeAction(modelData.slot,modelData.id)}
                         }
                     }
+                    UtilityRow {
+                        objectName:"manageNotebookMedia"
+                        visible:fileMenu.notebookMedia
+                        text:qsTr("Manage media…")
+                        disclosure:true
+                        onClicked:framesIndexPanel.begin(true)
+                    }
                     UtilitySection{text:"APPEARANCE";visible:fileMenu.notebookMore}
                     UtilityRow{objectName:"paperSettingsButton";visible:fileMenu.notebookMore;text:"Canvas paper";disclosure:true;onClicked:{
                         fileMenu.close()
@@ -4321,6 +4331,7 @@ ApplicationWindow {
             else if (y+row.height>viewport.contentY+viewport.height)
                 viewport.contentY=Math.min(maxY,y+row.height-viewport.height)
         }
+        onClosed:Qt.callLater(()=>{if(!opened)framePresenters.releaseClipboardSnapshot()})
         onOpened: {
             contextScroll.contentItem.contentY=0
             Qt.callLater(()=>{if(opened)focusAction(null,1)})
