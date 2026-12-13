@@ -4331,12 +4331,15 @@ ApplicationWindow {
             else if (y+row.height>viewport.contentY+viewport.height)
                 viewport.contentY=Math.min(maxY,y+row.height-viewport.height)
         }
-        onClosed:Qt.callLater(()=>{if(!opened)framePresenters.releaseClipboardSnapshot()})
         onOpened: {
             contextScroll.contentItem.contentY=0
             Qt.callLater(()=>{if(opened)focusAction(null,1)})
         }
-        onClosed:{sections=[];if(!objectInspector.visible)canvas.forceActiveFocus()}
+        onClosed:{
+            sections=[]
+            if(!objectInspector.visible)canvas.forceActiveFocus()
+            Qt.callLater(()=>{if(!visible)framePresenters.releaseClipboardSnapshot()})
+        }
         background:Item {
             Shape {
                 x:Math.max(15,Math.min(contextBubble.width-31,contextBubble.at.x-contextBubble.x-8))
