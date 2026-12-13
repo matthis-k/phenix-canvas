@@ -3,13 +3,26 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import "../../frame-ui/qt" as FrameUi
 
 Item {
     id: media
     required property var services
     required property var chrome
     MediaFrameRuntime { id: runtime; objectName: "mediaFrameRuntime"; surface: media.services }
-    readonly property bool dialogVisible: pdfFile.visible || multimediaFile.visible
+    readonly property bool dialogVisible: imageFile.visible || pdfFile.visible || multimediaFile.visible
+    property var placement: null
+    function filePlacement(area, point) {
+        const scope=point ? services.contextPlacement(point,false) : null
+        return {area:area||chrome.viewArea,point:point||null,scope:scope}
+    }
+    function placementIsCurrent() {
+        if (!placement?.scope) return true
+        const current=services.contextPlacement(placement.point,true)
+        if (current.context === placement.scope.context && current.layer === placement.scope.layer) return true
+        chrome.notice(qsTr("The insertion location changed. Hold again to choose a new location."))
+        return false
+    }
 
     function colors() {
         return {
@@ -38,17 +51,24 @@ Item {
             audio:qsTr("Audio"),video:qsTr("Video"),youtube:qsTr("YouTube"),web_image:qsTr("Web image / GIF")}}
     ]
     readonly property var actions: [
-        {id: "placePdfFrame", order:20, shortLabel:qsTr("PDF"), label: qsTr("Place PDF frame…")},
-        {id: "placeMultimediaFrame", order:30, shortLabel:qsTr("Audio / video"), label: qsTr("Place audio or video…")},
+        {id: "placePdfFrame", order:20, shortLabel:qsTr("PDF"), label: qsTr("Place PDF frame…"),
+         contextLabel:qsTr("Insert PDF…")},
+        {id: "placeMultimediaFrame", order:30, shortLabel:qsTr("Audio / video"), label: qsTr("Place audio or video…"),
+         contextLabel:qsTr("Insert audio or video…")},
         {id: "openWebFramePanel", order:40, shortLabel:qsTr("Web media"), label: qsTr("Place from web…")},
-        {id:"placeImageFrame",order:10,shortLabel:qsTr("Image"),label:qsTr("Image…")}
-    ]
-    function invokeAction(id) {
-        if (id === "placePdfFrame") pdfFile.open()
-        else if (id === "placeMultimediaFrame") multimediaFile.open()
-        else if (id === "openWebFramePanel") chrome.showPanel(webForm)
-        else if (id === "placeImageFrame") return chrome.openTool("phenix.media.import")
-        else return false
+        {id:"placeImageFrame",order:10,shortLabel:qsTr("Image"),label:qsTr("Image…"),
+         contextLabel:qsTr("Insert image…")}
+    ].map(action=>Object.assign({notebookTab:"media"},action))
+    function invokeAction(id, area, point) {
+        if (id === "openWebFramePanel") {
+            chrome.showPanel(webForm)
+            return true
+        }
+        const picker=id==="placeImageFrame" ? imageFile : id==="placePdfFrame" ? pdfFile :
+            id==="placeMultimediaFrame" ? multimediaFile : null
+        if (!picker) return false
+        placement=filePlacement(area,point)
+        picker.open()
         return true
     }
     function destinationLabel(entry) {
@@ -59,6 +79,8 @@ Item {
         return provider === "canvas.pdf" && schema === 1 && (checkOnly || runtime.resolveDestination(target,area))
     }
     function clipboardChoices(snapshot) {
+        if (snapshot.hasImage) return {choices:[{label:qsTr("Paste image"),
+            input:{pasteImage:true,image:snapshot.image,imageUri:snapshot.imageUri}}]}
         const link = snapshot.hasUrls ? snapshot.url.toString() : snapshot.text.trim()
         const kind = runtime.clipboardLinkKind(link)
         if (!kind) return null
@@ -66,16 +88,27 @@ Item {
             input:{link:link}}]}
     }
     function invokeClipboard(input, point) {
-        return {ok:runtime.pasteMediaLinkAt(services.mapToItem(null,point.x,point.y),input.link)}
+        const scene=services.mapToItem(null,point.x,point.y)
+        if (input.pasteImage) return {ok:runtime.pasteClipboardImageAt(scene,input.image,input.imageUri)}
+        return {ok:runtime.pasteMediaLinkAt(scene,input.link)}
     }
 
+    FileDialog {
+        id: imageFile
+        objectName: "imageFrameFileDialog"
+        title: qsTr("Insert image")
+        fileMode: FileDialog.OpenFile
+        nameFilters: media.services.imageImportFilters()
+        onAccepted: if (media.placementIsCurrent()) runtime.placeImageFile(selectedFile,media.placement.point)
+    }
     FileDialog {
         id: pdfFile
         objectName: "pdfFrameFileDialog"
         title: qsTr("Place a PDF frame")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("PDF files (*.pdf)")]
-        onAccepted: runtime.insertPdfFrame(selectedFile, media.chrome.viewArea)
+        onAccepted: if (media.placementIsCurrent())
+            runtime.insertPdfFrame(selectedFile,media.placement.area,media.placement.point)
     }
     FileDialog {
         id: multimediaFile
@@ -83,7 +116,8 @@ Item {
         title: qsTr("Place audio or video")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("Media files (*.mp3 *.m4a *.aac *.flac *.wav *.ogg *.opus *.webm *.mp4 *.mkv *.mov *.mpg *.mpeg *.ogv)")]
-        onAccepted: runtime.addMultimediaFile(selectedFile, "", media.chrome.viewArea)
+        onAccepted: if (media.placementIsCurrent())
+            runtime.addMultimediaFile(selectedFile,"",media.placement.area,media.placement.point)
     }
     Component {
         id: webForm
@@ -93,8 +127,8 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: qsTr("Place from web"); font.pixelSize: 23; Layout.fillWidth: true }
-                ToolButton {
-                    text: "×"; Accessible.name: qsTr("Close")
+                FrameUi.VectorAction {
+                    symbol: "close"; iconColor: media.chrome.text; Accessible.name: qsTr("Close")
                     onClicked: media.chrome.hidePanel()
                 }
             }

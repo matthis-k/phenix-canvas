@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../frame-ui/qt" as FrameUi
 
 ColumnLayout {
     id:index
@@ -74,7 +75,7 @@ ColumnLayout {
     RowLayout{
         Layout.fillWidth:true
         Label{text:qsTr("Frames");font.pixelSize:23;Layout.fillWidth:true}
-        ToolButton{text:"×";Accessible.name:qsTr("Close frames");onClicked:index.closePanel()}
+        FrameUi.VectorAction {symbol: "close"; iconColor: index.chrome.text;Accessible.name:qsTr("Close frames");onClicked:index.closePanel()}
     }
     TabBar{
         id:tabs
@@ -184,15 +185,15 @@ ColumnLayout {
                     }else index.services.revealPlacement(row.context,row.id,index.chrome.viewArea)
                 }
             }
-            ToolButton{
+            FrameUi.VectorAction {
                 objectName:"renameIndexFrame-"+entry.modelData.id
-                text:"✎";Accessible.name:qsTr("Rename %1").arg(index.displayName(entry.modelData))
+                symbol: "rename"; iconColor: index.chrome.text;Accessible.name:qsTr("Rename %1").arg(index.displayName(entry.modelData))
                 enabled:index.savedTab||entry.modelData.editable
                 onClicked:index.startRename(entry.modelData)
             }
-            ToolButton{
+            FrameUi.VectorAction {
                 objectName:"duplicateIndexFrame-"+entry.modelData.id
-                text:"⧉";Accessible.name:qsTr("Duplicate %1").arg(index.displayName(entry.modelData))
+                symbol: "duplicate"; iconColor: index.chrome.text;Accessible.name:qsTr("Duplicate %1").arg(index.displayName(entry.modelData))
                 enabled:index.savedTab||(entry.modelData.editable&&!entry.modelData.attached)
                 onClicked:index.duplicate(entry.modelData)
             }
@@ -210,7 +211,7 @@ ColumnLayout {
             onAccepted:index.saveName()
         }
         Button{objectName:"saveIndexedFrameName";text:qsTr("Save");onClicked:index.saveName()}
-        ToolButton{text:"×";Accessible.name:qsTr("Cancel rename");onClicked:{index.editRow=null;index.editError=""}}
+        FrameUi.VectorAction {symbol: "close"; iconColor: index.chrome.text;Accessible.name:qsTr("Cancel rename");onClicked:{index.editRow=null;index.editError=""}}
     }
     Label{
         visible:!!index.editError

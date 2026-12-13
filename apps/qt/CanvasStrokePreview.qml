@@ -56,10 +56,13 @@ Item {
         rotation:previewTrack.vertical?-90:0
         visible:hasFrame
     }
-    Text {
+    CanvasToolIcon {
+        theme:services
         anchors.right:parent.right;anchors.top:parent.top
         visible:previewTrack.showFitMarker && previewTrack.fitted
-        text:"↕";font.pixelSize:10;color:services.uiOnSurfaceVariant
+        width:12;height:12
+        ink:services.uiOnSurfaceVariant
+        svg:"M 12 4 V 20 M 8 8 L 12 4 L 16 8 M 8 16 L 12 20 L 16 16"
     }
     Rectangle {
         anchors.centerIn:parent

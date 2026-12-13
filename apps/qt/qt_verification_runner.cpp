@@ -853,6 +853,23 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 if(item.toObject().value("object").toInt()>0)objects.append(item);
             return objects;
         };
+        auto *touch=new QPointingDevice("Clipboard test touch",9162,QInputDevice::DeviceType::TouchScreen,
+            QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position,1,0,
+            QString(),QPointingDeviceUniqueId(),QCoreApplication::instance());
+        QWindowSystemInterface::registerInputDevice(touch);
+        const auto holdTouch=[&]{
+            for(const auto state:{QEventPoint::State::Pressed,QEventPoint::State::Released}){
+                const auto scene=canvas->mapToScene(pasteAt);
+                QWindowSystemInterface::TouchPoint contact;
+                contact.id=1;contact.state=state;
+                contact.area={QPointF(window->mapToGlobal(scene.toPoint()))-QPointF(5,5),QSizeF(10,10)};
+                contact.normalPosition={scene.x()/window->width(),scene.y()/window->height()};
+                contact.pressure=state==QEventPoint::State::Pressed?1.:0.;
+                QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+                    window,stamp+=740,touch,{contact});
+                pause(state==QEventPoint::State::Pressed?700:130);
+            }
+        };
         const QString asDiagram="Paste as diagram",asText="Paste as text";
         const QString original="\x60\x60\x60mermaid\nflowchart LR\nA[Sketch] --> B[Review]\n\x60\x60\x60";
         auto *clipboard=QGuiApplication::clipboard();
@@ -894,6 +911,31 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!check(findChoice(asDiagram)&&findChoice(asText),"a copied .mmd file offers both choices"))return 8;
         if(!choose(asDiagram)||!check(sceneGroups().size()==1,"copied file imports as native Mermaid frame"))return 8;
         canvas->undo();pause(120);
+        clipboard->clear();
+        holdTouch();
+        if(!check(findChoice("Insert image…")&&findChoice("Insert PDF…")&&
+                  findChoice("Insert audio or video…")&&findChoice("Insert Mermaid diagram")&&
+                  !findChoice("Paste image"),
+                  "a blank finger hold exposes plugin insert actions without a clipboard"))return 8;
+        if(!shot("Context - blank canvas insert"))return 8;
+        auto *insertBubble=window->findChild<QObject*>("canvasContextBubble");
+        if(!insertBubble||!QMetaObject::invokeMethod(insertBubble,"close"))return 8;
+        pause(160);
+        QImage screenshot(64,48,QImage::Format_ARGB32_Premultiplied);
+        screenshot.fill(Qt::cyan);
+        clipboard->setImage(screenshot);
+        holdTouch();
+        if(!check(findChoice("Paste image")&&!findChoice(asText)&&!findChoice(asDiagram),
+                  "image-only clipboard offers paste image through a finger hold"))return 8;
+        clipboard->setText("changed after opening");
+        const QString raster="phenix.media.raster";
+        if(!choose("Paste image")||!check(canvas->frameRows(raster).size()==1,
+                  "image snapshot inserts one raster frame using normal image import")) {
+            std::fprintf(stderr,"Image paste error: %s\n",qPrintable(canvas->error()));
+            return 8;
+        }
+        canvas->undo();canvas->setTool(pen);pause(120);
+        if(!check(canvas->frameRows(raster).isEmpty(),"undo removes one pasted raster frame"))return 8;
         const QString wireType="phenix.wireframe.screen";
         const QString asWireframe="Paste as wireframe", asFigma="Paste Figma wireframe";
         const QString wireSource=R"({"format":"phenix.canvas.wireframe-handoff","version":1,"screen":{"title":"Pasted specimen","width":380,"height":450,"root":{"kind":"column","children":[{"kind":"button","label":"Apply","style":{"radius":12,"fill":[42,90,120]}}]}}})";
@@ -923,21 +965,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
             "Figma JSON pastes as an editable wireframe"))return 8;
         canvas->undo();pause(120);
         clipboard->setText("https://example.invalid/preview.gif");
-        auto *touch=new QPointingDevice("Clipboard test touch",9162,QInputDevice::DeviceType::TouchScreen,
-            QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position,1,0,
-            QString(),QPointingDeviceUniqueId(),QCoreApplication::instance());
-        QWindowSystemInterface::registerInputDevice(touch);
-        for(const auto state:{QEventPoint::State::Pressed,QEventPoint::State::Released}){
-            const auto scene=canvas->mapToScene(pasteAt);
-            QWindowSystemInterface::TouchPoint contact;
-            contact.id=1;contact.state=state;
-            contact.area={QPointF(window->mapToGlobal(scene.toPoint()))-QPointF(5,5),QSizeF(10,10)};
-            contact.normalPosition={scene.x()/window->width(),scene.y()/window->height()};
-            contact.pressure=state==QEventPoint::State::Pressed?1.:0.;
-            QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
-                window,stamp+=740,touch,{contact});
-            pause(state==QEventPoint::State::Pressed?700:130);
-        }
+        holdTouch();
         if(!check(findChoice("Paste as web image")&&findChoice(asText)&&!findChoice(asDiagram),
             "finger hold recognizes direct GIF links without probing a server"))return 8;
         if(!choose("Paste as web image"))return 8;
@@ -1512,6 +1540,55 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!check(openings==beforeKey+1&&shown()&&offered.value(0).toMap().value("tool")==select&&
                   focusedAction("Properties"),
                   "Shift+F10 opens and focuses the explicit selection menu without a pointer hit"))return 8;
+        key(Qt::Key_Escape);
+        if(!canvas->open(QUrl::fromLocalFile(scratch.filePath("mixed-touch.canvas"))))return 8;
+        canvas->setTool(select);
+        const auto pointMap=[](qreal x,qreal y){return QVariantMap{{"x",x},{"y",y}};};
+        const auto camera=canvas_detail::viewTransform(canvas->extensionView());
+        const auto textScreen=camera.map(QPointF(550,285));
+        if(!canvas->setParameter(select,"scope","artwork")||
+           !canvas->setParameter(select,"selection_frame","axis")||
+           !canvas->action("phenix.diagram.edit",QVariantMap{{"start",pointMap(340,260)},{"end",pointMap(480,360)}})||
+           !canvas->action("phenix.text.edit",QVariantMap{{"action","paste"},{"screen",pointMap(textScreen.x(),textScreen.y())},{"text","A typed note"}})||
+           !canvas->action(select,QVariantMap{{"context","all"}})||
+           !canvas->action(select,QVariantMap{{"context","copy"}}))return 8;
+        const auto mixedBefore=scene();
+        auto *finger=new QPointingDevice("Mixed context finger",9171,QInputDevice::DeviceType::TouchScreen,
+            QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position,1,0,
+            QString(),QPointingDeviceUniqueId(),QCoreApplication::instance());
+        QWindowSystemInterface::registerInputDevice(finger);
+        const auto local=camera.map(QPointF(340,300))-QPointF(20,0);
+        const auto expected=canvas_detail::object(canvas_context_menu(select.toUtf8().constData(),local.x(),local.y(),true));
+        const auto hit=canvas->mapToScene(local);
+        const int beforeTouch=openings;
+        for(const auto state:{QEventPoint::State::Pressed,QEventPoint::State::Released}){
+            QWindowSystemInterface::TouchPoint contact;
+            contact.id=1;contact.state=state;
+            contact.area={QPointF(window->mapToGlobal(hit.toPoint()))-QPointF(5,5),QSizeF(10,10)};
+            contact.normalPosition={hit.x()/window->width(),hit.y()/window->height()};
+            contact.pressure=state==QEventPoint::State::Pressed?1.:0.;
+            QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+                window,stamp+=740,finger,{contact});
+            pause(state==QEventPoint::State::Pressed?700:130);
+        }
+        QVariantMap actions;
+        for(const auto &section:offered){
+            if(section.toMap().value("tool")!=select)continue;
+            for(const auto &choice:section.toMap().value("menu").toMap().value("choices").toList()){
+                const auto row=choice.toMap();
+                actions[row.value("label").toString()]=row.value("input");
+            }
+        }
+        const auto targets=actions.value("Copy").toMap().value("ids").toList();
+        if(!check(openings==beforeTouch+1&&shown()&&targets.size()==2&&
+                  actions.value("Cut").toMap().value("ids").toList()==targets&&
+                  actions.value("Delete").toMap().value("ids").toList()==targets&&
+                  actions.contains("Paste here")&&scene()==mixedBefore,
+                  "finger hold at the edge offers actions for the entire mixed selection without editing it")){
+            qWarning()<<"Mixed touch menu"<<local<<expected<<QJsonDocument::fromVariant(offered).toJson(QJsonDocument::Compact)
+                      <<(openings-beforeTouch)<<shown()<<(scene()==mixedBefore);
+            return 8;
+        }
         return 0;
     }
     if(args.contains("--shape-accept-test")){
@@ -2283,7 +2360,9 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     if(!choose("Edit inside"))return 8;
                     const auto id=rows().first().toMap().value("id").toString();
                     auto key=[&](const char *prefix){return QByteArray(prefix)+id.toUtf8();};
-                    if(!enter()||!click(key("renameIndexFrame-")))return 8;
+                    if(!enter()||!check(visible(key("glyph-renameIndexFrame-"))&&visible(key("glyph-duplicateIndexFrame-")),
+                        "frame actions render bundled vector glyphs instead of font symbols")||
+                       !click(key("renameIndexFrame-")))return 8;
                     auto *name=findUi("indexedFrameRenameField");
                     if(!name||!name->setProperty("text","Rising")||!click("saveIndexedFrameName"))return 8;
                     if(!check(rows().first().toMap().value("name").toString()=="Rising"&&
@@ -2523,8 +2602,10 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         const auto from=target->mapToScene({target->width()/2.,target->height()*startFraction});
                         if(from.x()<0)return false;
                         const auto committed=window->property("sidebarExtent").toDouble();
-                        const auto *panel=qobject_cast<QQuickItem*>(
-                            findUi(visible("colorsSidebar")?"colorsSidebar":"toolSettingsPanel"));
+                        // Utility panels keep their old commit-only behavior;
+                        // tool columns preview the complete matching layout.
+                        const auto *panel=qobject_cast<QQuickItem*>(findUi("colorsSidebar"));
+                        if(panel&&!panel->isVisible())panel=nullptr;
                         const auto panelWidth=panel?panel->width():0.;
                         const auto panelVisible=panel&&panel->isVisible();
                         bool stable=true;
@@ -2627,6 +2708,32 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               state(true,true,false)&&canvas->tool()=="phenix.ink.pen"&&
                               click("dockTool-phenix.ink.pen")&&click("dockTool-phenix.ink.pen")&&state(true,false,false),
                               "tapping the divider steps through Quick and Full without changing the brush"))return 8;
+                    // A single held drag crosses both thresholds in both
+                    // directions. Each layout appears immediately while its
+                    // actual controls retain their declared width.
+                    const auto dragOrigin=point("sidebarWidthGrip");
+                    if(dragOrigin.x()<0)return 8;
+                    const auto tool=canvas->tool();
+                    auto duringDrag=[&](qreal span,bool showQuick,bool showFull){
+                        event(QEvent::MouseMove,dragOrigin+QPointF(span-family,0),Qt::NoButton,Qt::LeftButton);
+                        pause(30);
+                        auto *panel=findUi("dockSettingsContainer");
+                        const auto shown=window->property("displayedSidebarExtent").toDouble();
+                        return width()==family&&canvas->tool()==tool&&state(true,showQuick,showFull)&&
+                            shown==(showFull?full:showQuick?quick:family)&&
+                            (!showQuick&&!showFull||(panel&&std::abs(panel->property("width").toDouble()-(shown-family))<1.));
+                    };
+                    event(QEvent::MouseButtonPress,dragOrigin,Qt::LeftButton,Qt::LeftButton);
+                    if(!check(duringDrag(quick+2,true,false)&&
+                              duringDrag((quick+full)/2,true,false)&&
+                              duringDrag(full+2,false,true)&&
+                              duringDrag(full-2,true,false)&&
+                              duringDrag(quick-2,false,false),
+                              "held drag swaps visible tool settings in both directions without stretching them"))return 8;
+                    event(QEvent::MouseButtonRelease,dragOrigin,Qt::LeftButton,Qt::NoButton);
+                    settle();
+                    if(!check(state(true,false,false)&&width()==family,
+                              "releasing the preview back at the start leaves the original layout"))return 8;
                     const auto partialQuick=std::ceil((quick-family)*.62);
                     if(!check(drag("sidebarWidthGrip",partialQuick,145,family)&&state(true,false,false)&&width()==family,
                               "pause above midpoint still settles to the smaller fitting width")||
@@ -2651,7 +2758,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               window->property("activeColorHex")==previousInk,
                               "inline menu switches entire palettes without recoloring the brush or leaving settings"))return 8;
                     if(!check(drag("sidebarSettingsGrip",full-family+10,145,family,"qt-sidebar-snap-preview")&&state(true,false,false)&&width()==family,
-                              "Full stays at its original width until release; the preview marks the tool-picker stop")||
+                              "shrink previews the tool picker and settles at the same stop")||
                        !check(drag("sidebarWidthGrip",quick-family,145,quick)&&state(true,true,false)&&width()==quick,
                               "a crossed detent stays open without release velocity"))return 8;
                     if(!check(click("quick-color")&&visible("quickSettingsPopup")&&
@@ -3498,6 +3605,12 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               visible("shareNotebookButton")&&
                               previewSource("notebookThumbnail-3").startsWith("data:image/png")&&image("qt-notebook-sidebar"),
                               "notebook is attached with quick file actions and rendered page previews")||
+                       !check(click("notebookTransferTab")&&visible("notebookTabs")&&
+                              visible("exportFromNotebookTab")&&!visible("notebookPagePicker")&&image("qt-notebook-import-export")&&
+                              click("notebookMediaTab")&&visible("notebookTabs")&&visible("placeImageFrame")&&
+                              !visible("exportFromNotebookTab")&&image("qt-notebook-media")&&
+                              click("notebookPagesTab")&&visible("notebookPagePicker"),
+                              "notebook tabs retain their shell while switching pages, transfer, and media")||
                        !check(click("notebookPage-1")&&canvas->notebookPages().value("active").toString()=="1"&&
                               !visible("notebookSidebar")&&click("notebooksActionsButton"),
                               "the unified Notebook list switches pages directly")||

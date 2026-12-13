@@ -202,20 +202,22 @@ void MediaFrameRuntime::refreshMultimediaFrames()
     }
 }
 
-bool MediaFrameRuntime::addMultimediaFile(const QUrl &url, const QString &kind, const QRectF &area)
+bool MediaFrameRuntime::addMultimediaFile(const QUrl &url, const QString &kind, const QRectF &area, const QVariant &position)
 {
     if (busy() || m_multimediaImportPending)
         return fail(tr("Finish the current operation before adding media."));
     if (!kind.isEmpty() && kind != QStringLiteral("audio") && kind != QStringLiteral("video"))
         return fail(tr("Choose Audio or Video."));
-    const auto rect = placementRect(m_surface->extensionView(), area, kind, m_multimediaFrames.size());
+    const std::optional<QPointF> anchor = position.canConvert<QPointF>() ? std::optional<QPointF>(position.toPointF()) : std::nullopt;
+    const auto rect = placementRect(m_surface->extensionView(), area, kind, m_multimediaFrames.size(),anchor);
     if (rect.isEmpty()) return false;
-    const auto audioRect = kind.isEmpty() ? placementRect(m_surface->extensionView(), area, QStringLiteral("audio"), m_multimediaFrames.size()) : rect;
+    const auto audioRect = kind.isEmpty() ? placementRect(m_surface->extensionView(), area, QStringLiteral("audio"), m_multimediaFrames.size(),anchor) : rect;
     const auto context = pdfContextKey();
+    const auto layer=m_surface->contextPlacement({},true).value("layer");
     m_multimediaImportPending = true;
     m_pdfWorkers.setMaxThreadCount(2);
     QPointer<MediaFrameRuntime> self(this);
-    m_pdfWorkers.start([self, url, kind, rect, audioRect, context] {
+    m_pdfWorkers.start([self, url, kind, rect, audioRect, context,layer] {
         const auto stage = std::make_shared<QTemporaryDir>();
         const auto path = stage->filePath(QStringLiteral("source-media"));
         QString mime, error;
@@ -228,10 +230,11 @@ bool MediaFrameRuntime::addMultimediaFile(const QUrl &url, const QString &kind, 
         if (!self) return;
         const auto detectedKind = mime.section('/', 0, 0);
         const auto placement = detectedKind == QStringLiteral("audio") ? audioRect : rect;
-        QMetaObject::invokeMethod(self, [self, stage, context, path, title, mime, error, detectedKind, placement] {
+        QMetaObject::invokeMethod(self, [self, stage, context, path, title, mime, error, detectedKind, placement,layer] {
             if (!self) return;
             self->m_multimediaImportPending = false;
             if (self->pdfContextKey() != context || self->busy()) return;
+            if(self->m_surface->contextPlacement({},true).value("layer")!=layer)return;
             if (!error.isEmpty()) { self->fail(error); return; }
             const auto result = object(canvas_media_frame_create(path.toUtf8().constData(), payload(QVariantMap{
                 {"kind", detectedKind}, {"mime", mime}, {"rect", placement}, {"label", title}}).constData()));
@@ -286,6 +289,32 @@ QString MediaFrameRuntime::clipboardLinkKind(const QString &text) const
         })) return {};
     if (!youtubeId(text).isEmpty()) return QStringLiteral("youtube");
     return directRasterLink(httpsUrl(text)) ? QStringLiteral("web_image") : QString{};
+}
+
+bool MediaFrameRuntime::placeImageFile(const QUrl &url,const QVariant &position)
+{
+    if (busy()) return false;
+    std::optional<QPointF> anchor;
+    if (position.canConvert<QPointF>()) anchor=position.toPointF();
+    return m_surface->importFileAt(QStringLiteral("phenix.media.import"),url,anchor);
+}
+
+bool MediaFrameRuntime::pasteClipboardImageAt(const QPointF &scenePosition,const QVariant &snapshot,const QUrl &uri)
+{
+    if (busy()) return false;
+    const auto local = m_surface->mapFromScene(scenePosition);
+    if (!std::isfinite(local.x()) || !std::isfinite(local.y()) || !m_surface->contains(local)) return false;
+    const auto importer = QStringLiteral("phenix.media.import");
+    if (uri.scheme() == QStringLiteral("content") && uri.isValid() && !uri.authority().isEmpty())
+        return m_surface->importFileAt(importer,uri,local);
+    const auto image = snapshot.value<QImage>();
+    if (image.isNull() || image.sizeInBytes() > 64 * 1024 * 1024)
+        return fail(tr("The clipboard image is empty or too large."));
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) return fail(tr("Cannot create a workspace for the clipboard image."));
+    const auto path = scratch.filePath(QStringLiteral("clipboard.png"));
+    if (!image.save(path,"PNG")) return fail(tr("Cannot stage the clipboard image."));
+    return m_surface->importFileAt(importer,QUrl::fromLocalFile(path),local);
 }
 
 bool MediaFrameRuntime::pasteMediaLinkAt(const QPointF &scenePosition, const QString &text)

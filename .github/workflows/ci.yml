@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 env:
   # The private review branch builds and smokes APKs without publishing them.
-  CANVAS_PRIVATE_TABLET_BUILD: ${{ github.ref_name == 'integration/tablet-paper-palette-review' || github.head_ref == 'integration/tablet-paper-palette-review' }}
+  CANVAS_PRIVATE_TABLET_BUILD: ${{ github.ref_name == 'integration/tablet-paper-palette-review' || github.head_ref == 'integration/tablet-paper-palette-review' || github.ref_name == 'integration/tablet-actions-review' || github.head_ref == 'integration/tablet-actions-review' }}
 
 jobs:
   runner-check:

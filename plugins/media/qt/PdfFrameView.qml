@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../frame-ui/qt" as FrameUi
 
 Item {
     id: view
@@ -195,9 +196,9 @@ Item {
                 anchors.rightMargin: 4
                 spacing: 1
 
-                ToolButton {
+                FrameUi.VectorAction {
                     objectName: "pdf-frame-previous"
-                    text: "‹"
+                    symbol: "left"; iconColor: view.textColor
                     Accessible.name: qsTr("Previous PDF page")
                     enabled: view.editable && view.page > view.firstPage
                     onClicked: view.changePage(view.page - 1)
@@ -209,17 +210,17 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
                 }
-                ToolButton {
+                FrameUi.VectorAction {
                     objectName: "pdf-frame-next"
-                    text: "›"
+                    symbol: "right"; iconColor: view.textColor
                     Accessible.name: qsTr("Next PDF page")
                     enabled: view.editable && view.page < view.lastPage
                     onClicked: view.changePage(view.page + 1)
                 }
-                ToolButton {
+                FrameUi.VectorAction {
                     id: moreButton
                     objectName: "pdf-frame-menu"
-                    text: "⋯"
+                    symbol: "more"; iconColor: view.textColor
                     Accessible.name: qsTr("PDF frame options")
                     onClicked: actions.open()
                     Menu {
@@ -309,14 +310,14 @@ Item {
                         onTextEdited: view.clearSearch()
                         onAccepted: view.runSearch()
                     }
-                    ToolButton {
-                        text: "⌕"
+                    FrameUi.VectorAction {
+                        symbol: "search"; iconColor: view.textColor
                         Accessible.name: qsTr("Search")
                         enabled: findField.text.trim().length > 0
                         onClicked: view.runSearch()
                     }
-                    ToolButton {
-                        text: "×"
+                    FrameUi.VectorAction {
+                        symbol: "close"; iconColor: view.textColor
                         Accessible.name: qsTr("Close PDF search")
                         onClicked: {
                             searchBar.visible = false
@@ -336,15 +337,15 @@ Item {
                         text: view.searchMessage || qsTr("%1 of %2").arg(view.matchIndex + 1).arg(view.searchMatches.length)
                         elide: Text.ElideRight
                     }
-                    ToolButton {
+                    FrameUi.VectorAction {
                         visible: view.searchMatches.length > 1
-                        text: "↑"
+                        symbol: "up"; iconColor: view.textColor
                         Accessible.name: qsTr("Previous match")
                         onClicked: view.showMatch(view.matchIndex - 1)
                     }
-                    ToolButton {
+                    FrameUi.VectorAction {
                         visible: view.searchMatches.length > 1
-                        text: "↓"
+                        symbol: "down"; iconColor: view.textColor
                         Accessible.name: qsTr("Next match")
                         onClicked: view.showMatch(view.matchIndex + 1)
                     }

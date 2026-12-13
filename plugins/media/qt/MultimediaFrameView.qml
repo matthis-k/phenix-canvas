@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
+import "../../frame-ui/qt" as FrameUi
 
 Item {
     id: view
@@ -350,12 +351,12 @@ Item {
                 color: view.textColor
                 font.weight: Font.DemiBold
             }
-            ToolButton {
+            FrameUi.VectorAction {
                 id: closeActivity
                 objectName: "multimedia-close"
                 visible: view.inlineActive || !!String(view.localUrl)
                 Layout.preferredHeight: 32
-                text: "×"
+                symbol: "close"; iconColor: view.textColor
                 Accessible.name: view.webImage ? qsTr("Close image preview") : qsTr("Close media playback")
                 onClicked: {
                     if (view.inlineActive)
@@ -507,7 +508,7 @@ Item {
                     Layout.alignment: Qt.AlignHCenter
                     visible: view.youTube || !String(view.localUrl)
                     enabled: !view.loading
-                    text: view.youTube ? (view.youtubeInlineSupported ? qsTr("▶  Play here") : qsTr("Open YouTube")) :
+                    text: view.youTube ? (view.youtubeInlineSupported ? qsTr("Play here") : qsTr("Open YouTube")) :
                           view.webImage ? qsTr("Load image") : qsTr("Play")
                     onClicked: view.start()
                 }
@@ -546,11 +547,13 @@ Item {
                       qsTr("Load preview")
                 onClicked: view.requestPreview(true)
             }
-            ToolButton {
+            FrameUi.VectorAction {
                 id: browserFallback
                 objectName: "multimedia-youtube-browser"
                 visible: view.youTube && view.youtubeInlineSupported
-                text: view.width < 235 ? "↗" : qsTr("Open in browser ↗")
+                symbol: "external"
+                iconColor: view.textColor
+                caption: view.width < 235 ? "" : qsTr("Open in browser")
                 Accessible.name: qsTr("Open in browser")
                 ToolTip.visible: hovered && view.width < 235
                 ToolTip.text: Accessible.name
@@ -564,7 +567,7 @@ Item {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredHeight: 36
             visible: gifImage.status === AnimatedImage.Ready
-            text: view.gifPlaying ? qsTr("Ⅱ  Pause GIF") : qsTr("▶  Play GIF")
+            text: view.gifPlaying ? qsTr("Pause GIF") : qsTr("Play GIF")
             onClicked: view.gifPlaying = !view.gifPlaying
         }
     }

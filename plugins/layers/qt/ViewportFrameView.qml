@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import "../../frame-ui/qt" as FrameUi
 
 Item {
     id:root
@@ -102,12 +103,12 @@ Item {
                     ?qsTr("Part of this view points back to itself.")
                     :qsTr("Some nested previews are beyond the preview limit.")
             }
-            ToolButton{
+            FrameUi.VectorAction {
                 id:openSource
                 objectName:"openViewportSource"
                 anchors.right:parent.right
                 width:44;height:parent.height
-                text:"↗";Accessible.name:qsTr("Open source view")
+                symbol: "external"; iconColor: root.chrome.text;Accessible.name:qsTr("Open source view")
                 ToolTip.visible:hovered
                 ToolTip.text:Accessible.name
                 enabled:root.status==="ready"&&root.chrome.allowInteractiveOverlay

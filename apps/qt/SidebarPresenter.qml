@@ -33,7 +33,7 @@ Rectangle {
     x: adaptive.dockX>0.5?adaptive.width-width:0
     y:0
     readonly property bool fullHeight:true
-    width:adaptive.compactRailWidth+adaptive.sidebarExtent+adaptive.sidebarResizeGutter
+    width:adaptive.compactRailWidth+adaptive.displayedSidebarExtent+adaptive.sidebarResizeGutter
     height:adaptive.height
     color:adaptive.uiSurface
     component SidebarGrip: CanvasSidebarGrip {
@@ -253,7 +253,7 @@ Rectangle {
             ]
             Layout.row:0;Layout.column:2;Layout.fillHeight:true
             readonly property bool compactWanted:adaptive.settingsVisible && !adaptive.inspectorShown
-            readonly property real panelWidth:Math.max(0,adaptive.sidebarExtent-(familyRail.visible?adaptive.familyRailWidth:0))
+            readonly property real panelWidth:Math.max(0,adaptive.displayedSidebarExtent-(familyRail.visible?adaptive.familyRailWidth:0))
             visible:compactWanted||adaptive.inspectorShown
             Layout.minimumWidth:panelWidth;Layout.preferredWidth:panelWidth;Layout.maximumWidth:panelWidth
             GridLayout {
@@ -618,8 +618,8 @@ Rectangle {
     Item {
         id:snapPreview
         objectName:"sidebarSnapPreview"
-        // Draw the destination independently of the layout. No content or
-        // canvas geometry follows the pointer until the resize is committed.
+        // The destination may be one detent ahead of the visible content
+        // during a flick. Both are anchored to the same edge.
         visible:adaptive.sidebarResizing
         z:13
         readonly property bool mirrored:adaptive.dockX>0.5
@@ -657,7 +657,11 @@ Rectangle {
         // The small blue marker is a cue, not the input target.
         width:adaptive.sidebarResizeGutter
         height:dock.height
-        x:adaptive.dockX>0.5?0:dock.width-width
+        // Keep the grab at its original scene position while the outer
+        // edge reveals a different layout. Mouse, touch and pen deltas
+        // therefore do not include movement of the grip itself.
+        x:adaptive.dockX>0.5 ? adaptive.displayedSidebarExtent-adaptive.sidebarExtent
+            : adaptive.compactRailWidth+adaptive.sidebarExtent
         y:0
         z:12
     }

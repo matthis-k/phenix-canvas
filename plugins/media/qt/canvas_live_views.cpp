@@ -71,14 +71,26 @@ QByteArray MediaFrameRuntime::pdfResource(const QVariantMap &frame)const {
     return bytes;
 }
 
-bool MediaFrameRuntime::insertPdfFrame(const QUrl &url,const QRectF &area) {
+bool MediaFrameRuntime::insertPdfFrame(const QUrl &url,const QRectF &area,const QVariant &position) {
     if(busy()||m_pdfImportPending||!area.isValid())
         return fail(tr("Finish the current operation before adding a PDF."));
     const auto context=pdfContextKey();
+    const auto layer=m_surface->contextPlacement({},true).value("layer");
+    const auto view=viewTransform(m_surface->extensionView());
+    bool valid=false;
+    const auto inverse=view.inverted(&valid);
+    if(!valid)return false;
+    const double scale=canvas_detail::cameraScale(view);
+    const int count=m_pdfFrames.size();
+    const auto x=area.center().x()+(count%2==0?-.19:.19)*area.width();
+    const auto world=inverse.map(position.canConvert<QPointF>()?position.toPointF():QPointF(x,area.center().y()));
+    const auto w=std::clamp(area.width()*.34/scale,52.,15000.);
+    const auto h=std::clamp(area.height()*.70/scale,72.,15000.);
+    const QVariantList rect{world.x()-w/2,world.y()-h/2,w,h};
     m_pdfImportPending=true;
     m_pdfWorkers.setMaxThreadCount(2);
     QPointer<MediaFrameRuntime> self(this);
-    m_pdfWorkers.start([self,url,area,context]{
+    m_pdfWorkers.start([self,url,rect,context,layer]{
         const auto stage=std::make_shared<QTemporaryDir>();
         const auto path=stage->filePath("source.pdf");
         QString mime,error;
@@ -92,25 +104,15 @@ bool MediaFrameRuntime::insertPdfFrame(const QUrl &url,const QRectF &area) {
             else result=canvas_pdf_runtime::inspect(file.readAll());
         }
         if(!self)return;
-        QMetaObject::invokeMethod(self,[self,context,stage,path,area,result]{
+        QMetaObject::invokeMethod(self,[self,context,stage,path,rect,result,layer]{
             if(!self)return;
             self->m_pdfImportPending=false;
             if(self->pdfContextKey()!=context)return;
+            if(self->m_surface->contextPlacement({},true).value("layer")!=layer)return;
             if(!result.value("ok").toBool()){
                 self->fail(result.value("error").toString());return;
             }
             if(self->busy())return;
-            const auto view=viewTransform(self->m_surface->extensionView());
-            bool valid=false;
-            const auto inverse=view.inverted(&valid);
-            if(!valid)return;
-            const double scale=canvas_detail::cameraScale(view);
-            const int count=self->m_pdfFrames.size();
-            const auto x=area.center().x()+(count%2==0?-.19:.19)*area.width();
-            const auto world=inverse.map(QPointF(x,area.center().y()));
-            const auto w=std::clamp(area.width()*.34/scale,52.,15000.);
-            const auto h=std::clamp(area.height()*.70/scale,72.,15000.);
-            const QVariantList rect{world.x()-w/2,world.y()-h/2,w,h};
             const auto frame=object(canvas_pdf_frame_create(path.toUtf8().constData(),payload(QVariantMap{
                 {"rect",rect},{"page_count",result.value("page_count")},{"page",0}}).constData()));
             if(!frame.value("ok").toBool()){

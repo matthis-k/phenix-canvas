@@ -174,9 +174,12 @@ ApplicationWindow {
         ])
     readonly property var sidebarPresentation:sidebarNavigation.presentation
     readonly property real sidebarExtent:sidebarPresentation.minimum
-    readonly property bool familyVisible:!sidebarUtility&&familyAvailable&&sidebarPresentation.minimum>=familyInset
-    readonly property bool settingsVisible:!sidebarUtility&&(sidebarPresentation.mode==="quick"||sidebarPresentation.mode==="full")
-    readonly property bool fullSettings:settingsVisible&&sidebarPresentation.mode==="full"
+    readonly property var displayedSidebar:sidebarResizing&&!sidebarUtility
+        ? sidebarNavigation.dragPresentation : sidebarPresentation
+    readonly property real displayedSidebarExtent:displayedSidebar.minimum
+    readonly property bool familyVisible:!sidebarUtility&&familyAvailable&&displayedSidebarExtent>=familyInset
+    readonly property bool settingsVisible:!sidebarUtility&&(displayedSidebar.mode==="quick"||displayedSidebar.mode==="full")
+    readonly property bool fullSettings:settingsVisible&&displayedSidebar.mode==="full"
     // A selected-object panel is an opt-in sidebar capability, not a
     // special case for wireframes. It reuses the normal settings mount.
     readonly property bool contextualInspector: (activeToolDescriptor?.surfaces||[])
@@ -184,6 +187,9 @@ ApplicationWindow {
     readonly property bool inspectorShown: fullSettings || (settingsVisible && contextualInspector)
     property string inspectorSelection: ""
     onInspectorShownChanged:syncToolSettings()
+    // Leaving Full during the drag hides the mounted controls without
+    // transferring focus off the grip or rebuilding the inspector.
+    onSidebarResizingChanged:if(!sidebarResizing&&!inspectorShown)syncToolSettings()
     function followInspectorSelection() {
         if (!contextualInspector) {inspectorSelection="";return}
         const row=quickMenu.rows_panel?.rows?.find(item=>item.selected)
@@ -292,7 +298,7 @@ ApplicationWindow {
         if(!preferencesReady||!settings)return
         const wanted=inspectorShown&&canvas.tool
         if(!wanted){
-            if(settings.dockMode && settings.opened)settings.close()
+            if(settings.dockMode && settings.opened && !sidebarResizing)settings.close()
             return
         }
         settings.dockMode=true
@@ -1102,7 +1108,7 @@ ApplicationWindow {
         auxiliaryInputExclusion:interactionStrip
         extensionInputHitTest:function(x,y){return framePresenters.interceptsSceneInput(Qt.point(x,y))}
         extensionContextProvider:framePresenters.hasContextActions
-            ? function(x,y,selected,allowCreation){return framePresenters.contextSections(Qt.point(x,y),selected,allowCreation).concat(framePresenters.clipboardSections())} : undefined
+            ? function(x,y,selected,allowCreation){return framePresenters.clipboardSections().concat(framePresenters.contextSections(Qt.point(x,y),selected,allowCreation))} : undefined
         extensionDestinationHandler:function(provider,schema,target,area,checkOnly){
             return framePresenters.resolveDestination(provider,schema,target,area,checkOnly)
         }
@@ -1509,6 +1515,7 @@ ApplicationWindow {
         readonly property bool sideDock:root.sideDock
         readonly property real dockX:root.dockX
         readonly property real sidebarExtent:root.sidebarExtent
+        readonly property real displayedSidebarExtent:root.displayedSidebarExtent
         readonly property bool sidebarResizing:root.sidebarResizing
         readonly property real sidebarSnapWidth:root.sidebarSnapWidth
         readonly property real sidebarCapacity:root.sidebarCapacity
@@ -1569,10 +1576,7 @@ ApplicationWindow {
             return rowAction.openAction(id,action)
         }
         function measureLabel(text){return settingsMetrics.advanceWidth(text)}
-        function beginResize(){
-            root.sidebarSnapWidth=root.sidebarExtent
-            root.sidebarResizing=true
-        }
+        function beginResize(){sidebarNavigation.begin()}
         function previewResize(width,velocity){sidebarNavigation.preview(width,velocity)}
         function cancelResize(){root.sidebarResizing=false}
         function dockTools(){return root.dockTools()}
@@ -2671,13 +2675,15 @@ ApplicationWindow {
         id:fileMenu
         objectName:"notebookSidebar"
         property string section:"notebook"
-        readonly property bool notebookHome:section==="notebook"
+        readonly property bool notebookHome:section==="notebook"&&notebookTabs.currentIndex===0
+        readonly property bool notebookTransfer:section==="notebook"&&notebookTabs.currentIndex===1
+        readonly property bool notebookMedia:section==="notebook"&&notebookTabs.currentIndex===2
         readonly property bool browsing:section==="open"
         readonly property bool notebookMore:section==="notebookMore"
         readonly property bool appSettings:section==="settings"
         readonly property bool drawingTips:section==="tips"
         readonly property bool diagnostics:section==="diagnostics"
-        readonly property bool notebookSection:notebookHome||browsing||notebookMore
+        readonly property bool notebookSection:section==="notebook"||browsing||notebookMore
         readonly property string query:notebookSearch.text.trim().toLocaleLowerCase()
         readonly property var matches:browsing ? canvas.availableNotebooks.filter(
             book=>!query || book.name.toLocaleLowerCase().includes(query)) : []
@@ -2693,7 +2699,12 @@ ApplicationWindow {
             toolLibrary.close()
             paletteManager.close()
             section=target
+            if(target==="notebook")notebookTabs.currentIndex=0
             open()
+        }
+        function showNotebookTab(){
+            if(browsing||notebookMore)section="notebook"
+            if(utilityScroll.contentItem)utilityScroll.contentItem.contentY=0
         }
         onSectionChanged:{
             notebookSearch.clear()
@@ -2711,8 +2722,8 @@ ApplicationWindow {
                     onClicked:fileMenu.section=fileMenu.diagnostics||fileMenu.drawingTips?"settings":"notebook"
                 }
                 Label {
-                    text:({
-                        notebook:"Notebook",open:"Open notebook",notebookMore:qsTr("Notebook actions"),settings:"App settings",tips:qsTr("Drawing tips"),diagnostics:"Diagnostics"
+                    text:fileMenu.notebookSection ? qsTr("Notebook") : ({
+                        settings:qsTr("App settings"),tips:qsTr("Drawing tips"),diagnostics:qsTr("Diagnostics")
                     })[fileMenu.section]
                     font.pixelSize:23;font.weight:Font.Medium;Layout.fillWidth:true
                     Layout.minimumWidth:0;elide:Text.ElideRight
@@ -2727,6 +2738,16 @@ ApplicationWindow {
                     onClicked:fileMenu.section="tips"
                 }
                 IconButton{glyph:glyphs.close;label:"Close panel";onClicked:fileMenu.close()}
+            }
+            TabBar {
+                id:notebookTabs
+                objectName:"notebookTabs"
+                visible:fileMenu.notebookSection
+                Layout.fillWidth:true
+                onCurrentIndexChanged:fileMenu.showNotebookTab()
+                TabButton{objectName:"notebookPagesTab";text:qsTr("Notebook");onClicked:fileMenu.showNotebookTab()}
+                TabButton{objectName:"notebookTransferTab";text:qsTr("Import/Export");onClicked:fileMenu.showNotebookTab()}
+                TabButton{objectName:"notebookMediaTab";text:qsTr("Media");onClicked:fileMenu.showNotebookTab()}
             }
             RowLayout {
                 visible:fileMenu.browsing
@@ -3169,24 +3190,32 @@ ApplicationWindow {
                         onClicked:fileMenu.reopen(fileMenu.lastNotebook.path)
                     }
                     UtilityRow{objectName:"newNotebookSidebarButton";visible:fileMenu.notebookMore;text:qsTr("New notebook…");enabled:!canvas.diagnosticRecording;onClicked:newNotebook.open()}
-                    UtilitySection{text:qsTr("IMPORT");visible:fileMenu.notebookMore}
+                    UtilitySection{text:qsTr("IMPORT");visible:fileMenu.notebookTransfer}
                     Repeater {
                         model:canvas.tools.filter(t=>t.file_input && t.file_input.length)
                         delegate:UtilityRow {
                             required property var modelData
                             objectName:modelData.file_input.includes("application/pdf")?"importPdfNotebookButton":""
-                            visible:fileMenu.notebookMore
+                            visible:fileMenu.notebookTransfer
                             enabled:!canvas.fileImportBusy&&!canvas.pageExportBusy
                             text:modelData.label + "…"
                             onClicked:{fileMenu.close();root.openTool(modelData,null)}
                         }
+                    }
+                    UtilitySection{text:qsTr("EXPORT");visible:fileMenu.notebookTransfer}
+                    UtilityRow {
+                        objectName:"exportFromNotebookTab"
+                        visible:fileMenu.notebookTransfer
+                        text:qsTr("Share / Export…")
+                        enabled:!canvas.diagnosticRecording
+                        onClicked:{fileMenu.close();sharePanel.begin()}
                     }
                     Repeater {
                         model:framePresenters.actions
                         delegate:UtilityRow {
                             required property var modelData
                             objectName:modelData.id
-                            visible:fileMenu.notebookMore
+                            visible:modelData.notebookTab==="media"?fileMenu.notebookMedia:fileMenu.notebookMore
                             text:modelData.label
                             enabled:!canvas.diagnosticRecording
                             onClicked:{fileMenu.close();framePresenters.invokeAction(modelData.slot,modelData.id)}
@@ -3477,7 +3506,7 @@ ApplicationWindow {
                                         spacing:4
                                         ToolGlyph {
                                             anchors.horizontalCenter:parent.horizontalCenter
-                                            svg:toolTile.modelData.icon||""
+                                            svg:toolTile.modelData.icon||(toolTile.modelData.icon_color_sample?"":glyphs.allTools)
                                             colorSample:toolTile.modelData.icon_color_sample||""
                                             sampleColorHex:colorSample?root.hex(root.toolColor(toolTile.modelData.id,root.colorRevision)):""
                                             ink:colorSample?root.uiOnSurface:(toolTile.selected?root.uiPrimary:root.uiOnSurface)
@@ -5236,7 +5265,7 @@ ApplicationWindow {
         anchors.fill:parent
         property bool dockMode:false
         property bool opened:false
-        visible:opened
+        visible:opened&&(!dockMode||root.inspectorShown)
         function open(){
             opened=true
             if(!dockMode)contextSettingsHost.open()
@@ -5384,7 +5413,7 @@ ApplicationWindow {
                     Layout.fillWidth:true;Layout.preferredHeight:renderedPreview?64:0
                     sample:true;toolId:settings.toolId
                     values:settings.values
-                    previewEnabled:settings.opened
+                    previewEnabled:settings.visible
                 }
                 ColumnLayout {
                     id:settingsIntro

@@ -2103,11 +2103,19 @@ impl ToolRead<'_>{
     /// Only a context action receives the generous selection halo. Normal
     /// hit testing, drag initiation, and other objects keep their tolerances.
     pub fn selected_context_hit(&self,at:Point,pixels:f64)->Result<bool>{
-        if self.selection.len()!=1||!finite(at)||!pixels.is_finite()||pixels<=0.{return Ok(false);}
+        if self.selection.is_empty()||!finite(at)||!pixels.is_finite()||pixels<=0.{return Ok(false);}
+        let tolerance=pixels/self.view.scale;
+        if self.selection.len()>1{
+            let Some(frame)=group_frame(self)?else{return Ok(false);};
+            let Some(inverse)=frame.transform.inverse()else{return Ok(false);};
+            let local=inverse.apply(at);
+            let [l,t,r,b]=frame.bounds;
+            let closest=frame.transform.apply(Point::new(local.x.clamp(l,r),local.y.clamp(t,b)));
+            return Ok(dist(at,closest)<=tolerance);
+        }
         let id=*self.selection.first().unwrap();
         let Some(o)=self.document.editable_object(id)else{return Ok(false);};
         let Some(p)=provider(self,o)else{return Ok(false);};
-        let tolerance=pixels/self.view.scale;
         if let Some(g)=p.geometry(){
             for curve in g.curves(o.schema,&o.payload)?{
                 if curve.project(at,o.transform).is_some_and(|h|h.distance<=tolerance){return Ok(true);}

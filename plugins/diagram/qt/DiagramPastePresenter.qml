@@ -58,11 +58,12 @@ Item {
             surfaceColor:Qt.binding(()=>presenter.chrome.surface),
             textColor:Qt.binding(()=>presenter.chrome.text) })}]
     readonly property var indexTypes:[{id:"phenix.diagram.mermaid-frame",label:qsTr("Mermaid")} ]
-    readonly property var actions: [{id:"newMermaidFrame",order:50,shortLabel:qsTr("Mermaid"),label:qsTr("Mermaid frame")}]
-    function invokeAction(id) {
+    readonly property var actions: [{id:"newMermaidFrame",order:50,shortLabel:qsTr("Mermaid"),label:qsTr("Mermaid frame"),
+        contextLabel:qsTr("Insert Mermaid diagram")}]
+    function invokeAction(id, area, point) {
         if (id !== "newMermaidFrame") return false
-        const area=chrome.viewArea
-        const at=area ? {x:area.x+24,y:area.y+64} : {x:100,y:100}
+        const available=area||chrome.viewArea
+        const at=point || (available ? {x:available.x+24,y:available.y+64} : {x:100,y:100})
         return services.actionResult("phenix.diagram.edit",{action:"frame_create",screen:at,
             source:"flowchart LR\n    A[Start] --> B[Next]\n"}).ok
     }

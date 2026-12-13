@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtMultimedia
 import Phenix.Canvas 1.0
+import "../../frame-ui/qt" as FrameUi
 
 // Dynamically loaded: Canvas boot and the unloaded media card do not
 // depend on Qt Multimedia being installed on the current deployment.
@@ -89,10 +90,10 @@ Item {
                 text: playback.error !== MediaPlayer.NoError ? qsTr("Cannot play this media on this device.") :
                       (view.video && view.softwareVideo && softwarePicture.frameTooLarge) ?
                           qsTr("Video is too large for software preview.") :
-                      view.busy ? qsTr("Loading media…") : view.video ? "" : qsTr("♫")
+                      view.busy ? qsTr("Loading media…") : view.video ? "" : qsTr("Audio")
                 textFormat: Text.PlainText
                 color: view.textColor
-                font.pixelSize: !view.video && !view.busy && playback.error === MediaPlayer.NoError ? 36 : 13
+                font.pixelSize: !view.video && !view.busy && playback.error === MediaPlayer.NoError ? 18 : 13
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
             }
@@ -108,11 +109,12 @@ Item {
                 anchors.leftMargin: 2
                 anchors.rightMargin: 6
                 spacing: 3
-                ToolButton {
+                FrameUi.VectorAction {
                     id: togglePlayback
                     objectName: "multimedia-play-toggle"
                     enabled: playback.error === MediaPlayer.NoError
-                    text: view.playing ? "Ⅱ" : "▶"
+                    symbol: view.playing ? "pause" : "play"
+                    iconColor: view.textColor
                     Accessible.name: view.playing ? qsTr("Pause") : qsTr("Play")
                     onClicked: view.toggle()
                 }

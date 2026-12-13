@@ -683,7 +683,7 @@ public:
         }
         const auto menu=object(canvas_context_menu(m_tool.toUtf8().constData(),pos.x(),pos.y(),true));
         auto sections=menu.value("sections").toArray().toVariantList();
-        sections=extensionContextSections(pos,false,sections.isEmpty())+sections;
+        sections=extensionContextSections(pos,false,true)+sections;
         if(sections.isEmpty())return false;
         emit contextRequested(sections,pos);return true;
     }
@@ -698,6 +698,7 @@ public:
     bool fileImportBusy() const{return m_fileImportBusy;}
     Q_INVOKABLE QStringList imageImportFilters() const;
     Q_INVOKABLE bool importFile(const QString &id,const QUrl &url);
+    bool importFileAt(const QString &id,const QUrl &url,std::optional<QPointF> anchor);
     Q_INVOKABLE bool startPdfImport(const QUrl &url,bool grid,const QString &pages,int columns,bool intoCurrent=false,const QString &toolId={});
     qreal systemBottomInset()const{return m_systemBottomInset;}
     void setSystemBottomInsetPixels(int pixels) {

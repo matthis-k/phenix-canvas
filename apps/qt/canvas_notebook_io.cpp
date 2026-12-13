@@ -229,6 +229,10 @@ QStringList CanvasItem::imageImportFilters() const {
 }
 
 bool CanvasItem::importFile(const QString &id,const QUrl &url) {
+    return importFileAt(id,url,std::nullopt);
+}
+
+bool CanvasItem::importFileAt(const QString &id,const QUrl &url,std::optional<QPointF> anchor) {
     if(!m_open||url.isEmpty()||m_fileImportBusy||m_pageExportBusy||m_drawing||m_navigating)return false;
     const auto importer=std::find_if(m_tools.cbegin(),m_tools.cend(),[&](const auto &entry){
         const auto tool=entry.toMap();
@@ -255,7 +259,7 @@ bool CanvasItem::importFile(const QString &id,const QUrl &url) {
     const QSizeF room=m_sheet.isEmpty()?visible.size()*0.72:m_sheet.size()*0.82;
     QSizeF extent(image.size());
     if(extent.width()>room.width()||extent.height()>room.height())extent.scale(room,Qt::KeepAspectRatio);
-    const auto center=m_sheet.isEmpty()?inverse.map(viewCenter):m_sheet.center();
+    const auto center=anchor ? inverse.map(*anchor) : (m_sheet.isEmpty() ? inverse.map(viewCenter) : m_sheet.center());
     const auto origin=view.map(center-QPointF(extent.width()/2.,extent.height()/2.));
     const QJsonArray previews{QJsonObject{{"path",preview},{"width",qMax(1.,extent.width())},{"height",qMax(1.,extent.height())},{"page",QJsonValue(QJsonValue::Null)}}};
     return action(id,QJsonObject{{"source",source},{"mime",mime},{"previews",previews},

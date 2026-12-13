@@ -24,7 +24,7 @@ public:
     Q_INVOKABLE bool resolveDestination(const QVariantMap &target,const QRectF &area);
     QVariantList pdfFrames()const{return m_pdfFrames;}
     QVariantList multimediaFrames()const{return m_multimediaFrames;}
-    Q_INVOKABLE bool addMultimediaFile(const QUrl &url,const QString &kind,const QRectF &area);
+    Q_INVOKABLE bool addMultimediaFile(const QUrl &url,const QString &kind,const QRectF &area,const QVariant &position={});
     Q_INVOKABLE bool addYouTubeFrame(const QString &url,const QRectF &area);
     Q_INVOKABLE bool addWebImageFrame(const QString &url,const QRectF &area);
     Q_INVOKABLE void requestVideoPoster(const QString &id);
@@ -40,9 +40,11 @@ public:
     Q_INVOKABLE void stopYouTubeInline(const QString &id);
     Q_INVOKABLE bool requestYouTubePreview(const QString &id,bool allowNetwork=false);
     Q_INVOKABLE bool pasteMediaLinkAt(const QPointF &scenePosition, const QString &link);
+    Q_INVOKABLE bool pasteClipboardImageAt(const QPointF &scenePosition,const QVariant &image,const QUrl &uri);
+    Q_INVOKABLE bool placeImageFile(const QUrl &url,const QVariant &position={});
     Q_INVOKABLE QString clipboardLinkKind(const QString &link) const;
     bool pdfTextSupported()const;
-    Q_INVOKABLE bool insertPdfFrame(const QUrl &url,const QRectF &area);
+    Q_INVOKABLE bool insertPdfFrame(const QUrl &url,const QRectF &area,const QVariant &position={});
     Q_INVOKABLE void requestPdfPage(const QString &id);
     Q_INVOKABLE bool updatePdfFrame(const QString &id,QVariantMap request);
     Q_INVOKABLE void searchPdfFrame(const QString &id,const QString &query);

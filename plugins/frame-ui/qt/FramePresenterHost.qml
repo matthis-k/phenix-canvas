@@ -31,12 +31,12 @@ Item {
         .sort((a,b)=>(a.order??100)-(b.order??100))
     readonly property var indexTypes:presenters.reduce((all,p)=>all.concat(p.item.indexTypes||[]),[])
     readonly property bool dialogVisible: presenters.some(p => p.item.dialogVisible)
-    readonly property bool hasContextActions: indexTypes.length>0 || presenters.some(p => typeof p.item.contextSections === "function" || typeof p.item.clipboardChoices === "function" || typeof p.item.plainTextChoice === "function")
+    readonly property bool hasContextActions: indexTypes.length>0 || actions.some(a=>a.contextLabel) || presenters.some(p => typeof p.item.contextSections === "function" || typeof p.item.clipboardChoices === "function" || typeof p.item.plainTextChoice === "function")
 
     function contextSections(at,selected,allowCreation) {
         const base=presenters.reduce((all,p) => all.concat(
             typeof p.item.contextSections === "function" ? p.item.contextSections() : []), [])
-        if(!indexTypes.length||typeof services.contextPlacement!=="function")return base
+        if(typeof services.contextPlacement!=="function")return base
         const hit=services.contextPlacement(at,selected)
         const type=indexTypes.find(t=>t.id===hit.type)
         if(type){
@@ -51,11 +51,11 @@ Item {
             choices.push(choice(qsTr("Delete…"),"delete"))
             return base.concat([{menu:{title:name,choices}}])
         }
-        if(!hit.occupied&&allowCreation){
+        if(!selected&&!hit.occupied&&!hit.has_selection&&hit.layer&&allowCreation){
             const choices=actions.filter(a=>a.contextLabel).map(a=>({
                 label:a.contextLabel,frameAction:"create",slot:a.slot,action:a.id
             }))
-            if(choices.length)return base.concat([{menu:{title:qsTr("Frames"),choices}}])
+            if(choices.length)return base.concat([{menu:{title:qsTr("Insert"),choices}}])
         }
         return base
     }
@@ -83,7 +83,7 @@ Item {
     }
     function clipboardSections() {
         const snapshot = ClipboardSnapshot.read()
-        if (!snapshot.text && !snapshot.hasUrls) return []
+        if (!snapshot.text && !snapshot.hasUrls && !snapshot.hasImage) return []
         const choices = []
         let plainText = snapshot.text || ""
         for (const p of presenters) {

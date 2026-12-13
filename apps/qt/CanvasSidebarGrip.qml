@@ -117,6 +117,8 @@ MouseArea {
         if(x===lastX)return
         const now=Date.now()
         sample(x,now)
+        // Do not change the live layout on ordinary tap jitter.
+        if(!moved)return
         preview(x,SidebarLayout.velocity(samples,x,now))
         stopMotion.restart()
     }
@@ -189,12 +191,13 @@ MouseArea {
         x:Math.round((grip.width-width)*grip.markerAnchor)
         width:grip.tracking||grip.containsMouse||grip.activeFocus?5:3
         height:36;radius:width/2;color:grip.tint
-        opacity:parent.tracking||parent.containsMouse||parent.activeFocus?1:0.72
+        opacity:grip.canvasEdge&&grip.adaptive.sidebarResizing?0:
+            parent.tracking||parent.containsMouse||parent.activeFocus?1:0.72
     }
     CanvasToolIcon {
         objectName:grip.canvasEdge?"sidebarStepArrow":""
         theme:grip.adaptive
-        visible:!!grip.tapTarget
+        visible:!!grip.tapTarget&&!grip.adaptive.sidebarResizing
         width:18;height:18
         anchors.centerIn:parent
         anchors.horizontalCenterOffset:grip.markerAnchor===1?-2:2

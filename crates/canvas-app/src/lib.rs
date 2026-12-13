@@ -1753,8 +1753,10 @@ pub extern "C" fn canvas_context_placement(x:f64,y:f64,selected:bool)->*mut c_ch
     result_string(||session(|s|{
         let e=&s.editor;
         let scope=e.document().layer_scope(e.active_layer());
+        let has_selection=!e.selection().is_empty();
+        let layer=e.active_layer().to_string();
         let id=if selected{
-            if e.selection().len()!=1{return Ok(json!({"occupied":true}));}
+            if e.selection().len()!=1{return Ok(json!({"occupied":true,"has_selection":has_selection,"layer":layer}));}
             e.selection().first().copied()
         }else{
             let at=e.view().to_document(Point::new(x,y));
@@ -1768,11 +1770,14 @@ pub extern "C" fn canvas_context_placement(x:f64,y:f64,selected:bool)->*mut c_ch
                 on_border.then_some(owner.id)
             }else{None}
         };
-        let Some(o)=id.and_then(|id|e.document().editable_object(id)) else{return Ok(json!({"occupied":false}));};
+        let Some(o)=id.and_then(|id|e.document().editable_object(id)) else{
+            return Ok(json!({"occupied":false,"has_selection":has_selection,"layer":layer}));
+        };
         let title=o.display_name.as_deref().or_else(||["name","label","title"].into_iter()
             .find_map(|k|o.payload[k].as_str().filter(|v|!v.trim().is_empty()))).unwrap_or("");
         Ok(json!({"id":o.id.to_string(),"type":o.type_id,"name":title,"attached":o.attachment.is_some(),
-            "scope":e.document().is_layer_scope(o.id),"inside":scope==Some(o.id),"occupied":true}))
+            "scope":e.document().is_layer_scope(o.id),"inside":scope==Some(o.id),"occupied":true,
+            "has_selection":has_selection,"layer":layer}))
     }))
 }
 

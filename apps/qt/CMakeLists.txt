@@ -56,6 +56,13 @@ add_library(canvas_app STATIC IMPORTED GLOBAL)
 set_target_properties(canvas_app PROPERTIES IMPORTED_LOCATION "${RUST_ARCHIVE}")
 add_dependencies(canvas_app canvas_rust)
 qt_add_executable(phenix-canvas main.cpp notebook_lifecycle.cpp canvas_input_events.cpp canvas_build_revision.cpp canvas_diagnostic.cpp canvas_notebook_io.cpp canvas_page_renderer.cpp canvas_scene_sync.cpp canvas_saved_views.cpp "${REPO}/plugins/layers/qt/viewport_renderer.cpp" ${PHENIX_MEDIA_SOURCES} system_appearance.cpp system_appearance.h canvas_item.h preview_image.h page_swipe.h construction_icon_provider.h textured_mesh_item.h)
+# Keep the action glyphs at the same relative import path in source fixtures
+# and in the flat presenter QML resource layout.
+qt_add_resources(phenix-canvas "canvas_frame_action_glyphs"
+    PREFIX "/qt/qml" BASE "${REPO}/plugins"
+    FILES "${REPO}/plugins/frame-ui/qt/VectorAction.qml"
+          "${REPO}/plugins/frame-ui/qt/FrameGlyphs.js")
+
 if(ANDROID)
     set(_verification_default OFF)
 else()

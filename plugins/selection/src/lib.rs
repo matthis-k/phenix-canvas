@@ -221,7 +221,9 @@ impl Tool for Select {
         let in_group=group_hit(ctx,at)?;
         // About one centimeter at nominal 96-dpi logical scaling.
         // Screen-space grace applies exclusively to an existing selection.
-        let in_selected=ctx.selected_context_hit(at,38.)?;
+        let in_selected=!in_group
+            && (ctx.selection.len()==1 || hit.is_none_or(|id|ctx.selection.contains(&id)))
+            && ctx.selected_context_hit(at,38.)?;
         let ids:std::collections::BTreeSet<u64>=if in_group||in_selected{ctx.selection.clone()}else{match hit{
             Some(id) if ctx.selection.contains(&id)=>ctx.selection.clone(),
             Some(id)=>std::collections::BTreeSet::from([id]),
