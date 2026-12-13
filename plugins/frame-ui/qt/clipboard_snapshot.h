@@ -24,7 +24,7 @@ class ClipboardSnapshot final : public QObject {
     }
 #ifdef Q_OS_ANDROID
     static QUrl androidImageUri() {
-        const auto context = QNativeInterface::QAndroidApplication::context();
+        const QJniObject context = QNativeInterface::QAndroidApplication::context();
         if (!context.isValid()) return {};
         const auto manager = context.callObjectMethod("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;",
             QJniObject::fromString(QStringLiteral("clipboard")).object<jstring>());
