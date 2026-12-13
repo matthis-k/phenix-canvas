@@ -12,6 +12,7 @@ ColumnLayout {
     required property var closePanel
     required property rect captureArea
     property bool mediaOnly:false
+    property bool embedded:false
     property var placements:[]
     property var editRow:null
     property string editError:""
@@ -77,6 +78,7 @@ ColumnLayout {
         function onExtensionSceneChanged(){index.refresh()}
     }
     RowLayout{
+        visible:!index.embedded
         Layout.fillWidth:true
         Label{text:index.mediaOnly?qsTr("Media frames"):qsTr("Frames");font.pixelSize:23;Layout.fillWidth:true}
         FrameUi.VectorAction {symbol: "close"; iconColor: index.chrome.text;Accessible.name:qsTr("Close frames");onClicked:index.closePanel()}

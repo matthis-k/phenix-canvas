@@ -3611,7 +3611,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               "notebook is attached with quick file actions and rendered page previews")||
                        !check(click("notebookTransferTab")&&visible("notebookTabs")&&
                               visible("exportFromNotebookTab")&&!visible("notebookPagePicker")&&image("qt-notebook-import-export")&&
-                              click("notebookMediaTab")&&visible("notebookTabs")&&visible("placeImageFrame")&&
+                              click("notebookMediaTab")&&visible("notebookTabs")&&visible("notebookMediaFrames")&&
                               !visible("exportFromNotebookTab")&&image("qt-notebook-media")&&
                               click("notebookPagesTab")&&visible("notebookPagePicker"),
                               "notebook tabs retain their shell while switching pages, transfer, and media")||

@@ -1701,9 +1701,7 @@ ApplicationWindow {
         objectName:"framesIndexPanel"
         desiredWidth:360
         property rect originalArea
-        property bool mediaOnly:false
-        function begin(media=false){
-            mediaOnly=media
+        function begin(){
             originalArea=root.visibleViewArea()
             open()
         }
@@ -1712,7 +1710,6 @@ ApplicationWindow {
             host:framePresenters
             chrome:framePresenters.chrome
             captureArea:framesIndexPanel.originalArea
-            mediaOnly:framesIndexPanel.mediaOnly
             closePanel:()=>framesIndexPanel.close()
         }
     }
@@ -3118,9 +3115,22 @@ ApplicationWindow {
                     }
                 }
             }
+            FramesIndex {
+                objectName:"notebookMediaFrames"
+                visible:fileMenu.notebookMedia
+                Layout.fillWidth:true
+                Layout.fillHeight:true
+                services:canvas
+                host:framePresenters
+                chrome:framePresenters.chrome
+                captureArea:root.visibleViewArea()
+                mediaOnly:true
+                embedded:true
+                closePanel:()=>fileMenu.close()
+            }
             SidebarScrollView {
                 id:utilityScroll
-                visible:!fileMenu.notebookHome
+                visible:!fileMenu.notebookHome&&!fileMenu.notebookMedia
                 Layout.fillWidth:true;Layout.fillHeight:true
                 clip:true
                 contentWidth:availableWidth
@@ -3218,18 +3228,11 @@ ApplicationWindow {
                         delegate:UtilityRow {
                             required property var modelData
                             objectName:modelData.id
-                            visible:modelData.notebookTab==="media"?fileMenu.notebookMedia:fileMenu.notebookMore
+                            visible:modelData.notebookTab!=="media"&&fileMenu.notebookMore
                             text:modelData.label
                             enabled:!canvas.diagnosticRecording
                             onClicked:{fileMenu.close();framePresenters.invokeAction(modelData.slot,modelData.id)}
                         }
-                    }
-                    UtilityRow {
-                        objectName:"manageNotebookMedia"
-                        visible:fileMenu.notebookMedia
-                        text:qsTr("Manage media…")
-                        disclosure:true
-                        onClicked:framesIndexPanel.begin(true)
                     }
                     UtilitySection{text:"APPEARANCE";visible:fileMenu.notebookMore}
                     UtilityRow{objectName:"paperSettingsButton";visible:fileMenu.notebookMore;text:"Canvas paper";disclosure:true;onClicked:{
