@@ -1344,11 +1344,19 @@ impl Editor {
     pub fn keyboard_selection_context(&self,id:&str)->Result<Option<(Point,RoutedMenu)>>{
         let Some(tool)=self.contributions.tools.get(id)else{return Ok(None);};
         if !tool.0.selection_editor()||self.selection.is_empty(){return Ok(None);}
+        let at=group_frame(&self.read(id))?.map(|frame|self.view.to_screen(frame.pivot())).unwrap_or_else(||
+            Point::new(self.screen_extent[0]/2.,self.screen_extent[1]/2.));
+        Ok(self.explicit_selection_context(id,at)?.map(|menu|(at,menu)))
+    }
+    /// A stationary finger hold can land in the larger touch target of a
+    /// selection handle. A drag edits the handle; a hold targets the selection.
+    pub fn explicit_selection_context(&self,id:&str,screen:Point)->Result<Option<RoutedMenu>>{
+        if !screen.x.is_finite()||!screen.y.is_finite(){return Err("invalid context point".into());}
+        let Some(tool)=self.contributions.tools.get(id)else{return Ok(None);};
+        if !tool.0.selection_editor()||self.selection.is_empty(){return Ok(None);}
         let ctx=self.read(id);
-        let at=group_frame(&ctx)?.map(|frame|frame.pivot()).unwrap_or_else(||
-            self.view.to_document(Point::new(self.screen_extent[0]/2.,self.screen_extent[1]/2.)));
-        let Some(menu)=tool.0.selection_context_menu(&ctx,at)?.filter(|m|!m.choices.is_empty())else{return Ok(None);};
-        Ok(Some((self.view.to_screen(at),RoutedMenu{sections:vec![ContextSection{tool:id.into(),menu,open_settings:None}]})))
+        let Some(menu)=tool.0.selection_context_menu(&ctx,self.view.to_document(screen))?.filter(|m|!m.choices.is_empty())else{return Ok(None);};
+        Ok(Some(RoutedMenu{sections:vec![ContextSection{tool:id.into(),menu,open_settings:None}]}))
     }
     pub fn menu(&self,id:&str)->Result<Option<ToolMenu>>{
         self.contributions.tools.get(id).ok_or("unknown tool")?.0.menu(&self.read(id))

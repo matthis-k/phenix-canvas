@@ -678,11 +678,14 @@ public:
         if(includeSettings){
             const auto settings=holdSettings(m_tool,pos);
             if(!settings.isEmpty()){emit contextRequested(settings,pos);return true;}
-        }else if(canvas_control_hit(m_tool.toUtf8().constData(),pos.x(),pos.y())){
-            return false;
         }
-        const auto menu=object(canvas_context_menu(m_tool.toUtf8().constData(),pos.x(),pos.y(),true));
+        const auto tool=m_tool.toUtf8();
+        const bool heldControl=!includeSettings&&canvas_control_hit(tool.constData(),pos.x(),pos.y());
+        const auto menu=object(heldControl
+            ?canvas_explicit_selection_context(tool.constData(),pos.x(),pos.y())
+            :canvas_context_menu(tool.constData(),pos.x(),pos.y(),true));
         auto sections=menu.value("sections").toArray().toVariantList();
+        if(heldControl&&sections.isEmpty())return false;
         sections=extensionContextSections(pos,false,true)+sections;
         if(sections.isEmpty())return false;
         emit contextRequested(sections,pos);return true;

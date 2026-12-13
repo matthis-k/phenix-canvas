@@ -2023,6 +2023,13 @@ pub unsafe extern "C" fn canvas_hold_settings(tool:*const c_char,x:f64,y:f64)->*
 /// # Safety
 /// id must be valid NUL-terminated UTF-8.
 #[no_mangle]
+pub unsafe extern "C" fn canvas_explicit_selection_context(id:*const c_char,x:f64,y:f64)->*mut c_char{
+    result_string(||{let id=unsafe{string(id)}?;session(|s|Ok(serde_json::to_value(
+        s.editor.explicit_selection_context(&id,canvas_core::Point::new(x,y))?)?))})
+}
+/// # Safety
+/// id must be valid NUL-terminated UTF-8.
+#[no_mangle]
 pub unsafe extern "C" fn canvas_keyboard_selection_context(id:*const c_char)->*mut c_char{
     result_string(||{let id=unsafe{string(id)}?;session(|s|Ok(
         s.editor.keyboard_selection_context(&id)?.map_or(Value::Null,|(at,menu)|json!({"position":at,"sections":menu.sections}))

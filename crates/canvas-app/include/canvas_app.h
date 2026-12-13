@@ -132,6 +132,7 @@ bool canvas_parameter_preview_asset_copy(const CanvasParameterPreviewSnapshot *s
 char *canvas_context_menu(const char *tool, double x, double y, bool global);
 char *canvas_pen_context_menu(const char *tool, double x, double y);
 char *canvas_hold_settings(const char *tool, double x, double y);
+char *canvas_explicit_selection_context(const char *tool,double x,double y);
 char *canvas_keyboard_selection_context(const char *tool);
 void canvas_free_string(char *value);
 // Per-frontend input router, independent of the open notebook.
