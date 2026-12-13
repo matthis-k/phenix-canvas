@@ -1348,9 +1348,19 @@ impl Editor {
             Point::new(self.screen_extent[0]/2.,self.screen_extent[1]/2.));
         Ok(self.explicit_selection_context(id,at)?.map(|menu|(at,menu)))
     }
-    /// A stationary finger hold can land in the larger touch target of a
-    /// selection handle. A drag edits the handle; a hold targets the selection.
-    pub fn explicit_selection_context(&self,id:&str,screen:Point)->Result<Option<RoutedMenu>>{
+    /// Context holds distinguish an actual handle from a tool merely
+    /// declaring that it accepts finger input anywhere on the canvas.
+    pub fn touch_context_menu(&self,id:&str,screen:Point)->Result<(bool,Option<RoutedMenu>)>{
+        if !screen.x.is_finite()||!screen.y.is_finite(){return Err("invalid context point".into());}
+        if self.control_hit(id,screen)?{
+            // A stationary finger can hold on a selection handle, but a
+            // drag still edits it. Other tools keep their control precedence.
+            let menu=self.explicit_selection_context(id,screen)?;
+            return Ok((menu.is_none(),menu));
+        }
+        Ok((false,self.routed_context_menu(id,screen,true)?))
+    }
+    fn explicit_selection_context(&self,id:&str,screen:Point)->Result<Option<RoutedMenu>>{
         if !screen.x.is_finite()||!screen.y.is_finite(){return Err("invalid context point".into());}
         let Some(tool)=self.contributions.tools.get(id)else{return Ok(None);};
         if !tool.0.selection_editor()||self.selection.is_empty(){return Ok(None);}

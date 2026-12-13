@@ -912,15 +912,16 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!choose(asDiagram)||!check(sceneGroups().size()==1,"copied file imports as native Mermaid frame"))return 8;
         canvas->undo();pause(120);
         clipboard->clear();
+        canvas->setTool("phenix.selection.select");pause(120);
         holdTouch();
         if(!check(findChoice("Insert image…")&&findChoice("Insert PDF…")&&
                   findChoice("Insert audio or video…")&&findChoice("Insert Mermaid diagram")&&
                   !findChoice("Paste image"),
-                  "a blank finger hold exposes plugin insert actions without a clipboard"))return 8;
+                  "a blank finger hold with Normal exposes inserts without a clipboard"))return 8;
         if(!shot("Context - blank canvas insert"))return 8;
         auto *insertBubble=window->findChild<QObject*>("canvasContextBubble");
         if(!insertBubble||!QMetaObject::invokeMethod(insertBubble,"close"))return 8;
-        pause(160);
+        canvas->setTool(pen);pause(160);
         QImage screenshot(64,48,QImage::Format_ARGB32_Premultiplied);
         screenshot.fill(Qt::cyan);
         clipboard->setImage(screenshot);

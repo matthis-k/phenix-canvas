@@ -2023,9 +2023,11 @@ pub unsafe extern "C" fn canvas_hold_settings(tool:*const c_char,x:f64,y:f64)->*
 /// # Safety
 /// id must be valid NUL-terminated UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn canvas_explicit_selection_context(id:*const c_char,x:f64,y:f64)->*mut c_char{
-    result_string(||{let id=unsafe{string(id)}?;session(|s|Ok(serde_json::to_value(
-        s.editor.explicit_selection_context(&id,canvas_core::Point::new(x,y))?)?))})
+pub unsafe extern "C" fn canvas_touch_context_menu(id:*const c_char,x:f64,y:f64)->*mut c_char{
+    result_string(||{let id=unsafe{string(id)}?;session(|s|{
+        let (blocked,menu)=s.editor.touch_context_menu(&id,canvas_core::Point::new(x,y))?;
+        Ok(json!({"blocked":blocked,"sections":menu.map(|m|m.sections).unwrap_or_default()}))
+    })})
 }
 /// # Safety
 /// id must be valid NUL-terminated UTF-8.
