@@ -44,6 +44,7 @@ public:
             if(std::abs(std::log(raw/landmarks[i]))<=std::min(.035,.40*gap(i)))return landmarks[i];
             reset();
         }
+        if(!slowEnough(velocity,false,.15,.45))return raw;
         const auto i=nearest(raw);
         if(std::abs(std::log(raw/landmarks[i]))>std::min(.019,.22*gap(i)))return raw;
         m_latched=i;

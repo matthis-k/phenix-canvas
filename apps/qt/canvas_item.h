@@ -1449,6 +1449,7 @@ protected:
             if(std::abs(error)<=release)return raw+error;
             m_rotationMagnet.reset();
         }
+        if(!canvas_zoom::slowEnough(speed,false,20.*pi/180.,60.*pi/180.))return raw;
         const double nearest=std::round(raw/step)*step;
         if(std::abs(nearest-raw)>acquire)return raw;
         m_rotationMagnet=nearest;
@@ -1472,7 +1473,7 @@ protected:
     void endRotationGesture(){
         m_nativeRotationIdle.stop();
         m_nativeRawRotation.reset();
-        m_rotationVelocityClock.invalidate();
+        m_rotationVelocityClock.invalidate();m_rotationSampleTime=0;
         m_rotationMagnet.reset();
         hideRotationLevel();
     }
@@ -1491,22 +1492,30 @@ protected:
         emit viewZoomGestureChanged();
     }
     void endZoomGesture(){
-        m_zoomHudIdle.stop();m_zoomMagnet.reset();m_zoomInput=ZoomInput::None;m_zoomVelocityClock.invalidate();
+        m_zoomHudIdle.stop();m_zoomMagnet.reset();m_zoomInput=ZoomInput::None;m_zoomVelocityClock.invalidate();m_zoomSampleTime=0;
         if(!m_zoomGestureActive)return;
         m_zoomGestureActive=false;m_zoomGestureLatched=false;m_zoomGestureStop=0.;
         emit viewZoomGestureChanged();
     }
-    bool incrementalZoom(QPointF pivot,double factor,ZoomInput input){
+    static double velocityInterval(QElapsedTimer &clock,quint64 &previous,quint64 timestamp){
+        const auto elapsed=clock.isValid()?clock.restart():0;
+        if(!clock.isValid())clock.start();
+        const auto dt=timestamp?(timestamp>previous&&previous?timestamp-previous:0):elapsed;
+        previous=timestamp;
+        return double(dt);
+    }
+    bool incrementalZoom(QPointF pivot,double factor,ZoomInput input,quint64 timestamp=0){
         if(!std::isfinite(factor)||factor<=0.)return false;
         if(factor==1.)return true;
         const double current=viewScale();
-        if(m_zoomInput!=input){endZoomGesture();m_zoomInput=input;m_zoomRaw=current;}
+        if(m_zoomInput!=input){endZoomGesture();m_zoomInput=input;m_zoomRaw=current;
+            if(input==ZoomInput::Native)m_zoomSampleTime=m_nativeBeginTime;
+        }
         // Accumulate unsnapped input. Otherwise repeated small increments
         // never escape a rendered scale that has latched to a landmark.
         const double beforeRaw=m_zoomRaw;
         m_zoomRaw=std::clamp(m_zoomRaw*factor,.01,100.);
-        const auto dt=m_zoomVelocityClock.isValid()?m_zoomVelocityClock.restart():0;
-        if(!m_zoomVelocityClock.isValid())m_zoomVelocityClock.start();
+        const auto dt=velocityInterval(m_zoomVelocityClock,m_zoomSampleTime,timestamp);
         const auto speed=canvas_zoom::speed(std::log(m_zoomRaw/beforeRaw),dt);
         const auto target=m_zoomMagnet.apply(m_zoomRaw,zoomSnapAllowed(),speed);
         if(target!=current&&!navigate(m_view,pivot,pivot,target/current,true))return false;
@@ -1514,10 +1523,15 @@ protected:
         m_zoomHudIdle.start();
         return true;
     }
-    bool handleNativeGesture(Qt::NativeGestureType kind,QPointF pivot,double value,QPointF delta) {
+    bool handleNativeGesture(Qt::NativeGestureType kind,QPointF pivot,double value,QPointF delta,quint64 timestamp=0) {
         if(!m_open||m_drawing||m_navigating)return false;
-        if(kind==Qt::BeginNativeGesture||kind==Qt::EndNativeGesture){endRotationGesture();endZoomGesture();return true;}
-        if(kind==Qt::ZoomNativeGesture)return incrementalZoom(pivot,1+value,ZoomInput::Native);
+        if(kind==Qt::BeginNativeGesture||kind==Qt::EndNativeGesture){
+            endRotationGesture();endZoomGesture();
+            m_nativeBeginTime=kind==Qt::BeginNativeGesture?timestamp:0;
+            m_rotationSampleTime=m_nativeBeginTime;
+            return true;
+        }
+        if(kind==Qt::ZoomNativeGesture)return incrementalZoom(pivot,1+value,ZoomInput::Native,timestamp);
         if(kind==Qt::PanNativeGesture)return navigate(m_view,pivot,pivot+delta,1.,true);
         if(kind==Qt::RotateNativeGesture){
             if(!m_rotationEnabled)return true;
@@ -1530,8 +1544,7 @@ protected:
                 // Native trackpads emit incremental packets. Retain the
                 // unsnapped value even while the rendered angle is latched.
                 m_nativeRawRotation=std::remainder(m_nativeRawRotation.value_or(before)+change,turn);
-                const auto dt=m_rotationVelocityClock.isValid()?m_rotationVelocityClock.restart():0;
-                if(!m_rotationVelocityClock.isValid())m_rotationVelocityClock.start();
+                const auto dt=velocityInterval(m_rotationVelocityClock,m_rotationSampleTime,timestamp);
                 const auto target=magneticRotation(*m_nativeRawRotation,canvas_zoom::speed(change,dt));
                 change=std::remainder(target-before,turn);
             }
@@ -4047,6 +4060,7 @@ private:
     double m_navLastSpan=1.,m_navLastAngle=0.;
     double m_viewGuideRadius=44.,m_viewGuideAngle=0.;
     QElapsedTimer m_rotationVelocityClock,m_zoomVelocityClock;
+    quint64 m_rotationSampleTime=0,m_zoomSampleTime=0,m_nativeBeginTime=0;
     std::optional<double> m_nativeRawRotation,m_rotationMagnet;
     canvas_zoom::Magnet m_zoomMagnet;
     ZoomInput m_zoomInput=ZoomInput::None;

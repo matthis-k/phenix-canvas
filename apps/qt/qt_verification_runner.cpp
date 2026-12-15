@@ -3072,9 +3072,11 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         return 8;
                     canvas->setTool("phenix.ink.pen");
                     const auto rotateAt=canvas->mapToScene({canvas->width()/2.,canvas->height()/2.});
+                    ulong nativeStamp=100000;
                     const auto rotate=[&](Qt::NativeGestureType kind,double amount){
                         QNativeGestureEvent event(kind,QPointingDevice::primaryPointingDevice(),2,rotateAt,rotateAt,
                                                   QPointF(window->mapToGlobal(rotateAt.toPoint())),amount,{});
+                        event.setTimestamp(nativeStamp+=10000); // deterministic low-velocity fixture
                         QCoreApplication::sendEvent(window,&event);
                     };
                     const auto originalScale=canvas->viewScale();
@@ -3183,9 +3185,11 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     canvas->setSnapViewZoom(true);
                     auto wheelView=zoomView;wheelView["scale"]=.99;
                     if(!setView(wheelView))return 8;
+                    ulong wheelStamp=500000;
                     const auto zoomWheel=[&](int delta){
                         QWheelEvent event(rotateAt,QPointF(window->mapToGlobal(rotateAt.toPoint())),{},QPoint(0,delta),
                                           Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+                        event.setTimestamp(wheelStamp+=100);
                         QCoreApplication::sendEvent(canvas,&event);
                     };
                     zoomWheel(7);zoomWheel(7);
@@ -3240,7 +3244,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     // Fit Width starts below that actual chrome, not an assumed top.
                     const auto *status=findUi("interactionStatusStrip");
                     const double statusHeight=visible("interactionStatusStrip")&&status?status->property("height").toReal():0.;
-                    const double fitWidthTop=std::max(edge("safeMargin"),edge("guidanceTop")+statusHeight)+16.;
+                    const double fitWidthTop=std::max(edge("safeMargin"),edge("guidanceTop")+edge("guidanceContentInset")+statusHeight)+16.;
                     if(!check(click("fitNotebookWidth")&&canvas->viewScale()>a4FitScale&&
                               widthMatches(projectedPaper(210.,297.))&&
                               qAbs(projectedPaper(210.,297.).top()-fitWidthTop)<1.&&
@@ -5343,9 +5347,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     const double left=right?0.:dockItem->x()+dockItem->width();
                     const double end=right?dockItem->x():window->width();
                     return std::abs(statusStrip->x()+statusStrip->width()/2.-(left+end)/2.)<1.&&
-                        std::abs(statusStrip->y())<1.&&
-                        statusStrip->property("topLeftRadius").toDouble()==0.&&
-                        statusStrip->property("topRightRadius").toDouble()==0.&&
+                        std::abs(statusStrip->y()-window->property("guidanceTop").toDouble()-window->property("guidanceContentInset").toDouble())<1.&&
                         statusStrip->property("radius").toDouble()>0.;
                 };
                 if(!centeredStatus()||

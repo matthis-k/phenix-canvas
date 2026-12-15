@@ -260,7 +260,7 @@ void CanvasItem::wheelEvent(QWheelEvent *e) {
         navigate(m_view,pivot,pivot+QPointF(pixels),1.,true);
     else {
         const double delta=pixels.isNull()?e->angleDelta().y():pixels.y()*3.;
-        if(delta!=0.)incrementalZoom(pivot,std::pow(1.0015,delta),ZoomInput::Wheel);
+        if(delta!=0.)incrementalZoom(pivot,std::pow(1.0015,delta),ZoomInput::Wheel,e->timestamp());
     }
     e->accept();
 }
@@ -325,7 +325,7 @@ bool CanvasItem::eventFilter(QObject *watched, QEvent *event) {
         auto *e=static_cast<QNativeGestureEvent *>(event);
         const auto pos=mapFromScene(e->position());
         if(!m_open||m_drawing||!contains(pos)||overInputExclusion(e->position()))return false;
-        if(handleNativeGesture(e->gestureType(),pos,e->value(),e->delta())){
+        if(handleNativeGesture(e->gestureType(),pos,e->value(),e->delta(),e->timestamp())){
             e->accept();return true;
         }
         return false;

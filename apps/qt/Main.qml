@@ -2204,11 +2204,11 @@ ApplicationWindow {
         objectName:"canvasErrorStatus"
         width:Math.max(1,Math.min(implicitWidth,root.guidanceRight-root.guidanceLeft-16))
         x:(root.guidanceLeft+root.guidanceRight-width)/2
-        y:root.guidanceTop+(interactionStrip.visible?interactionStrip.height+8:0)
+        y:interactionStrip.visible?interactionStrip.y+interactionStrip.height+8:root.guidanceTop+root.guidanceContentInset
         visible:canvas.error.length>0; text:canvas.error; color:"#a32020";z:6
         wrapMode:Text.WordWrap;horizontalAlignment:Text.AlignHCenter
-        padding:8;topPadding:8+(interactionStrip.visible?0:root.guidanceContentInset)
-        background:Rectangle{radius:8;topLeftRadius:interactionStrip.visible?8:0;topRightRadius:interactionStrip.visible?8:0;color:"#fff1f0"}
+        padding:8
+        background:Rectangle{radius:8;color:"#fff1f0"}
     }
     component SwatchPaletteSelector: ComboBox {
         id:selector
@@ -2569,6 +2569,8 @@ ApplicationWindow {
             if(commit&&changed)pagePicker.reorder(source,target)
         }
         interactive:!reordering
+        // Keep the grabbed delegate alive during edge scrolling, even if its original slot leaves the viewport.
+        cacheBuffer:reordering?Math.max(height,Math.abs(contentY-dragOriginY)+height):height
         onPresentingChanged:if(!presenting&&reordering)endReorder(false)
         Timer {
             interval:16;repeat:true;running:pageList.reordering
@@ -2734,7 +2736,9 @@ ApplicationWindow {
                         onGrabChanged:transition=>{
                             if(transition===PointerDevice.GrabExclusive){
                                 const p=pageList.mapFromItem(null,centroid.scenePosition.x,centroid.scenePosition.y)
-                                pageList.beginReorder(pageRow,p.y)
+                                const press=pageList.mapFromItem(null,centroid.scenePressPosition.x,centroid.scenePressPosition.y)
+                                pageList.beginReorder(pageRow,press.y)
+                                pageList.updateReorder(p.y)
                             }else if(transition===PointerDevice.CancelGrabExclusive)pageList.endReorder(false)
                             else if(transition===PointerDevice.UngrabExclusive&&pageList.reordering)pageList.endReorder(true)
                         }
