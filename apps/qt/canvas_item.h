@@ -246,6 +246,8 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(bool snapViewZoom READ snapViewZoom WRITE setSnapViewZoom NOTIFY snapViewZoomChanged)
     Q_PROPERTY(bool viewZoomGestureActive READ viewZoomGestureActive NOTIFY viewZoomGestureChanged)
     Q_PROPERTY(QPointF viewZoomGestureCenter READ viewZoomGestureCenter NOTIFY viewZoomGestureChanged)
+    Q_PROPERTY(double viewGuideRadius READ viewGuideRadius NOTIFY viewZoomGestureChanged)
+    Q_PROPERTY(double viewGuideAngle READ viewGuideAngle NOTIFY viewZoomGestureChanged)
     Q_PROPERTY(bool viewZoomSnapLatched READ viewZoomSnapLatched NOTIFY viewZoomGestureChanged)
     Q_PROPERTY(QVariantList viewZoomGuides READ viewZoomGuides CONSTANT)
     Q_PROPERTY(bool rotationEnabled READ rotationEnabled WRITE setRotationEnabled NOTIFY rotationEnabledChanged)
@@ -293,7 +295,7 @@ public:
         m_fingerDraw=QSettings().value("input/fingerInk",false).toBool();
         m_threeFingerPageSwipe=QSettings().value("input/threeFingerPageSwipe",true).toBool();
         m_rotationEnabled=QSettings().value("input/viewportRotation",true).toBool();
-        m_snapViewRotation=QSettings().value("input/snapViewportRotation",false).toBool();
+        m_snapViewRotation=QSettings().value("input/snapViewportRotation",true).toBool();
         m_snapViewZoom=QSettings().value("input/snapViewportZoom",true).toBool();
 
         m_hold.setSingleShot(true);
@@ -686,6 +688,13 @@ public:
         if(menu.value("blocked").toBool())return false;
         auto sections=menu.value("sections").toArray().toVariantList();
         sections=extensionContextSections(pos,false,true)+sections;
+        // Paper is a page action, not an object/tool action. Preserve hit and handle precedence.
+        if(!includeSettings&&!m_diagnosticRecording&&pageAcceptsInput(pos,QString{})&&
+           !object(canvas_context_placement(pos.x(),pos.y(),false)).value("occupied").toBool(true)){
+            QVariantMap choice{{"label",tr("Background / paper…")},{"pagePaper",true}};
+            QVariantMap menu{{"title",tr("Page")},{"choices",QVariantList{choice}}};
+            sections.append(QVariantMap{{"menu",menu}});
+        }
         if(sections.isEmpty())return false;
         emit contextRequested(sections,pos);return true;
     }
@@ -977,6 +986,8 @@ public:
     }
     bool viewZoomGestureActive()const{return m_zoomGestureActive;}
     QPointF viewZoomGestureCenter()const{return m_zoomGestureCenter;}
+    double viewGuideRadius()const{return m_viewGuideRadius;}
+    double viewGuideAngle()const{return m_viewGuideAngle;}
     bool viewZoomSnapLatched()const{return m_zoomGestureLatched;}
     QVariantList viewZoomGuides()const{
         QVariantList values;
@@ -1427,10 +1438,12 @@ protected:
         return true;
     }
     void wheelEvent(QWheelEvent *e) override;
-    double magneticRotation(double raw){
+    double magneticRotation(double raw,double speed){
         constexpr double pi=3.14159265358979323846,turn=2.*pi,step=pi/2.;
-        constexpr double acquire=10.*pi/180.,release=14.*pi/180.;
-        if(!m_snapViewRotation)return raw;
+        constexpr double acquire=12.*pi/180.,release=18.*pi/180.;
+        if(!m_snapViewRotation||!canvas_zoom::slowEnough(speed,m_rotationMagnet.has_value(),20.*pi/180.,60.*pi/180.)){
+            m_rotationMagnet.reset();return raw;
+        }
         if(m_rotationMagnet){
             const double error=std::remainder(*m_rotationMagnet-raw,turn);
             if(std::abs(error)<=release)return raw+error;
@@ -1459,6 +1472,7 @@ protected:
     void endRotationGesture(){
         m_nativeRotationIdle.stop();
         m_nativeRawRotation.reset();
+        m_rotationVelocityClock.invalidate();
         m_rotationMagnet.reset();
         hideRotationLevel();
     }
@@ -1467,16 +1481,17 @@ protected:
         // Native trace replay and recording remain independent of local settings.
         return m_snapViewZoom&&!m_nativeReplay&&!m_diagnosticRecording;
     }
-    void showZoomGesture(QPointF center){
+    void showZoomGesture(QPointF center,double radius=44.,double angle=0.){
         const bool latched=m_zoomMagnet.latched();
         const double stop=latched?viewScale():0.;
-        if(m_zoomGestureActive&&m_zoomGestureCenter==center&&m_zoomGestureStop==stop)return;
+        if(m_zoomGestureActive&&m_zoomGestureCenter==center&&m_zoomGestureStop==stop&&m_viewGuideRadius==radius&&m_viewGuideAngle==angle)return;
+        m_viewGuideRadius=radius;m_viewGuideAngle=angle;
         m_zoomGestureStop=stop;
         m_zoomGestureActive=true;m_zoomGestureCenter=center;m_zoomGestureLatched=latched;
         emit viewZoomGestureChanged();
     }
     void endZoomGesture(){
-        m_zoomHudIdle.stop();m_zoomMagnet.reset();m_zoomInput=ZoomInput::None;
+        m_zoomHudIdle.stop();m_zoomMagnet.reset();m_zoomInput=ZoomInput::None;m_zoomVelocityClock.invalidate();
         if(!m_zoomGestureActive)return;
         m_zoomGestureActive=false;m_zoomGestureLatched=false;m_zoomGestureStop=0.;
         emit viewZoomGestureChanged();
@@ -1488,8 +1503,12 @@ protected:
         if(m_zoomInput!=input){endZoomGesture();m_zoomInput=input;m_zoomRaw=current;}
         // Accumulate unsnapped input. Otherwise repeated small increments
         // never escape a rendered scale that has latched to a landmark.
+        const double beforeRaw=m_zoomRaw;
         m_zoomRaw=std::clamp(m_zoomRaw*factor,.01,100.);
-        const auto target=m_zoomMagnet.apply(m_zoomRaw,zoomSnapAllowed());
+        const auto dt=m_zoomVelocityClock.isValid()?m_zoomVelocityClock.restart():0;
+        if(!m_zoomVelocityClock.isValid())m_zoomVelocityClock.start();
+        const auto speed=canvas_zoom::speed(std::log(m_zoomRaw/beforeRaw),dt);
+        const auto target=m_zoomMagnet.apply(m_zoomRaw,zoomSnapAllowed(),speed);
         if(target!=current&&!navigate(m_view,pivot,pivot,target/current,true))return false;
         showZoomGesture(pivot);
         m_zoomHudIdle.start();
@@ -1511,7 +1530,9 @@ protected:
                 // Native trackpads emit incremental packets. Retain the
                 // unsnapped value even while the rendered angle is latched.
                 m_nativeRawRotation=std::remainder(m_nativeRawRotation.value_or(before)+change,turn);
-                const auto target=magneticRotation(*m_nativeRawRotation);
+                const auto dt=m_rotationVelocityClock.isValid()?m_rotationVelocityClock.restart():0;
+                if(!m_rotationVelocityClock.isValid())m_rotationVelocityClock.start();
+                const auto target=magneticRotation(*m_nativeRawRotation,canvas_zoom::speed(change,dt));
                 change=std::remainder(target-before,turn);
             }
             showRotationGesture(pivot,before);
@@ -4021,7 +4042,11 @@ private:
     QPointF m_navCenter;
     double m_navSpan=1,m_navAngle=0.;
     QList<qint64> m_navIds;
-    bool m_rotationEnabled=true,m_snapViewRotation=false,m_navRotationAcquired=false;
+    bool m_rotationEnabled=true,m_snapViewRotation=true,m_navRotationAcquired=false;
+    quint64 m_navSampleTime=0;
+    double m_navLastSpan=1.,m_navLastAngle=0.;
+    double m_viewGuideRadius=44.,m_viewGuideAngle=0.;
+    QElapsedTimer m_rotationVelocityClock,m_zoomVelocityClock;
     std::optional<double> m_nativeRawRotation,m_rotationMagnet;
     canvas_zoom::Magnet m_zoomMagnet;
     ZoomInput m_zoomInput=ZoomInput::None;

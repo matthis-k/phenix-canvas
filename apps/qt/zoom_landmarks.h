@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <limits>
 
 // Pure camera interaction policy. Ratios are exact, even when the displayed
 // percent (e.g. 133%) is rounded. Work in log scale for symmetric pinch feel.
@@ -25,10 +26,19 @@ inline double gap(std::size_t i){
     const double hi=i+1<landmarks.size()?std::log(landmarks[i+1]/landmarks[i]):1.;
     return std::min(lo,hi);
 }
+// Raw velocity, independent of the snapped output. A nonzero delta with
+// no elapsed time cannot safely acquire or hold a snap.
+inline double speed(double delta,double milliseconds){
+    return milliseconds>0.?std::abs(delta)*1000./milliseconds:
+        delta==0.?0.:std::numeric_limits<double>::infinity();
+}
+inline bool slowEnough(double velocity,bool latched,double acquire,double release){
+    return std::isfinite(velocity)&&velocity<=(latched?release:acquire);
+}
 class Magnet{
 public:
-    double apply(double raw,bool enabled){
-        if(!enabled){reset();return raw;}
+    double apply(double raw,bool enabled,double velocity=0.){
+        if(!enabled||!slowEnough(velocity,latched(),.15,.45)){reset();return raw;}
         if(m_latched){
             const auto i=*m_latched;
             if(std::abs(std::log(raw/landmarks[i]))<=std::min(.035,.40*gap(i)))return landmarks[i];

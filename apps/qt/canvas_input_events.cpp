@@ -209,18 +209,24 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     if(!m_navigating||m_navCount!=count||m_navIds!=ids){
         m_navigating=true;m_navCount=count;m_navCenter=center;m_navSpan=span;m_navBase=m_view;
         m_navIds=ids;m_navAngle=angle;m_navRotationAcquired=false;
+        m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;
         endRotationGesture();endZoomGesture();
+        if(count==2&&!terminal)showZoomGesture(center,span/2.,angle);
         return;
     }
     // The small angular dead zone prevents incidental twist while
     // pinching. After acquisition, angle is continuous to the anchor.
     constexpr double pi=3.14159265358979323846;
+    const auto dt=timestamp>m_navSampleTime?timestamp-m_navSampleTime:0;
+    const double rotationSpeed=canvas_zoom::speed(std::remainder(angle-m_navLastAngle,2.*pi),dt);
+    const double zoomSpeed=canvas_zoom::speed(std::log(span/m_navLastSpan),dt);
+    m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;
     double rotation=count==2&&m_rotationEnabled?std::remainder(angle-m_navAngle,2.*pi):0.;
     if(std::abs(rotation)>=5.*pi/180.)m_navRotationAcquired=true;
     if(!m_navRotationAcquired)rotation=0.;
     else if(count==2&&m_rotationEnabled&&!terminal){
         const auto baseRotation=m_navBase.value("rotation").toDouble();
-        rotation=magneticRotation(baseRotation+rotation)-baseRotation;
+        rotation=magneticRotation(baseRotation+rotation,rotationSpeed)-baseRotation;
         showRotationGesture(center,baseRotation);
     }
     // Small stationary movements must not pan/zoom before a tap
@@ -228,12 +234,14 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     if(tap!=1){
         m_pageSwipe.viewportMoved();
         double factor=span/m_navSpan;
-        if(count==2&&!terminal&&(m_zoomGestureActive||std::abs(std::log(factor))>=.012)){
+        if(count==2&&!terminal){
             const auto start=m_navBase.value("scale").toDouble(1.);
             const auto raw=std::clamp(start*factor,.01,100.);
-            factor=m_zoomMagnet.apply(raw,zoomSnapAllowed())/start;
+            // Pure pan must not acquire a zoom snap on its own.
+            const bool zoomChanged=std::abs(std::log(factor))>=.012||m_zoomMagnet.latched();
+            factor=m_zoomMagnet.apply(raw,zoomSnapAllowed()&&zoomChanged,zoomSpeed)/start;
             if(navigate(m_navBase,m_navCenter,center,factor,true,rotation))
-                showZoomGesture(center);
+                showZoomGesture(center,span/2.,angle);
         }else navigate(m_navBase,m_navCenter,center,factor,true,rotation);
     }
 }
