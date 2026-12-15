@@ -35,24 +35,77 @@ inline double speed(double delta,double milliseconds){
 inline bool slowEnough(double velocity,bool latched,double acquire,double release){
     return std::isfinite(velocity)&&velocity<=(latched?release:acquire);
 }
+struct Tuning { double acquire, release, fullSpeed, acquireSpeed, releaseSpeed; };
+inline constexpr Tuning zoomTuning{.020,.035,.03,.25,.45};
+inline constexpr double degree=3.14159265358979323846/180.;
+inline constexpr Tuning rotationTuning{12.*degree,18.*degree,5.*degree,40.*degree,60.*degree};
+inline constexpr Tuning panTuning{6.,10.,10.,100.,180.};
+inline double smoothstep(double t){t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);}
+inline double tolerance(double maximum,double velocity,double full,double cutoff){
+    if(!std::isfinite(velocity))return 0.;
+    return maximum*(1.-smoothstep((std::abs(velocity)-full)/(cutoff-full)));
+}
+// A common scalar policy: raw coordinates never freeze. Release blocks the
+// same landmark until spatial exit or a deliberate reversal toward it.
+// The residual correction decays by travelled distance, never by a timer.
+class AdaptiveMagnet {
+public:
+    double apply(double raw,double candidate,bool enabled,double velocity,Tuning tuning){
+        if(!enabled||!std::isfinite(raw)||!std::isfinite(candidate)){reset();return raw;}
+        const double delta=m_previous?raw-*m_previous:0.;
+        const double acquire=tolerance(tuning.acquire,velocity,tuning.fullSpeed,tuning.acquireSpeed);
+        const double release=tolerance(tuning.release,velocity,tuning.fullSpeed,tuning.releaseSpeed);
+        bool justReleased=false;
+        if(m_target){
+            if(release>0.&&std::abs(raw-*m_target)<=release){
+                m_previous=raw;m_correction=*m_target-raw;return *m_target;
+            }
+            m_blocked=m_target;m_target.reset();justReleased=true;
+            m_residual=m_correction;m_travel=0.;
+            m_decay=std::max(std::abs(m_residual)*1.5,tuning.acquire*.25);
+        }
+        if(m_blocked&&!justReleased){
+            const double error=raw-*m_blocked;
+            const bool returning=m_previous&&std::abs(error)+1.e-9<std::abs(*m_previous-*m_blocked);
+            if(std::abs(error)>tuning.release||returning)m_blocked.reset();
+        }
+        if(!justReleased&&acquire>0.&&std::abs(raw-candidate)<=acquire&&
+           (!m_blocked||std::abs(candidate-*m_blocked)>1.e-8)){
+            m_target=candidate;m_residual=0.;m_correction=candidate-raw;m_previous=raw;
+            return candidate;
+        }
+        if(m_decay>0.){
+            m_travel+=std::abs(delta);
+            m_correction=m_residual*(1.-smoothstep(m_travel/m_decay));
+            if(m_travel>=m_decay){m_residual=0.;m_decay=0.;m_correction=0.;}
+        }else m_correction=0.;
+        m_previous=raw;return raw+m_correction;
+    }
+    void reset(){m_target.reset();m_blocked.reset();m_previous.reset();m_residual=m_travel=m_decay=m_correction=0.;}
+    bool latched()const{return m_target.has_value();}
+    bool active()const{return latched()||m_decay>0.;}
+    double correction()const{return m_correction;}
+    std::optional<double> target()const{return m_target;}
+private:
+    std::optional<double> m_target,m_blocked,m_previous;
+    double m_residual=0.,m_travel=0.,m_decay=0.,m_correction=0.;
+};
 class Magnet{
 public:
     double apply(double raw,bool enabled,double velocity=0.){
-        if(!enabled||!slowEnough(velocity,latched(),.15,.45)){reset();return raw;}
-        if(m_latched){
-            const auto i=*m_latched;
-            if(std::abs(std::log(raw/landmarks[i]))<=std::min(.035,.40*gap(i)))return landmarks[i];
-            reset();
-        }
-        if(!slowEnough(velocity,false,.15,.45))return raw;
+        if(!enabled||!std::isfinite(raw)||raw<=0.){reset();return raw;}
         const auto i=nearest(raw);
-        if(std::abs(std::log(raw/landmarks[i]))>std::min(.019,.22*gap(i)))return raw;
-        m_latched=i;
-        return landmarks[i];
+        const auto target=m_magnet.target();
+        const auto limit=target?nearest(std::exp(*target)):i;
+        auto tuning=zoomTuning;
+        tuning.acquire=std::min(tuning.acquire,.22*gap(limit));
+        tuning.release=std::min(tuning.release,.40*gap(limit));
+        return std::exp(m_magnet.apply(std::log(raw),std::log(landmarks[i]),enabled,velocity,tuning));
     }
-    void reset(){m_latched.reset();}
-    bool latched()const{return m_latched.has_value();}
+    void reset(){m_magnet.reset();}
+    bool latched()const{return m_magnet.latched();}
+    bool active()const{return m_magnet.active();}
 private:
-    std::optional<std::size_t> m_latched;
+    AdaptiveMagnet m_magnet;
 };
 }

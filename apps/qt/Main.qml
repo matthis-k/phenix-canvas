@@ -1729,6 +1729,18 @@ ApplicationWindow {
             color:root.uiSurface;radius:12;border.color:root.uiOutline
         }
     }
+    // Alignment feedback is independent of the finger-anchored radial guide.
+    Repeater {
+        model:canvas.viewPanGuides
+        delegate:Rectangle {
+            required property var modelData
+            z:5;enabled:false;color:root.uiPrimary;opacity:.8
+            x:modelData.vertical?Math.max(0,Math.min(canvas.width-2,modelData.position-1)):0
+            y:modelData.vertical?0:Math.max(0,Math.min(canvas.height-2,modelData.position-1))
+            width:modelData.vertical?2:canvas.width
+            height:modelData.vertical?canvas.height:2
+        }
+    }
     readonly property bool hasViewportRotation:Math.abs(canvas.viewRotation)>0.000001
     readonly property bool hasViewportZoom:Math.abs(canvas.viewScale-1)>0.000001
     function zoomPercent(scale) {
@@ -3403,6 +3415,12 @@ ApplicationWindow {
                         text:qsTr("Snap to common zoom levels");checked:canvas.snapViewZoom;visible:fileMenu.appSettings
                         Accessible.description:qsTr("Gently snap near familiar zoom ratios without limiting free zoom.")
                         onToggled:canvas.snapViewZoom=checked
+                    }
+                    Switch {
+                        objectName:"snapViewportPan"
+                        text:qsTr("Snap to page alignment");checked:canvas.snapViewPan;visible:fileMenu.appSettings
+                        Accessible.description:qsTr("Slowly align a finite page to viewport centre or edges. Infinite pages move freely.")
+                        onToggled:canvas.snapViewPan=checked
                     }
                     UtilitySection{text:qsTr("APPEARANCE");visible:fileMenu.appSettings}
                     ComboBox {

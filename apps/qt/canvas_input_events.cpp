@@ -122,6 +122,7 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
                  quint64 timestamp,Qt::KeyboardModifiers modifiers,const QJsonArray &nativeContacts) {
     const bool terminal=phase==QEvent::TouchEnd || phase==QEvent::TouchCancel;
     if(terminal||phase==QEvent::TouchBegin||points.size()!=2){endRotationGesture();endZoomGesture();}
+    if(terminal||phase==QEvent::TouchBegin||points.size()>2)endPanGesture();
     m_touchContacts=!terminal;
     if(phase==QEvent::TouchBegin)m_touchBlocked=false;
     // A contact sequence ignored while another device owns the canvas
@@ -209,8 +210,8 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     if(!m_navigating||m_navCount!=count||m_navIds!=ids){
         m_navigating=true;m_navCount=count;m_navCenter=center;m_navSpan=span;m_navBase=m_view;
         m_navIds=ids;m_navAngle=angle;m_navRotationAcquired=false;
-        m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;
-        endRotationGesture();endZoomGesture();
+        m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;m_navRawRotation=0.;
+        endRotationGesture();endZoomGesture();endPanGesture();
         if(count==2&&!terminal)showZoomGesture(center,span/2.,angle);
         return;
     }
@@ -218,10 +219,14 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     // pinching. After acquisition, angle is continuous to the anchor.
     constexpr double pi=3.14159265358979323846;
     const auto dt=timestamp>m_navSampleTime?timestamp-m_navSampleTime:0;
-    const double rotationSpeed=canvas_zoom::speed(std::remainder(angle-m_navLastAngle,2.*pi),dt);
+    const double angularDelta=std::remainder(angle-m_navLastAngle,2.*pi);
+    const double rotationSpeed=canvas_zoom::speed(angularDelta,dt);
     const double zoomSpeed=canvas_zoom::speed(std::log(span/m_navLastSpan),dt);
-    m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;
-    double rotation=count==2&&m_rotationEnabled?std::remainder(angle-m_navAngle,2.*pi):0.;
+    const auto motion=center-m_navLastCenter;
+    const QPointF panSpeed(canvas_zoom::speed(motion.x(),dt),canvas_zoom::speed(motion.y(),dt));
+    m_navRawRotation+=angularDelta;
+    m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;
+    double rotation=count==2&&m_rotationEnabled?m_navRawRotation:0.;
     if(std::abs(rotation)>=5.*pi/180.)m_navRotationAcquired=true;
     if(!m_navRotationAcquired)rotation=0.;
     else if(count==2&&m_rotationEnabled&&!terminal){
@@ -238,15 +243,15 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
             const auto start=m_navBase.value("scale").toDouble(1.);
             const auto raw=std::clamp(start*factor,.01,100.);
             // Pure pan must not acquire a zoom snap on its own.
-            const bool zoomChanged=std::abs(std::log(factor))>=.012||m_zoomMagnet.latched();
+            const bool zoomChanged=std::abs(std::log(factor))>=.012||m_zoomMagnet.active();
             factor=m_zoomMagnet.apply(raw,zoomSnapAllowed()&&zoomChanged,zoomSpeed)/start;
-            if(navigate(m_navBase,m_navCenter,center,factor,true,rotation))
+            if(navigate(m_navBase,m_navCenter,touchPanTarget(center,factor,rotation,panSpeed),factor,true,rotation))
                 showZoomGesture(center,span/2.,angle);
-        }else navigate(m_navBase,m_navCenter,center,factor,true,rotation);
+        }else navigate(m_navBase,m_navCenter,touchPanTarget(center,factor,rotation,panSpeed),factor,true,rotation);
     }
 }
 
-void CanvasItem::touchUngrabEvent() { if (m_touchDrawing) cancel(); endRotationGesture(); endZoomGesture(); m_input.touchTap(3,0,{});m_navigating = false; m_touchContacts=false; m_touchBlocked=false; m_pageSwipe.reset(); }
+void CanvasItem::touchUngrabEvent() { if (m_touchDrawing) cancel(); endRotationGesture(); endZoomGesture(); endPanGesture(); m_input.touchTap(3,0,{});m_navigating = false; m_touchContacts=false; m_touchBlocked=false; m_pageSwipe.reset(); }
 
 void CanvasItem::wheelEvent(QWheelEvent *e) {
     if(m_diagnosticRecording)diagnosticEvent("wheel",{{"source_ms",double(e->timestamp())},
@@ -257,7 +262,7 @@ void CanvasItem::wheelEvent(QWheelEvent *e) {
     const auto pixels=e->pixelDelta();
     const auto pivot=e->position();
     if(!pixels.isNull() && !(e->modifiers()&Qt::ControlModifier))
-        navigate(m_view,pivot,pivot+QPointF(pixels),1.,true);
+        incrementalPan(pivot,QPointF(pixels),e->timestamp());
     else {
         const double delta=pixels.isNull()?e->angleDelta().y():pixels.y()*3.;
         if(delta!=0.)incrementalZoom(pivot,std::pow(1.0015,delta),ZoomInput::Wheel,e->timestamp());
