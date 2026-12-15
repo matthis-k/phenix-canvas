@@ -324,6 +324,8 @@ public:
         m_zoomHudIdle.setSingleShot(true);
         m_zoomHudIdle.setInterval(320);
         connect(&m_zoomHudIdle,&QTimer::timeout,this,&CanvasItem::endZoomGesture);
+        m_panHudIdle.setSingleShot(true);m_panHudIdle.setInterval(320);
+        connect(&m_panHudIdle,&QTimer::timeout,this,&CanvasItem::endPanGesture);
         m_nativeRotationIdle.setSingleShot(true);
         m_nativeRotationIdle.setInterval(240);
         connect(&m_nativeRotationIdle,&QTimer::timeout,this,&CanvasItem::hideRotationLevel);
@@ -1456,32 +1458,36 @@ protected:
         return m_rotationMagnet.apply(raw,nearest,m_snapViewRotation&&!m_nativeReplay&&!m_diagnosticRecording,speed,canvas_zoom::rotationTuning);
     }
     void endPanGesture(){
-        m_panX.reset();m_panY.reset();m_panVelocityClock.invalidate();m_panSampleTime=0;
+        m_panHudIdle.stop();m_panX.reset();m_panY.reset();m_panGuideX=m_panGuideY=-1;
+        m_panVelocityClock.invalidate();m_panSampleTime=0;
         if(!m_panGuides.isEmpty()){m_panGuides.clear();emit viewPanGuidesChanged();}
     }
     QPointF panCorrection(const QRectF &sheet,QPointF speed,bool xMoved,bool yMoved){
         if(!m_snapViewPan||m_sheet.isEmpty()||m_nativeReplay||m_diagnosticRecording){endPanGesture();return {};}
         // Snap the actual sheet centre or matching edges to the viewport.
         // Coordinates are Qt logical pixels (dp); infinite pages stay free.
-        auto axis=[&](canvas_zoom::AdaptiveMagnet &magnet,double center,double extent,double viewport,double velocity,bool moved){
+        auto axis=[&](canvas_zoom::AdaptiveMagnet &magnet,int &guide,double center,double extent,double viewport,double velocity,bool moved){
             if(!moved&&!magnet.active())return 0.;
             const std::array<double,3> candidates{viewport/2.,extent/2.,viewport-extent/2.};
-            const double target=*std::min_element(candidates.begin(),candidates.end(),[&](double a,double b){
+            const int nearest=int(std::min_element(candidates.begin(),candidates.end(),[&](double a,double b){
                 return std::abs(a-center)<std::abs(b-center);
-            });
-            return magnet.apply(center,target,true,velocity,canvas_zoom::panTuning)-center;
+            })-candidates.begin());
+            if(guide<0||(!magnet.active()&&guide!=nearest)){magnet.reset();guide=nearest;}
+            // Express the value relative to its identified alignment guide,
+            // so changing zoom/rotation cannot leave a stale edge target.
+            const double error=center-candidates[guide];
+            return magnet.apply(error,0.,true,velocity,canvas_zoom::panTuning)-error;
         };
-        const QPointF correction(axis(m_panX,sheet.center().x(),sheet.width(),width(),speed.x(),xMoved),
-                                 axis(m_panY,sheet.center().y(),sheet.height(),height(),speed.y(),yMoved));
+        const QPointF correction(axis(m_panX,m_panGuideX,sheet.center().x(),sheet.width(),width(),speed.x(),xMoved),
+                                 axis(m_panY,m_panGuideY,sheet.center().y(),sheet.height(),height(),speed.y(),yMoved));
         QVariantList guides;
-        auto guide=[&](const canvas_zoom::AdaptiveMagnet &magnet,double viewport,double extent,bool vertical){
-            if(const auto t=magnet.target()){
-                const double at=std::abs(*t-viewport/2.)<1.e-7?viewport/2.:
-                    std::abs(*t-extent/2.)<1.e-7?0.:viewport;
+        auto guide=[&](const canvas_zoom::AdaptiveMagnet &magnet,int index,double viewport,bool vertical){
+            if(magnet.latched()){
+                const double at=index==0?viewport/2.:index==1?0.:viewport;
                 guides.append(QVariantMap{{"vertical",vertical},{"position",at}});
             }
         };
-        guide(m_panX,width(),sheet.width(),true);guide(m_panY,height(),sheet.height(),false);
+        guide(m_panX,m_panGuideX,width(),true);guide(m_panY,m_panGuideY,height(),false);
         if(guides!=m_panGuides){m_panGuides=guides;emit viewPanGuidesChanged();}
         return correction;
     }
@@ -1500,6 +1506,7 @@ protected:
         const auto rawSheet=viewTransform(m_view).mapRect(m_sheet).translated(delta-previous);
         const auto correction=panCorrection(rawSheet,{canvas_zoom::speed(delta.x(),dt),canvas_zoom::speed(delta.y(),dt)},
             delta.x()!=0.,delta.y()!=0.);
+        m_panHudIdle.start();
         return navigate(m_view,pivot,pivot+delta+correction-previous,1.,true);
     }
     void showRotationGesture(QPointF center,double start) {
@@ -4082,7 +4089,7 @@ private:
     QThreadPool m_saveWorker;
     quint64 m_autosaveToken=0,m_saveRevision=0;
     bool m_autosaveRunning=false,m_autosavePending=false;
-    QTimer m_frame, m_save, m_hold,m_penHold,m_zoomSettle,m_prefetchIdle,m_nativeRotationIdle,m_zoomHudIdle;
+    QTimer m_frame, m_save, m_hold,m_penHold,m_zoomSettle,m_prefetchIdle,m_nativeRotationIdle,m_zoomHudIdle,m_panHudIdle;
     QPointF m_penHoldOrigin;
     QVariantList m_penHoldSections;
     bool m_pointerSettingsMouse=false;
@@ -4100,7 +4107,7 @@ private:
     bool m_cull=true;
     QJsonObject m_navBase;
     QPointF m_navCenter;
-    double m_navSpan=1,m_navAngle=0.;
+    double m_navSpan=1.;
     QList<qint64> m_navIds;
     bool m_rotationEnabled=true,m_snapViewRotation=true,m_navRotationAcquired=false;
     quint64 m_navSampleTime=0;
@@ -4111,6 +4118,7 @@ private:
     std::optional<double> m_nativeRawRotation;
     canvas_zoom::AdaptiveMagnet m_rotationMagnet,m_panX,m_panY;
     bool m_snapViewPan=true;
+    int m_panGuideX=-1,m_panGuideY=-1;
     QVariantList m_panGuides;
     QElapsedTimer m_panVelocityClock;
     quint64 m_panSampleTime=0;

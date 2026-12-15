@@ -209,7 +209,7 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     const double angle=count==2?std::atan2(second.y()-first.y(),second.x()-first.x()):0.;
     if(!m_navigating||m_navCount!=count||m_navIds!=ids){
         m_navigating=true;m_navCount=count;m_navCenter=center;m_navSpan=span;m_navBase=m_view;
-        m_navIds=ids;m_navAngle=angle;m_navRotationAcquired=false;
+        m_navIds=ids;m_navRotationAcquired=false;
         m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;m_navRawRotation=0.;
         endRotationGesture();endZoomGesture();endPanGesture();
         if(count==2&&!terminal)showZoomGesture(center,span/2.,angle);

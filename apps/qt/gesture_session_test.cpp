@@ -57,7 +57,7 @@ int main() {
     check(!pan.latched()&&release>100.&&release<111.,"slow crossing releases with spatial transition");
     check(!pan.latched()&&close(pan.apply(130.,100.,true,5.,panTuning),130.),"residual fully decays");
     check(close(pan.apply(104.,100.,true,5.,panTuning),100.)&&pan.latched(),"reversal reacquires");
-    check(!pan.latched()||close(pan.apply(104.,100.,false,5.,panTuning),104.),"toggle clears correction");
+    check(close(pan.apply(104.,100.,false,5.,panTuning),104.)&&!pan.latched(),"toggle clears correction");
     AdaptiveMagnet rotate;
     check(close(rotate.apply(82.*degree,90.*degree,true,2.*degree,rotationTuning),90.*degree),"slow rotation captures");
     rotate.apply(83.*degree,90.*degree,true,80.*degree,rotationTuning);
