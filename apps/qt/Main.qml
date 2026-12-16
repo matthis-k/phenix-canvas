@@ -1859,16 +1859,30 @@ ApplicationWindow {
             for(let i=0;i<stops.length;++i)if(stops[i]>currentZoom*(1+1e-8))return stops[i]
             return 0
         }
+        function smoothFade(from, to, value) {
+            const t=Math.max(0,Math.min(1,(value-from)/(to-from)))
+            return t*t*(3-2*t)
+        }
+        function majorStop(stop) { return [.25,.5,1,2,4,8].includes(stop) }
         function detailOpacity(stop, radius) {
-            // Always retain the two adjacent stops (where they can be
-            // drawn). Thin the others smoothly, not by jumping list index.
-            if(stop===below||stop===above)return 1
-            if([.25,.5,1,2,4,8].includes(stop))
-                return Math.max(.22,Math.min(1,(radius-8)/28))
-            const distance=Math.abs(Math.log2(stop/currentZoom))
-            const fade=Math.max(0,Math.min(1,(1.05-distance)/.60))
-            const spacing=Math.max(0,Math.min(1,(Math.abs(radius-viewportFeedback.activeRadius)-8)/13))
-            return fade*spacing
+            // Fade by separation on the screen, not by zoom ratio alone.
+            // Keep a quiet major scaffold and preserve the adjacent stops.
+            const gap=Math.abs(radius-viewportFeedback.activeRadius)
+            if(stop===below||stop===above)
+                return .76-.44*smoothFade(30,156,gap)
+            if(majorStop(stop))
+                return .18+.42*(1-smoothFade(34,160,gap))
+            const scaleGap=Math.abs(Math.log2(stop/currentZoom))
+            return .52*smoothFade(8,21,gap)*(1-smoothFade(38,90,gap))*
+                (1-smoothFade(.45,1.05,scaleGap))
+        }
+        function labelOpacity(stop, radius) {
+            const gap=Math.abs(radius-viewportFeedback.activeRadius)
+            if(stop===below||stop===above)
+                return smoothFade(0.9,6,gap)*(1-smoothFade(68,120,gap))
+            if(majorStop(stop))
+                return .84*smoothFade(16,28,gap)*(1-smoothFade(60,106,gap))
+            return .55*smoothFade(14,24,gap)*(1-smoothFade(32,56,gap))
         }
         function ringOpacity(r) {
             // Clip to the actual viewport, not a circle near the fingers.
@@ -1893,7 +1907,7 @@ ApplicationWindow {
                     width:zoomGuide.visible?2*zoomGuide.ringRadius:0
                     height:width;radius:width/2
                     color:"transparent";border.color:root.uiOnSurfaceVariant
-                    border.width:1;opacity:0.40
+                    border.width:1;opacity:0.64
                 }
                 Label {
                     id:guideLabel
@@ -1901,7 +1915,7 @@ ApplicationWindow {
                     text:root.zoomPercent(zoomGuide.modelData)
                     padding:1;leftPadding:4;rightPadding:4
                     color:root.uiOnSurfaceVariant;font.pixelSize:11
-                    background:Rectangle {radius:5;color:root.uiSurface;opacity:.38}
+                    background:Rectangle {radius:5;color:root.uiSurface;opacity:.72}
                     // Alternate between four slots, stable for each landmark.
                     // Solve for the farthest corner of the entire pill to
                     // sit just inside its own ring, even for long labels.
@@ -1920,7 +1934,8 @@ ApplicationWindow {
                     x:zoomLandmarksCanvas.center.x+dx*labelRadius-width/2
                     y:zoomLandmarksCanvas.center.y+dy*labelRadius-height/2
                     // A clipped or crowded label cannot hide its ring.
-                    opacity:Math.max(0,Math.min(1,(Math.abs(dy*labelRadius)
+                    opacity:zoomLandmarksCanvas.labelOpacity(zoomGuide.modelData,zoomGuide.ringRadius)*
+                        Math.max(0,Math.min(1,(Math.abs(dy*labelRadius)
                         -(height+zoomValue.height)/2+2)/5,
                         (x-2)/6,(y-2)/6,(parent.width-x-width-2)/6,
                         (parent.height-y-height-2)/6))
@@ -1957,6 +1972,7 @@ ApplicationWindow {
             Canvas {
                 objectName:"viewportContactAxis"
                 anchors.fill:parent
+                z:1
                 readonly property real extension:12
                 readonly property bool withContacts:viewportFeedback.zooming
                 readonly property real angle:withContacts?canvas.viewGuideAngle:canvas.viewRotation
@@ -1964,6 +1980,7 @@ ApplicationWindow {
                 readonly property real orientation:canvas.viewRotation
                 readonly property color ink:root.uiOnSurfaceVariant
                 readonly property color accent:root.uiPrimary
+                readonly property color keyline:root.uiSurface
                 readonly property bool rotationSnap:canvas.viewRotationSnapLatched
                 onWithContactsChanged:requestPaint()
                 onAngleChanged:requestPaint()
@@ -1971,6 +1988,7 @@ ApplicationWindow {
                 onOrientationChanged:requestPaint()
                 onInkChanged:requestPaint()
                 onAccentChanged:requestPaint()
+                onKeylineChanged:requestPaint()
                 onRotationSnapChanged:requestPaint()
                 onWidthChanged:requestPaint()
                 onHeightChanged:requestPaint()
@@ -2000,20 +2018,39 @@ ApplicationWindow {
                             c.fillText(degrees+"°",Math.cos(a)*at,Math.sin(a)*at)
                         }
                     }
-                    // The dotted diameter is raw input, not the snapped
-                    // camera orientation. Its intersections are the two
-                    // real fingertip centers; keep a little overhang.
-                    c.globalAlpha=.78
-                    c.save();c.rotate(angle);c.lineWidth=1.5;c.lineCap="round"
+                    // Draw a dotted line on the raw contact axis. A fine
+                    // keyline keeps it legible where it crosses dense artwork.
+                    c.save();c.rotate(angle);c.lineCap="round"
                     c.setLineDash([1,5]);c.beginPath()
-                    c.moveTo(-r-extension,0);c.lineTo(r+extension,0);c.stroke();c.restore()
-                    // A distinct rim tick shows the applied camera angle
-                    // even when a snap temporarily differs from the fingers.
-                    c.globalAlpha=1.;c.strokeStyle=accent.toString();c.lineWidth=rotationSnap?3:2
-                    c.save();c.rotate(orientation);c.beginPath()
-                    c.moveTo(Math.max(0,r-10),0);c.lineTo(r+4,0);c.stroke();c.restore()
+                    c.moveTo(-r-extension,0);c.lineTo(r+extension,0)
+                    c.globalAlpha=.78;c.strokeStyle=keyline.toString();c.lineWidth=3.5;c.stroke()
+                    c.globalAlpha=.92;c.strokeStyle=ink.toString();c.lineWidth=1.5;c.stroke()
+                    c.setLineDash([])
+                    if(withContacts&&r>=8) {
+                        for(const end of [-r,r]) {
+                            c.beginPath();c.arc(end,0,3.8,0,2*Math.PI)
+                            c.globalAlpha=.98;c.fillStyle=keyline.toString();c.fill()
+                            c.strokeStyle=accent.toString();c.lineWidth=1.5;c.stroke()
+                        }
+                    }
+                    c.restore()
+                    // Applied camera orientation is distinct from the raw
+                    // input. Highlight only the locked angular stop.
+                    c.save();c.rotate(orientation)
+                    if(rotationSnap) {
+                        c.globalAlpha=.95;c.strokeStyle=accent.toString();c.lineWidth=3
+                        c.beginPath();c.arc(0,0,r,-.09,.09);c.stroke()
+                    }
+                    c.globalAlpha=1;c.strokeStyle=accent.toString();c.lineWidth=rotationSnap?3:2
+                    c.beginPath();c.moveTo(Math.max(0,r-10),0);c.lineTo(r+4,0);c.stroke()
+                    c.restore()
                     c.restore()
                 }
+            }
+            Rectangle {
+                anchors.centerIn:parent
+                width:2*viewportFeedback.activeRadius+2;height:width;radius:width/2
+                color:"transparent";border.color:root.uiSurface;border.width:4;opacity:.70
             }
             Rectangle {
                 objectName:"viewportZoomActiveRing"
@@ -2055,6 +2092,7 @@ ApplicationWindow {
             Label {
                 anchors.centerIn:parent
                 id:zoomValue
+                z:2
                 objectName:"viewportZoomCenterValue"
                 text:viewportFeedback.zooming?root.zoomPercent(canvas.viewScale):rotationReadout.degrees+"°"
                 color:canvas.viewZoomSnapLatched||canvas.viewRotationSnapLatched?root.uiPrimary:root.uiOnSurface

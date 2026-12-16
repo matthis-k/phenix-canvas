@@ -2294,6 +2294,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         QTemporaryDir scratch;
         if(!scratch.isValid())return 8;
         QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+        if(qEnvironmentVariableIsSet("CANVAS_RECORD_LIGHT_THEME"))
+            appearance.setTestScheme(Qt::ColorScheme::Light);
         QQmlApplicationEngine engine;
         if(!loadShell(engine,appearance))return 8;
         auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -2327,6 +2329,26 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
             return QTransform(m[0].toDouble(),m[1].toDouble(),m[2].toDouble(),m[3].toDouble(),m[4].toDouble(),m[5].toDouble());
         };
         ulong time=9000;
+        const auto recording=qEnvironmentVariable("CANVAS_RECORD_ROTATION_DIR");
+        if(!recording.isEmpty()&&!QDir().mkpath(recording))return 8;
+        if(!recording.isEmpty()){
+            // Draw directly on the real surface for the recorded overlay replay.
+            const auto ink=[&](std::initializer_list<QPointF> offsets){
+                const auto send=[&](QEvent::Type phase,QPointF offset,Qt::MouseButton trigger,Qt::MouseButtons held){
+                    const auto at=canvas->mapToScene(pivot+offset);
+                    QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                        window,time+=20,at,QPointF(window->mapToGlobal(at.toPoint())),held,trigger,phase,Qt::NoModifier);
+                };
+                send(QEvent::MouseButtonPress,*offsets.begin(),Qt::LeftButton,Qt::LeftButton);
+                for(const auto offset:offsets)send(QEvent::MouseMove,offset,Qt::NoButton,Qt::LeftButton);
+                send(QEvent::MouseButtonRelease,*std::prev(offsets.end()),Qt::LeftButton,Qt::NoButton);
+            };
+            ink({{-142,8},{-104,-74},{-66,-36},{-14,-104},{16,-72},{53,-103},{97,-40},{135,-74},{160,4}});
+            ink({{-151,21},{-90,31},{-52,16},{-7,36},{41,21},{87,33},{131,16},{165,22}});
+            ink({{-123,57},{-76,46},{-25,59},{20,46},{71,58},{113,43},{143,58}});
+            settle();
+        }
+
         const auto frame=[&](State state,double angle,double ratio,QPointF center,ulong delay){
             QList<QWindowSystemInterface::TouchPoint> input;
             int id=0;
@@ -2371,6 +2393,9 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 if(now&&!held)catches.push_back((int(std::lround(canvas->viewRotation()/canvas_zoom::degree))+360)%360);
                 held=now;
                 if(fast&&i>8)freeTracks=freeTracks&&nearAngle(start+sign*i);
+                if(!recording.isEmpty()&&!window->grabWindow().save(QString("%1/%2-%3-%4.png")
+                    .arg(recording,reverse?"reverse":"forward",fast?"fast":"slow")
+                    .arg(i/2,4,10,QChar('0'))))return 8;
             }
             const auto expected=fast?std::vector<int>{}:reverse?std::vector<int>{270,225,180,135,90}
                                                              :std::vector<int>{90,135,180,225,270};
@@ -2394,6 +2419,19 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!check(axis&&nearAngle(0.)&&std::abs(axis->property("angle").toDouble())<1.e-6&&
                   std::abs(axis->property("orientation").toDouble())<1.e-6,
                   "horizontal contact line and displayed angle agree at 0 degrees"))return 8;
+        auto *landmarks=window->findChild<QObject*>("viewportZoomLandmarksCanvas");
+        if(!landmarks)return 8;
+        QQmlExpression opacityPolicy(qmlContext(landmarks),landmarks,QStringLiteral(
+            "(() => {"
+            " const r=viewportFeedback.activeRadius;"
+            " const stop=above;"
+            " return stop>0 && detailOpacity(stop,r+20)>detailOpacity(stop,r+110)"
+            " && detailOpacity(stop,r+150)>0 && labelOpacity(stop,r+20)>0"
+            " && labelOpacity(stop,r+150)===0 && labelOpacity(stop,r)===0"
+            " && detailOpacity(8,r+240)>0;"
+            "})()"));
+        if(!check(opacityPolicy.evaluate().toBool()&&!opacityPolicy.hasError(),
+                  "labels fade before rings; exact overlap suppresses the label and far major rings remain visible"))return 8;
         if(!artifacts.isEmpty()){
             QDir().mkpath(artifacts);
             if(!window->grabWindow().save(artifacts+"/qt-rotation-horizontal-zero.png"))return 8;
