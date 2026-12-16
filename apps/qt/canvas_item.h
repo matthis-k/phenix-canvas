@@ -226,6 +226,7 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(QQuickItem* secondaryInputExclusion READ secondaryInputExclusion WRITE setSecondaryInputExclusion)
     Q_PROPERTY(QString toolPopupCapability READ toolPopupCapability WRITE setToolPopupCapability)
     Q_PROPERTY(QJSValue extensionInputHitTest READ extensionInputHitTest WRITE setExtensionInputHitTest)
+    Q_PROPERTY(QJSValue extensionPasteHandler READ extensionPasteHandler WRITE setExtensionPasteHandler)
     Q_PROPERTY(QJSValue extensionContextProvider READ extensionContextProvider WRITE setExtensionContextProvider)
     Q_PROPERTY(QJSValue extensionDestinationHandler READ extensionDestinationHandler WRITE setExtensionDestinationHandler)
     Q_PROPERTY(QQuickItem* auxiliaryInputExclusion READ auxiliaryInputExclusion WRITE setAuxiliaryInputExclusion)
@@ -269,8 +270,8 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(QVariantMap notebookPages READ notebookPages NOTIFY notebookPagesChanged)
     Q_PROPERTY(QString notebookName READ notebookName NOTIFY notebookChanged)
     Q_PROPERTY(QString notebookStatus READ notebookStatus NOTIFY notebookStatusChanged)
-    Q_PROPERTY(QVariantList recentNotebooks READ recentNotebooks NOTIFY notebookChanged)
-    Q_PROPERTY(QVariantList availableNotebooks READ availableNotebooks NOTIFY notebookChanged)
+    Q_PROPERTY(QVariantList recentNotebooks READ recentNotebooks NOTIFY notebookLibraryChanged)
+    Q_PROPERTY(QVariantList availableNotebooks READ availableNotebooks NOTIFY notebookLibraryChanged)
     Q_PROPERTY(bool pageExportBusy READ pageExportBusy NOTIFY pageExportBusyChanged)
     Q_PROPERTY(bool fileImportBusy READ fileImportBusy NOTIFY fileImportBusyChanged)
     Q_PROPERTY(QVariantMap pagePaperStyle READ pagePaperStyle NOTIFY paperStyleChanged)
@@ -356,6 +357,8 @@ public:
     void setInputExclusion(QQuickItem *item){m_inputExclusion=item;}
     QQuickItem *secondaryInputExclusion() const {return m_secondaryInputExclusion.data();}
     void setSecondaryInputExclusion(QQuickItem *item){m_secondaryInputExclusion=item;}
+    QJSValue extensionPasteHandler()const{return m_extensionPasteHandler;}
+    void setExtensionPasteHandler(const QJSValue &handler){m_extensionPasteHandler=handler;}
     QJSValue extensionContextProvider()const{return m_extensionContextProvider;}
     void setExtensionContextProvider(const QJSValue &provider){m_extensionContextProvider=provider;}
     QJSValue extensionInputHitTest()const{return m_extensionInputHitTest;}
@@ -425,7 +428,7 @@ public:
         emit threeFingerPageSwipeChanged();
     }
     void setTool(const QString &id) {
-        if (id == m_tool || !isGesture(id)) return;
+        if (id == m_tool || !(isGesture(id)||hasPointPresenter(id))) return;
         emit inlineEditCommitRequested();
         if(m_inlineInputExclusion&&m_inlineInputExclusion->isVisible())return;
         cancel();
@@ -535,6 +538,7 @@ public:
         const bool ok=save();
         if(ok)rememberNotebook(path);
         emit notebookChanged();
+        emit notebookLibraryChanged();
         emit savedDestinationsChanged();
         return ok;
     }
@@ -547,7 +551,9 @@ public:
         const auto paths=QSettings().value("ui/recentNotebooks").toStringList();
         for(const auto &path:paths){
             if(path==m_notebookPath||!QFileInfo(path).isFile())continue;
-            result.push_back(notebookEntry(path));
+            auto entry=notebookEntry(path);
+            entry.insert("canForget",!entry.value("managed").toBool());
+            result.push_back(entry);
         }
         return result;
     }
@@ -576,7 +582,20 @@ public:
         const bool isManaged=isDefault||file.absolutePath()==defaultFile.absolutePath()+"/notebooks";
         return {{"name",isDefault?tr("My notebook"):file.completeBaseName()},
                 {"path",QUrl::fromLocalFile(path)},
+                {"folder",QUrl::fromLocalFile(file.absolutePath())},
+                {"managed",isManaged},
                 {"location",isManaged?tr("In Canvas"):QDir::toNativeSeparators(file.absolutePath())}};
+    }
+    Q_INVOKABLE bool forgetRecentNotebook(const QUrl &url){
+        if(!url.isLocalFile())return false;
+        const auto path=url.toLocalFile();
+        if(path==m_notebookPath||notebookEntry(path).value("managed").toBool())return false;
+        QSettings prefs;
+        auto paths=prefs.value("ui/recentNotebooks").toStringList();
+        if(!paths.removeAll(path))return false;
+        prefs.setValue("ui/recentNotebooks",paths);
+        emit notebookLibraryChanged();
+        return true;
     }
     Q_INVOKABLE bool openRecentNotebook(const QUrl &url){
         if(!url.isLocalFile()||!QFileInfo(url.toLocalFile()).isFile())return fail(tr("This notebook is no longer on this device"));
@@ -746,6 +765,21 @@ public:
     Q_INVOKABLE bool followSavedDestination(const QString &id,const QRectF &area);
     Q_INVOKABLE bool renameSavedDestination(const QString &id,const QString &label);
     Q_INVOKABLE bool removeSavedDestination(const QString &id);
+    Q_INVOKABLE QVariantList clipboardObjectChoices(const QString &tool,QPointF at) const {
+        if(!m_open||tool.isEmpty())return {};
+        const auto data=object(canvas_touch_context_menu(tool.toUtf8().constData(),at.x(),at.y()));
+        QVariantList choices;
+        for(const auto &section:data.value("sections").toArray()){
+            const auto part=section.toObject();
+            for(const auto &value:part.value("menu").toObject().value("choices").toArray()){
+                auto row=value.toObject().toVariantMap();
+                if(row.value("input").toMap().value("context").toString()!="paste")continue;
+                row["clipboardTool"]=part.value("tool").toString();
+                choices.append(row);
+            }
+        }
+        return choices;
+    }
     Q_INVOKABLE QVariantMap contextPlacement(QPointF at,bool selected)const {
         if(!m_open)return {};
         auto hit=object(canvas_context_placement(at.x(),at.y(),selected)).toVariantMap();
@@ -775,6 +809,7 @@ public:
         return QString::number(m_notebookGeneration)+'/'+m_pages.value("active").toString();
     }
     const QJsonObject &extensionView()const { return m_view; }
+    const QString &extensionNotebookPath()const { return m_notebookPath; }
     bool extensionEditingBusy()const { return !m_open||m_drawing||m_navigating||m_diagnosticRecording; }
     void extensionDocumentChanged(){changed();}
     bool extensionError(const QString &message){return fail(message);}
@@ -952,8 +987,7 @@ public:
 
         // The former Qt rail always replaced the construction family with
         // a representative after Erase. Materialize that visible order
-        // once; future pin edits, including removing Guides, are ordinary.
-        const QString guideGroup="canvas.construction.references";
+        // once; future pin edits, including removing Geometry, are ordinary.
         const QString preferred="phenix.geometry.construct.line";
         const QString eraser="phenix.ink.eraser";
         QSet<QString> guides;
@@ -961,7 +995,7 @@ public:
         for(const auto &entry:m_tools){
             const auto tool=entry.toMap();
             if(!tool.value("gesture").toBool() ||
-               tool.value("group").toMap().value("id").toString()!=guideGroup ||
+               tool.value("group").toMap().value("mode").toString()!=QStringLiteral("construct") ||
                !tool.value("surfaces").toStringList().contains("canvas.surface.sidebar"))continue;
             const auto id=tool.value("id").toString();
             guides.insert(id);
@@ -1262,7 +1296,7 @@ public:
         return true;
     }
     Q_INVOKABLE void activate(const QString &id) {
-        if (isGesture(id)) setTool(id);
+        if (isGesture(id)||hasPointPresenter(id)) setTool(id);
         else action(id, QVariant());
     }
     bool smoke(const QString &path);
@@ -1358,6 +1392,7 @@ public:
 signals:
     void toolsChanged();
     void toolChanged();
+    void frontendPointTapped(const QString &tool,QPointF point);
     void interactionChanged();
     void historyAvailabilityChanged();
     void toolSettingsChanged();
@@ -1371,6 +1406,7 @@ signals:
     void documentToItemChanged();
     void inlineEditCommitRequested();
     void notebookChanged();
+    void notebookLibraryChanged();
     void extensionSceneChanged();
     void viewportPreviewReady(const QString &key,const QImage &frame,const QString &status);
     void savedDestinationsChanged();
@@ -1453,9 +1489,8 @@ protected:
     }
     void wheelEvent(QWheelEvent *e) override;
     double magneticRotation(double raw,double speed){
-        constexpr double step=90.*canvas_zoom::degree;
-        const double nearest=std::round(raw/step)*step;
-        return m_rotationMagnet.apply(raw,nearest,m_snapViewRotation&&!m_nativeReplay&&!m_diagnosticRecording,speed,canvas_zoom::rotationTuning);
+        return canvas_zoom::rotationSnap(m_rotationMagnet,raw,
+            m_snapViewRotation&&!m_nativeReplay&&!m_diagnosticRecording,speed);
     }
     void endPanGesture(){
         m_panHudIdle.stop();m_panX.reset();m_panY.reset();m_panGuideX=m_panGuideY=-1;
@@ -1686,6 +1721,18 @@ private:
             if(target=="app.undo") undo();
             else if(target=="app.redo") redo();
             else if(target=="app.save") saveWithInlineEdit();
+            else if(target=="app.paste"||(target=="phenix.selection.select"&&
+                effect.value("input").toObject().value("context").toString()=="paste")){
+                // Saved bindings from earlier builds still invoke the original
+                // selection command. Give both forms the same frontend route.
+                const auto input=effect.value("input").toObject();
+                const auto provider=target=="app.paste"?input.value("target").toString():target;
+                if(!m_diagnosticRecording&&m_extensionPasteHandler.isCallable()){
+                    const auto result=m_extensionPasteHandler.call({QJSValue(provider)});
+                    if(result.isError())fail(result.toString());
+                }else if(!provider.isEmpty())
+                    action(provider,target=="app.paste"?input.value("input").toVariant():input.toVariantMap());
+            }
             else if(target=="app.confirm"||target=="app.cancel") {
                 const bool canceling=target=="app.cancel";
                 if(m_drawing||m_navigating) { if(canceling) cancel(); }
@@ -1700,6 +1747,14 @@ private:
             } else action(target,effect.value("input").toVariant());
         }
         return result;
+    }
+    bool hasPointPresenter(const QString &id)const {
+        for(const auto &item:m_tools){
+            const auto tool=item.toMap();
+            if(tool.value("id").toString()==id)
+                return tool.value("surfaces").toStringList().contains("canvas.surface.point-presenter");
+        }
+        return false;
     }
     bool isGesture(const QString &id) const {
         for (const auto &t : m_tools) {
@@ -4009,9 +4064,12 @@ private:
     QString m_toolPopupCapability;
     QJSValue m_extensionInputHitTest,m_extensionDestinationHandler;
     QJSValue m_extensionContextProvider;
+    QJSValue m_extensionPasteHandler;
     QPointer<QQuickItem> m_inputExclusion,m_secondaryInputExclusion,m_auxiliaryInputExclusion,m_inlineInputExclusion;
     QString m_inlineHiddenObject;
     std::optional<qint64> m_uiTabletDevice;
+    struct FrontendPenTap {qint64 device;QPointF origin;QString tool;bool moved=false;};
+    std::optional<FrontendPenTap> m_frontendPenTap;
     QVariantList m_tools;
     static constexpr size_t parameterPreviewBudget=16u*1024u*1024u;
     bool m_fileImportBusy=false;
@@ -4109,7 +4167,7 @@ private:
     QPointF m_navCenter;
     double m_navSpan=1.;
     QList<qint64> m_navIds;
-    bool m_rotationEnabled=true,m_snapViewRotation=true,m_navRotationAcquired=false;
+    bool m_rotationEnabled=true,m_snapViewRotation=true,m_navRotationAcquired=false,m_navZoomAcquired=false;
     quint64 m_navSampleTime=0;
     double m_navLastSpan=1.,m_navLastAngle=0.;
     double m_viewGuideRadius=44.,m_viewGuideAngle=0.;

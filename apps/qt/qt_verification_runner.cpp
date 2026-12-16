@@ -1,5 +1,6 @@
 #include <QScopeGuard>
 #include "canvas_item.h"
+#include "media_frame_runtime.h"
 #include "canvas_shell.h"
 #include "textured_mesh_item.h"
 #include "construction_icon_provider.h"
@@ -22,6 +23,7 @@
 #include <QAccessible>
 #include <qpa/qwindowsysteminterface.h>
 #include <initializer_list>
+#include <vector>
 #include "construction_variant_verification.h"
 
 #include "contact_accumulation.h"
@@ -369,6 +371,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
     const bool paletteTest=args.contains("--palette-test");
     const bool notebookTest=args.contains("--notebook-test");
     const bool menuTest=args.contains("--menus-test");
+    const bool resourceTest=args.contains("--resources-test");
     const bool zoomUxTest=args.contains("--zoom-ux-test");
     const bool frameLayersTest=args.contains("--frame-layers-test");
     const bool liveViewportTest=args.contains("--live-viewports-test");
@@ -377,7 +380,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
     const bool sidebarTest=args.contains("--sidebar-test");
     const bool themeTest=args.contains("--appearance-test");
     if(themeTest)appearance.setTestScheme(Qt::ColorScheme::Light);
-    const bool shellTest=args.contains("--shell-test")||iconTest||paperTest||paletteTest||notebookTest||menuTest||themeTest||sidebarTest||polishTest;
+    const bool shellTest=args.contains("--shell-test")||iconTest||paperTest||paletteTest||notebookTest||menuTest||themeTest||sidebarTest||polishTest||resourceTest;
     const bool gallery=args.contains("--plugin-gallery");
     const int scenarioIndex=args.indexOf("--input-scenario");
     const bool scenario=scenarioIndex>=0 && scenarioIndex+1<args.size();
@@ -857,7 +860,17 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
             QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position,1,0,
             QString(),QPointingDeviceUniqueId(),QCoreApplication::instance());
         QWindowSystemInterface::registerInputDevice(touch);
+        const auto contextClosed=[&]{
+            const auto *bubble=window->findChild<QObject*>("canvasContextBubble");
+            if(!bubble)return false;
+            for(int i=0;i<50&&(bubble->property("visible").toBool()||!canvas->isEnabled());++i)pause(20);
+            return !bubble->property("visible").toBool()&&canvas->isEnabled();
+        };
         const auto holdTouch=[&]{
+            if(!contextClosed()){
+                std::fprintf(stderr,"Canvas touch target remains blocked after closing the context menu\n");
+                return false;
+            }
             for(const auto state:{QEventPoint::State::Pressed,QEventPoint::State::Released}){
                 const auto scene=canvas->mapToScene(pasteAt);
                 QWindowSystemInterface::TouchPoint contact;
@@ -869,6 +882,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     window,stamp+=740,touch,{contact});
                 pause(state==QEventPoint::State::Pressed?700:130);
             }
+            return true;
         };
         const QString asDiagram="Paste as diagram",asText="Paste as text";
         const QString original="\x60\x60\x60mermaid\nflowchart LR\nA[Sketch] --> B[Review]\n\x60\x60\x60";
@@ -913,7 +927,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         canvas->undo();pause(120);
         clipboard->clear();
         canvas->setTool("phenix.selection.select");pause(120);
-        holdTouch();
+        if(!holdTouch())return 8;
         if(!check(findChoice("Insert image…")&&findChoice("Insert PDF…")&&
                   findChoice("Insert audio or video…")&&findChoice("Insert Mermaid diagram")&&
                   !findChoice("Paste image"),
@@ -921,11 +935,15 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!shot("Context - blank canvas insert"))return 8;
         auto *insertBubble=window->findChild<QObject*>("canvasContextBubble");
         if(!insertBubble||!QMetaObject::invokeMethod(insertBubble,"close"))return 8;
-        canvas->setTool(pen);pause(160);
+        // Material's exit scale animation can retain its hit target after it
+        // is visually faded. Send the next native touch once input is free.
+        if(!check(contextClosed(),
+                  "dismissing the context menu releases the canvas touch target"))return 8;
+        canvas->setTool(pen);pause(80);
         QImage screenshot(64,48,QImage::Format_ARGB32_Premultiplied);
         screenshot.fill(Qt::cyan);
         clipboard->setImage(screenshot);
-        holdTouch();
+        if(!holdTouch())return 8;
         if(!check(findChoice("Paste image")&&!findChoice(asText)&&!findChoice(asDiagram),
                   "image-only clipboard offers paste image through a finger hold"))return 8;
         clipboard->setText("changed after opening");
@@ -966,7 +984,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
             "Figma JSON pastes as an editable wireframe"))return 8;
         canvas->undo();pause(120);
         clipboard->setText("https://example.invalid/preview.gif");
-        holdTouch();
+        if(!holdTouch())return 8;
         if(!check(findChoice("Paste as web image")&&findChoice(asText)&&!findChoice(asDiagram),
             "finger hold recognizes direct GIF links without probing a server"))return 8;
         if(!choose("Paste as web image"))return 8;
@@ -978,6 +996,295 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         web=visual("multimedia-frame-view");
         if(!check(web&&web->property("status").toString().isEmpty()&&!web->property("loading").toBool(),
                   "reopening the pasted frame does not automatically retry the failed fetch"))return 8;
+        if(!canvas->open(QUrl::fromLocalFile(scratch.filePath("keyboard-paste.canvas"))))return 8;
+        canvas->setTool(pen);pause(140);
+        const auto keyPaste=[&]{
+            canvas->forceActiveFocus();
+            for(const auto kind:{QEvent::KeyPress,QEvent::KeyRelease}){
+                QKeyEvent key(kind,Qt::Key_V,Qt::ControlModifier,"v");
+                key.setTimestamp(stamp+=20);
+                QCoreApplication::sendEvent(window,&key);
+            }
+            pause(160);
+        };
+        const auto copiedFile=[&](const QString &path){
+            auto *data=new QMimeData;
+            data->setUrls({QUrl::fromLocalFile(path)});
+            data->setText(path); // File managers often include a second, plain path flavor.
+            clipboard->setMimeData(data);
+        };
+        const auto scenePoint=canvas->mapToScene(pasteAt);
+        QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+            window,stamp+=20,scenePoint,window->mapToGlobal(scenePoint),Qt::NoButton,Qt::NoButton,
+            QEvent::MouseMove,Qt::NoModifier);
+        pause(40);
+        clipboard->setImage(screenshot);
+        keyPaste();
+        if(!check(canvas->frameRows(raster).size()==1&&!findChoice("Paste image")&&
+                  canvas->contextPlacement(pasteAt,false).value("type").toString()==raster,
+            "Ctrl+V pastes a single screenshot directly at the pointer")){
+            std::fprintf(stderr,"Ctrl+V screenshot: %lld raster(s), hit '%s', offered %d, error '%s'\n",
+                static_cast<long long>(canvas->frameRows(raster).size()),
+                qPrintable(canvas->contextPlacement(pasteAt,false).value("type").toString()),
+                findChoice("Paste image")!=nullptr,qPrintable(canvas->error()));
+            return 8;
+        }
+        canvas->undo();canvas->setTool(pen);pause(100);
+        const auto imageFile=scratch.filePath("no-image-extension.data");
+        if(!screenshot.save(imageFile,"PNG"))return 8;
+        copiedFile(imageFile);
+        keyPaste();
+        if(!check(canvas->frameRows(raster).size()==1&&!findChoice("Paste image"),
+                  "a copied file with only a URI is identified as PNG by its contents"))return 8;
+        canvas->undo();canvas->setTool(pen);pause(100);
+        const auto plainFile=scratch.filePath("no-diagram-extension");
+        if(!QFile::copy(file.fileName(),plainFile))return 8;
+        copiedFile(plainFile);
+        keyPaste();
+        if(!check(findChoice(asDiagram)&&findChoice(asText)&&!findChoice("Insert PDF…"),
+                  "Ctrl+V offers the same valid diagram and text choices without unrelated actions"))return 8;
+        if(!shot("Clipboard - Ctrl V paste choice")||
+           !check(window->activeFocusItem()==findChoice(asDiagram),"keyboard paste focuses the first valid option"))return 8;
+        for(const auto kind:{QEvent::KeyPress,QEvent::KeyRelease}){
+            QKeyEvent key(kind,Qt::Key_Return,Qt::NoModifier);
+            QCoreApplication::sendEvent(window,&key);
+        }
+        pause(160);
+        if(!check(canvas->frameRows("phenix.diagram.mermaid-frame").size()==1,
+                  "choosing Diagram from Ctrl+V inserts an editable frame"))return 8;
+        canvas->undo();canvas->setTool(pen);pause(100);
+        const auto pdfPath=scratch.filePath("manual-without-pdf-extension.data");
+        {
+            QPdfWriter writer(pdfPath);
+            QPainter painter(&writer);
+            if(!painter.isActive())return 8;
+            painter.drawText(100,150,"Clipboard PDF fixture");
+        }
+        copiedFile(pdfPath);keyPaste();
+        for(int i=0;i<30&&canvas->frameRows("phenix.media.pdf-frame").isEmpty();++i)pause(25);
+        if(!check(canvas->frameRows("phenix.media.pdf-frame").size()==1,
+                  "Ctrl+V recognizes a copied PDF file by its bytes and places a live frame"))return 8;
+        canvas->undo();canvas->setTool(pen);pause(100);
+        const QString artText="One clear text interpretation";
+        clipboard->setText(artText);keyPaste();
+        if(!check(canvas->frameRows("phenix.text.box").size()==1&&!findChoice(asText),
+                  "plain text pastes directly without opening the chooser"))return 8;
+        const auto invalidPath=scratch.filePath("not-an-image.png");
+        QFile invalid(invalidPath);
+        if(!invalid.open(QIODevice::WriteOnly)||invalid.write(QByteArray(32,'\0'))!=32)return 8;
+        invalid.close();
+        const auto previous=sceneGroups().size();
+        copiedFile(invalidPath);keyPaste();
+        if(!check(sceneGroups().size()==previous&&!findChoice(asText)&&!findChoice("Paste image"),
+                  "an unsupported binary gets no paste choice, even with an image extension"))return 8;
+        if(!canvas->open(QUrl::fromLocalFile(scratch.filePath("clipboard-objects.canvas"))))return 8;
+        pause(100);
+        clipboard->setText(artText);keyPaste();
+        const QString select="phenix.selection.select";
+        if(!canvas->action(select,QVariantMap{{"context","all"}})||
+           !canvas->action(select,QVariantMap{{"context","copy"}}))return 8;
+        clipboard->setText("A separate clipboard string");keyPaste();
+        if(!check(findChoice(asText)&&findChoice("Paste Canvas objects"),
+                  "OS content and an editable Canvas fragment are offered separately"))return 8;
+        if(!choose("Paste Canvas objects")||
+           !check(canvas->frameRows("phenix.text.box").size()==2,
+                  "Ctrl+V preserves existing Canvas objects as editable fragments"))return 8;
+        return 0;
+    }
+    if(args.contains("--radial-contrast-check")){
+        QTemporaryDir scratch;
+        if(!scratch.isValid())return 8;
+        QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+        QSettings().setValue("ui/namedPalettes","[]");
+        const bool dark=args.contains("--dark");
+        appearance.setTestScheme(dark?Qt::ColorScheme::Dark:Qt::ColorScheme::Light);
+        QQmlApplicationEngine engine;
+        if(!loadShell(engine,appearance))return 8;
+        auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        auto *canvas=window?window->findChild<CanvasItem*>("canvasSurface"):nullptr;
+        if(!canvas||!canvas->open(QUrl::fromLocalFile(scratch.filePath("Layout notes.canvas"))))return 8;
+        window->resize(1024,680);
+        window->requestActivate();canvas->forceActiveFocus();
+        const auto pause=[](int ms){QEventLoop loop;QTimer::singleShot(ms,&loop,&QEventLoop::quit);loop.exec();};
+        pause(230);
+        const auto text="phenix.text.edit";
+        if(!canvas->setParameter(text,"size",24.))return 8;
+        if(!canvas->setParameter(text,"color",dark?QVariantList{168,181,212}:QVariantList{45,62,90}))return 8;
+        for(const auto &[point,caption]:std::vector<std::pair<QPointF,QString>>{
+            {{220,135},"Field notes / layout pass"},
+            {{262,227},"Keep this heading aligned with the diagram"},
+            {{290,280},"Check the labels around the curve"},
+            {{232,356},"Prefer one clear grouping over several boxes"},
+            {{457,418},"Keep these notes readable while editing"},
+            {{323,486},"Connect the sketch to the notes on the right"},
+            {{535,563},"Review at real size before shipping"},
+        }){
+            if(!canvas->action(text,QVariantMap{{"action","paste"},
+                {"screen",QVariantMap{{"x",point.x()},{"y",point.y()}}},{"text",caption}}))return 8;
+        }
+        canvas->activate("phenix.selection.select");pause(280);
+        const QPointF at(560.,350.);
+        if(!canvas->requestToolPopup(at))return 8;
+        pause(300);
+        auto *wheel=window->findChild<QObject*>("radialQuickSettings");
+        if(!wheel||!wheel->property("visible").toBool())return 8;
+        for(const auto phase:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease}){
+            const auto held=phase==QEvent::MouseButtonPress?Qt::LeftButton:Qt::NoButton;
+            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                window,phase==QEvent::MouseButtonPress?1100:1160,at,QPointF(window->mapToGlobal(at.toPoint())),
+                held,Qt::LeftButton,phase,Qt::NoModifier);
+        }
+        pause(270);
+        if(wheel->property("page").toInt()!=1||
+           wheel->property("currentToolEntryKey").toString().isEmpty())return 8;
+        if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+(dark?"/Phenix-Radial-Rim-Dark.png":"/Phenix-Radial-Rim-Light.png")))return 8;
+        std::fprintf(stderr,"Radial contrast: opened full Tools ring via pointer; active sector rendered on text fixture.\n");
+        return 0;
+    }
+    if(args.contains("--chain-review-test")){
+        QTemporaryDir scratch;
+        QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+        QQmlApplicationEngine engine;
+        if(!scratch.isValid()||!loadShell(engine,appearance))return 8;
+        auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        auto *canvas=window?window->findChild<CanvasItem*>("canvasSurface"):nullptr;
+        if(!canvas||!canvas->open(QUrl::fromLocalFile(scratch.filePath("Curve fit.canvas"))))return 8;
+        window->resize(1024,680);
+        window->requestActivate();canvas->forceActiveFocus();
+        const auto pause=[](int ms){QEventLoop loop;QTimer::singleShot(ms,&loop,&QEventLoop::quit);loop.exec();};
+        const QString pen="phenix.ink.pen",select="phenix.selection.select",fit="phenix.paths.fit-bezier";
+        canvas->setTool(pen);
+        pause(280);
+        auto event=[&](QEvent::Type phase,QPointF p,Qt::MouseButton trigger,Qt::MouseButtons held){
+            static ulong time=2000;
+            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                window,time+=32,p,QPointF(window->mapToGlobal(p.toPoint())),held,trigger,phase,Qt::NoModifier);
+        };
+        const auto at=[](int i){ return QPointF(335.+i*8.,335.+80*qSin(i*.13)); };
+        event(QEvent::MouseButtonPress,at(0),Qt::LeftButton,Qt::LeftButton);
+        for(int i=1;i<=35;++i){event(QEvent::MouseMove,at(i),Qt::NoButton,Qt::LeftButton);pause(8);}
+        event(QEvent::MouseButtonRelease,at(35),Qt::LeftButton,Qt::NoButton);
+        pause(200);
+        canvas->setTool(select);
+        if(!canvas->action(select,QVariantMap{{"context","all"}}))return 8;
+        const auto menu=canvas->menu(fit);
+        QVariantMap payload;
+        for(const auto &v:menu.value("choices").toList()){
+            const auto row=v.toMap(), input=row.value("input").toMap();
+            if(input.value("spans").toInt()==4){payload=input;break;}
+        }
+        if(payload.isEmpty()||!canvas->action(fit,payload))return 8;
+        pause(250);
+        auto strokes=[&]{
+            const auto scene=canvas_detail::object(canvas_scene(select.toUtf8().constData()));
+            int cubics=0;
+            for(const auto value:scene.value("groups").toArray()){
+                const auto group=value.toObject();
+                if(group.value("object").toVariant().toULongLong()!=payload.value("object").toULongLong())continue;
+                for(const auto path:group.value("paths").toArray()){
+                    for(const auto command:path.toObject().value("commands").toArray())
+                        if(command.toArray().first().toString()=="C")++cubics;
+                }
+            }
+            return cubics;
+        };
+        const auto count=strokes();
+        if(count!=4){qWarning()<<"Expected four cubic spans, got"<<count;return 8;}
+        if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+"/Phenix-Canvas-Bezier-Chain.png"))return 8;
+        const auto check=[](bool pass,const char *label){
+            std::fprintf(stderr,"Bézier app %s: %s\n",label,pass?"PASS":"FAIL");
+            return pass;
+        };
+        const QString chain="phenix.paths.bezier-chain";
+        const auto row=[&]() -> QVariantMap {
+            const auto objects=canvas->frameRows(chain);
+            if(objects.size()!=1)return {};
+            const auto result=objects.first().toMap();
+            return result.value("id").toULongLong()==payload.value("object").toULongLong()?result:QVariantMap{};
+        };
+        const auto curve=[&]{return row().value("payload").toMap();};
+        const auto spans=[&]{return curve().value("spans").toList();};
+        const auto point=[](const QVariant &p){const auto v=p.toMap();return QPointF(v.value("x").toDouble(),v.value("y").toDouble());};
+        const auto screen=[&](QPointF p){
+            const auto object=QJsonArray::fromVariantList(row().value("transform").toList());
+            const auto world=canvas_detail::decodeTransform(object).map(p);
+            return canvas->mapToScene(canvas_detail::viewTransform(canvas->extensionView()).map(world));
+        };
+        const auto onFirst=[&](qreal t){
+            const auto geometry=curve();
+            const auto spans=geometry.value("spans").toList();
+            if(spans.isEmpty())return QPointF();
+            const auto first=spans.first().toMap();
+            const auto start=point(geometry.value("start"));
+            const auto end=point(first.value("end"));
+            const auto out=point(first.value("out"));
+            const auto in=point(first.value("incoming"));
+            const qreal u=1.-t;
+            return start*(u*u*u)+out*(3.*u*u*t)+in*(3.*u*t*t)+end*(t*t*t);
+        };
+        auto *finger=new QPointingDevice("Bézier test finger",9172,QInputDevice::DeviceType::TouchScreen,
+            QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position,1,0,
+            QString(),QPointingDeviceUniqueId(),QCoreApplication::instance());
+        QWindowSystemInterface::registerInputDevice(finger);
+        const auto hold=[&](QPointF p){
+            static ulong time=20000;
+            for(const auto state:{QEventPoint::State::Pressed,QEventPoint::State::Released}){
+                QWindowSystemInterface::TouchPoint contact;
+                contact.id=1;contact.state=state;
+                contact.area={QPointF(window->mapToGlobal(p.toPoint()))-QPointF(5,5),QSizeF(10,10)};
+                contact.normalPosition={p.x()/window->width(),p.y()/window->height()};
+                contact.pressure=state==QEventPoint::State::Pressed?1.:0.;
+                QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+                    window,time+=740,finger,{contact});
+                pause(state==QEventPoint::State::Pressed?700:160);
+            }
+        };
+        const auto findAction=[&](auto &&self,QQuickItem *item,const QString &label)->QQuickItem*{
+            if(!item->isVisible())return nullptr;
+            if(item->objectName()=="canvasContextAction"&&item->property("text").toString()==label)return item;
+            for(auto *child:item->childItems())if(auto *result=self(self,child,label))return result;
+            return nullptr;
+        };
+        const auto clickAction=[&](const QString &label){
+            auto *item=findAction(findAction,window->contentItem(),label);
+            if(!item)return false;
+            item->forceActiveFocus();
+            pause(100); // Its focus handler scrolls it into view.
+            const auto at=item->mapToScene({item->width()/2.,item->height()/2.});
+            event(QEvent::MouseButtonPress,at,Qt::LeftButton,Qt::LeftButton);
+            event(QEvent::MouseButtonRelease,at,Qt::LeftButton,Qt::NoButton);
+            pause(240);
+            return true;
+        };
+        if(!check(spans().size()==4,"fit creates four spans on the original object"))return 8;
+        const auto before=curve();
+        const auto firstBefore=spans().at(1);
+        const auto atCurve=screen(onFirst(.36));
+        hold(atCurve);
+        if(!check(clickAction("Insert editable knot")&&spans().size()==5&&spans().at(2)==firstBefore,
+                  "touch hold offers N+ and exact split leaves other spans unchanged"))return 8;
+        hold(atCurve);
+        if(!check(clickAction("Reduce by one span")&&spans().size()==4&&spans().at(1)==firstBefore,
+                  "touch hold offers N− and removes only the exact split"))return 8;
+        const auto beforePull=curve();
+        const auto pullAt=screen(onFirst(.42));
+        hold(pullAt);
+        if(!check(clickAction("Pull curve here")&&curve()==beforePull,"arming the local pull does not write geometry"))return 8;
+        const auto target=pullAt+QPointF(13,31);
+        event(QEvent::MouseButtonPress,pullAt,Qt::LeftButton,Qt::LeftButton);
+        for(int i=1;i<=5;++i){
+            event(QEvent::MouseMove,pullAt+(target-pullAt)*(i/5.),Qt::NoButton,Qt::LeftButton);
+            pause(28);
+        }
+        if(!check(curve()==beforePull,"live grip movement keeps the document unchanged until release"))return 8;
+        event(QEvent::MouseButtonRelease,target,Qt::LeftButton,Qt::NoButton);
+        pause(270);
+        if(!check(curve()!=beforePull&&curve().value("start")==beforePull.value("start")&&spans().at(1)==firstBefore,
+                  "native mouse drag edits only the chosen span"))return 8;
+        if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+"/Phenix-Canvas-Bezier-Pulled.png"))return 8;
+        canvas->undo();pause(220);
+        if(!check(curve()==beforePull&&curve().value("start")==before.value("start"),
+                  "application undo returns to the preceding exact curve"))return 8;
         return 0;
     }
     if(args.contains("--construction-variants-test")){
@@ -1272,16 +1579,16 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 const auto prefix=mode==0?QStringLiteral("dockTool-"):QStringLiteral("exampleSidebarPin-");
                 auto *guideTile=findVisual(findVisual,window->contentItem(),prefix+guide);
                 if(!check(orderedRail(prefix,{ink,eraser,guide,selection,layersId})&&guideTile&&
-                          guideTile->property(mode==0?"label":"text").toString()=="Guides",
+                          guideTile->property(mode==0?"label":"text").toString()=="Geometry",
                           "both presenters consume the standard pin order and compact caption"))return false;
             }
             if(mode==5){
                 const QStringList expected{selection,eraser,guide,ink};
-                if(!check(orderedRail("dockTool-",expected),"legacy custom pin order keeps the visible Guides placement"))return false;
+                if(!check(orderedRail("dockTool-",expected),"legacy custom pin order keeps the visible Geometry placement"))return false;
                 QMetaObject::invokeMethod(window,"togglePin",Qt::DirectConnection,Q_ARG(QVariant,QVariant(guide)));
                 settle();
                 return check(!findVisual(findVisual,window->contentItem(),"dockTool-"+guide)&&
-                    orderedRail("dockTool-",{selection,eraser,ink}),"unpin removes Guides without disturbing other pins");
+                    orderedRail("dockTool-",{selection,eraser,ink}),"unpin removes Geometry without disturbing other pins");
             }
             if(mode==6)
                 return check(!findVisual(findVisual,window->contentItem(),"exampleSidebarPin-"+guide)&&
@@ -1983,6 +2290,156 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                "custom paper and pencil roles are independent of chrome"))return 8;
         return 0;
     }
+    if(args.contains("--rotation-sweep-test")){
+        QTemporaryDir scratch;
+        if(!scratch.isValid())return 8;
+        QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+        QQmlApplicationEngine engine;
+        if(!loadShell(engine,appearance))return 8;
+        auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        auto *canvas=window?window->findChild<CanvasItem*>("canvasSurface"):nullptr;
+        if(!canvas||!canvas->open(QUrl::fromLocalFile(scratch.filePath("rotation.canvas"))))return 8;
+        canvas->setFingerDraw(false);
+        canvas->setRotationEnabled(true);
+        canvas->setSnapViewPan(false);
+        canvas->setSnapViewZoom(false);
+        canvas->setSnapViewRotation(true);
+        window->requestActivate();canvas->forceActiveFocus();
+        const auto settle=[](int ms=20){QEventLoop loop;QTimer::singleShot(ms,&loop,&QEventLoop::quit);loop.exec();};
+        settle(90);
+        const auto check=[](bool pass,const char *label){
+            std::fprintf(stderr,"Rotation sweep: %s: %s\n",label,pass?"PASS":"FAIL");
+            return pass;
+        };
+        auto *device=new QPointingDevice("Rotation sweep touchscreen",3951,QInputDevice::DeviceType::TouchScreen,
+            QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure,
+            2,0,QString(),QPointingDeviceUniqueId(),QCoreApplication::instance());
+        QWindowSystemInterface::registerInputDevice(device);
+        using State=QEventPoint::State;
+        const QPointF pivot{canvas->width()*.54,canvas->height()*.52};
+        const auto points=[&](double angle,double ratio,QPointF center){
+            const auto rad=angle*canvas_zoom::degree;
+            const QPointF h(ratio*118.*std::cos(rad),ratio*118.*std::sin(rad));
+            return std::array<QPointF,2>{center-h,center+h};
+        };
+        const auto matrix=[&]{
+            const auto m=canvas->documentToItem();
+            return QTransform(m[0].toDouble(),m[1].toDouble(),m[2].toDouble(),m[3].toDouble(),m[4].toDouble(),m[5].toDouble());
+        };
+        ulong time=9000;
+        const auto frame=[&](State state,double angle,double ratio,QPointF center,ulong delay){
+            QList<QWindowSystemInterface::TouchPoint> input;
+            int id=0;
+            for(const auto &at:points(angle,ratio,center)){
+                QWindowSystemInterface::TouchPoint contact;
+                const auto scene=canvas->mapToScene(at);
+                contact.id=++id;
+                contact.area=QRectF(QPointF(window->mapToGlobal(QPoint(0,0)))+scene-QPointF(5,5),QSizeF(10,10));
+                contact.normalPosition=QPointF(scene.x()/window->width(),scene.y()/window->height());
+                contact.pressure=1.;contact.state=state;
+                input.append(contact);
+            }
+            QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+                window,time+=delay,device,input);
+            settle();
+        };
+        const auto cancel=[&]{
+            QWindowSystemInterface::handleTouchCancelEvent(window,time+=60,device);
+            QWindowSystemInterface::flushWindowSystemEvents();settle();
+        };
+        const auto nearAngle=[&](double degrees,double margin=.17){
+            return std::abs(std::remainder(canvas->viewRotation()/canvas_zoom::degree-degrees,360.))<margin;
+        };
+        const auto prepare=[&](double initial){
+            if(!canvas->resetViewRotation()||!canvas->resetViewZoom())return false;
+            if(initial==0.)return true;
+            frame(State::Pressed,0.,1.,pivot,35);
+            // Set the reference angle without arming a detent.
+            frame(State::Updated,initial,1.,pivot,8);
+            cancel();
+            return nearAngle(initial);
+        };
+        for(bool reverse:{false,true})for(bool fast:{false,true}){
+            const auto start=reverse?295.:65., sign=reverse?-1.:1.;
+            if(!check(prepare(start),"preparation keeps the requested initial angle"))return 8;
+            frame(State::Pressed,0.,1.,pivot,35);
+            std::vector<int> catches;
+            bool held=false,freeTracks=true;
+            for(int i=2;i<=230;i+=2){
+                frame(State::Updated,sign*i,1.,pivot,fast?8:118);
+                const auto now=canvas->viewRotationSnapLatched();
+                if(now&&!held)catches.push_back((int(std::lround(canvas->viewRotation()/canvas_zoom::degree))+360)%360);
+                held=now;
+                if(fast&&i>8)freeTracks=freeTracks&&nearAngle(start+sign*i);
+            }
+            const auto expected=fast?std::vector<int>{}:reverse?std::vector<int>{270,225,180,135,90}
+                                                             :std::vector<int>{90,135,180,225,270};
+            const bool pass=catches==expected&&!held&&freeTracks&&nearAngle(start+sign*230);
+            if(!pass){
+                std::fprintf(stderr,"  Capture order:");
+                for(int value:catches)std::fprintf(stderr," %d",value);
+                std::fprintf(stderr,"; end angle %.2f, held %d, free tracks %d\n",
+                             canvas->viewRotation()/canvas_zoom::degree,held,freeTracks);
+            }
+            if(!check(pass,fast?(reverse?"fast reverse stays free":"fast clockwise stays free"):
+                   (reverse?"slow reverse catches and releases all five":"slow clockwise catches and releases all five")))return 8;
+            cancel();
+        }
+
+        canvas->setSnapViewRotation(false);
+        if(!prepare(0.))return 8;
+        auto *axis=window->findChild<QObject*>("viewportContactAxis");
+        const auto initial=matrix().inverted();
+        frame(State::Pressed,0.,1.,pivot,40);
+        if(!check(axis&&nearAngle(0.)&&std::abs(axis->property("angle").toDouble())<1.e-6&&
+                  std::abs(axis->property("orientation").toDouble())<1.e-6,
+                  "horizontal contact line and displayed angle agree at 0 degrees"))return 8;
+        if(!artifacts.isEmpty()){
+            QDir().mkpath(artifacts);
+            if(!window->grabWindow().save(artifacts+"/qt-rotation-horizontal-zero.png"))return 8;
+        }
+        frame(State::Updated,2.,.89,pivot,150);
+        const auto first=points(0.,1.,pivot), second=points(2.,.89,pivot);
+        for(std::size_t i=0;i<2;++i)
+            if(!check(QLineF(matrix().map(initial.map(first[i])),second[i]).length()<.5,
+                      "free pinch preserves original fingertip anchor even below the old angular dead zone"))return 8;
+        cancel();
+
+        canvas->setSnapViewRotation(true);
+        canvas->setSnapViewZoom(true);
+        if(!prepare(0.))return 8;
+        const auto startMatrix=matrix().inverted();
+        const auto midpoint=startMatrix.map(pivot);
+        const QPointF moved=pivot+QPointF(16.,-11.);
+        const auto midAt=[&](QPointF p){return QLineF(matrix().map(midpoint),p).length()<.5;};
+        const auto nearZoom=[&](double s){return std::abs(canvas->viewScale()-s)<.003;};
+        frame(State::Pressed,0.,1.,pivot,40);
+        frame(State::Updated,50.,.82,pivot,9);
+        frame(State::Updated,84.,.86,pivot,9);
+        frame(State::Updated,88.,.88,pivot,250);
+        frame(State::Updated,91.,.94,pivot,200);
+        if(!check(canvas->viewRotationSnapLatched()&&nearAngle(90.)&&nearZoom(.94)&&!canvas->viewZoomSnapLatched()&&midAt(pivot),
+                  "zoom continues independently while the angle is held"))return 8;
+        frame(State::Updated,92.,.994,pivot,450);
+        frame(State::Updated,92.2,.995,moved,110);
+        const bool both=canvas->viewRotationSnapLatched()&&canvas->viewZoomSnapLatched()&&nearAngle(90.)&&nearZoom(1.)&&midAt(moved);
+        if(!both)std::fprintf(stderr,"  angle %.3f (held %d), zoom %.5f (held %d), midpoint error %.3f\n",
+            canvas->viewRotation()/canvas_zoom::degree,canvas->viewRotationSnapLatched(),
+            canvas->viewScale(),canvas->viewZoomSnapLatched(),QLineF(matrix().map(midpoint),moved).length());
+        if(!check(both,"returning to the starting zoom can hold both snaps while midpoint pans"))return 8;
+        frame(State::Updated,102.,.995,moved,150);
+        frame(State::Updated,108.,1.005,moved,200);
+        if(!check(!canvas->viewRotationSnapLatched()&&canvas->viewZoomSnapLatched()&&nearAngle(108.)&&nearZoom(1.)&&midAt(moved),
+                  "rotation releases and turns while zoom stays held"))return 8;
+        frame(State::Updated,108.,1.08,moved,500);
+        const auto end=points(108.,1.08,moved);
+        if(!check(!canvas->viewRotationSnapLatched()&&!canvas->viewZoomSnapLatched()&&nearAngle(108.)&&nearZoom(1.08)&&
+                  QLineF(matrix().map(startMatrix.map(first[0])),end[0]).length()<.5&&
+                  QLineF(matrix().map(startMatrix.map(first[1])),end[1]).length()<.5,
+                  "after release the two original points return to the real fingertips"))return 8;
+        cancel();
+        return 0;
+    }
     if(args.contains("--page-swipe-test")){
         QTemporaryDir scratch;
         if(!scratch.isValid())return 8;
@@ -2107,6 +2564,125 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         frame({{1,State::Released,left},{2,State::Released,left},{3,State::Released,left},{4,State::Released,left}});
         if(!check(active()=="2","four fingers cannot turn a page"))return 8;
 
+        // Pure two-finger pan keeps the guide on the physical contacts, even
+        // while the camera is deciding whether a page landmark can latch.
+        const auto panScale=canvas->viewScale();
+        const auto panRotation=canvas->viewRotation();
+        auto *guide=window->findChild<QQuickItem*>("viewportZoomActiveRing");
+        auto *axis=window->findChild<QQuickItem*>("viewportContactAxis");
+        const auto guideTracks=[&](QPointF one,QPointF two){
+            const auto contacts=two-one;
+            const auto angle=axis?axis->property("angle").toDouble():0.;
+            const auto expected=std::atan2(contacts.y(),contacts.x());
+            return guide&&guide->isVisible()&&axis&&axis->isVisible()&&
+                std::abs(std::remainder(angle-expected,3.14159265358979323846))<.035&&
+                axis->property("extension").toDouble()==12.&&
+                std::abs(guide->width()-QLineF(one,two).length())<2.1&&
+                QLineF(guide->mapToScene({guide->width()/2,guide->height()/2}),(one+two)*.5).length()<2.1;
+        };
+        const auto recording=qEnvironmentVariable("CANVAS_RECORD_FRAMES_DIR");
+        if(!recording.isEmpty()){
+            // Draw a real sample on the active page so proof shows how the
+            // translucent guides compose over ink, not only a blank view.
+            auto draw=[&](std::initializer_list<QPointF> points){
+                auto mouse=[&](QEvent::Type phase,QPointF at,Qt::MouseButton trigger,Qt::MouseButtons held){
+                    QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                        window,time+=20,at,QPointF(window->mapToGlobal(at.toPoint())),held,trigger,phase,Qt::NoModifier);
+                };
+                mouse(QEvent::MouseButtonPress,*points.begin(),Qt::LeftButton,Qt::LeftButton);
+                for(const auto at:points)mouse(QEvent::MouseMove,at,Qt::NoButton,Qt::LeftButton);
+                mouse(QEvent::MouseButtonRelease,*std::prev(points.end()),Qt::LeftButton,Qt::NoButton);
+            };
+            draw({{484,369},{520,320},{561,349},{616,280},{648,311},{688,276},{735,339},{779,297},{810,356},{852,320},{888,365}});
+            draw({{473,408},{514,419},{559,401},{613,421},{661,409},{707,424},{754,407},{810,411},{853,398},{899,412}});
+            draw({{498,452},{547,442},{588,463},{644,446},{686,459},{737,440},{791,458},{835,453}});
+            settle();
+        }
+        int recordingFrame=0;
+        const auto record=[&]{
+            if(recording.isEmpty())return true;
+            QDir().mkpath(recording);
+            return window->grabWindow().save(QString("%1/frame-%2.png").arg(recording).arg(recordingFrame++,4,10,QChar('0')));
+        };
+        const QPointF one{656.,358.},two{692.,376.},pan{34.,-48.};
+        const auto findRing=[&](auto &&self,QQuickItem *item,const QString &name)->QQuickItem*{
+            if(item->objectName()==name)return item;
+            for(auto *child:item->childItems())if(auto *result=self(self,child,name))return result;
+            return nullptr;
+        };
+        frame({{1,State::Pressed,{}},{2,State::Pressed,{}}});
+        auto *landmark=findRing(findRing,window->contentItem(),"viewportZoomGuide-4");
+        auto *landmarksOverlay=findRing(findRing,window->contentItem(),"viewportZoomLandmarksCanvas");
+        auto *localHud=window->findChild<QQuickItem*>("viewportFeedback");
+        if(!check(landmark&&landmark->isVisible()&&landmarksOverlay&&localHud&&guideTracks(one,two),
+                  "a narrow initial contact span starts both the blue guide and landmarks narrow"))return 8;
+        const double narrowWidth=landmark->width();
+        if(!artifacts.isEmpty()){
+            QDir().mkpath(artifacts);
+            if(!window->grabWindow().save(artifacts+"/qt-navigation-narrow-start.png"))return 8;
+        }
+        QWindowSystemInterface::handleTouchCancelEvent(window,time+=35,device);
+        QWindowSystemInterface::flushWindowSystemEvents();settle();
+        const QPointF wideLeft{-50.,0.},wideRight{50.,0.};
+        frame({{1,State::Pressed,wideLeft},{2,State::Pressed,wideRight}});
+        const double spanRatio=QLineF(one+wideLeft,two+wideRight).length()/QLineF(one,two).length();
+        if(!check(guideTracks(one+wideLeft,two+wideRight)&&landmark->isVisible()&&localHud->width()<landmark->width()&&
+                  landmarksOverlay->width()>landmark->width()&&landmarksOverlay->clip()&&
+                  std::abs(landmark->width()-narrowWidth*spanRatio)<8.,
+                  "a wider start scales the whole ring set, including arcs outside the local HUD"))return 8;
+        if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+"/qt-navigation-wide-start.png"))return 8;
+        if(!record())return 8;
+        QWindowSystemInterface::handleTouchCancelEvent(window,time+=35,device);
+        QWindowSystemInterface::flushWindowSystemEvents();settle();
+        frame({{1,State::Pressed,{}},{2,State::Pressed,{}}});
+        if(!record())return 8;
+        frame({{1,State::Updated,pan},{2,State::Updated,pan}},180);
+        if(!check(guideTracks(one+pan,two+pan)&&std::abs(canvas->viewScale()-panScale)<1.e-8&&
+                std::abs(canvas->viewRotation()-panRotation)<1.e-8,
+                "pure two-finger pan follows physical contacts without zooming or rotating"))return 8;
+        if(!artifacts.isEmpty()){
+            QDir().mkpath(artifacts);
+            if(!window->grabWindow().save(artifacts+"/qt-navigation-contact-guide.png"))return 8;
+        }
+        if(!record())return 8;
+        const auto scaleBeforeMotion=canvas->viewScale();
+        const auto viewBeforeMotion=canvas->extensionView();
+        QWindowSystemInterface::handleTouchCancelEvent(window,time+=35,device);
+        QWindowSystemInterface::flushWindowSystemEvents();settle();
+        if(!check(!guide->isVisible(),"touch cancellation removes the guide and releases the gesture"))return 8;
+        // Stationary midpoint isolates ring movement from translation. Start
+        // wide enough that there is ample physical separation in both paths.
+        auto pinch=[&](double factor,const std::string &chapter){
+            const auto center=(one+two)*.5;
+            const auto half=(two-one)*1.6;
+            frame({{1,State::Pressed,center-half-one},{2,State::Pressed,center+half-two}});
+            const auto before=canvas->viewScale();
+            const auto beforeRing=landmark->width();
+            if(beforeRing<=0||!record())return false;
+            const auto limit=recording.isEmpty()?3:18;
+            for(int i=1;i<=limit;++i){
+                const auto spread=1.+(factor-1.)*i/limit;
+                frame({{1,State::Updated,center-half*spread-one},{2,State::Updated,center+half*spread-two}},70);
+                if(!guideTracks(center-half*spread,center+half*spread)||!record())return false;
+            }
+            const auto after=canvas->viewScale();
+            const auto expected=beforeRing*factor*std::sqrt(before/after);
+            if(!check(active()=="2"&&pageCount()==4&&
+                      (factor>1.?after>before:after<before)&&
+                      (factor>1.?landmark->width()>beforeRing:landmark->width()<beforeRing)&&
+                      std::abs(landmark->width()-expected)<3.,
+                      chapter.c_str()))return false;
+            if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+
+                (factor>1.?"/qt-navigation-pinch-out.png":"/qt-navigation-pinch-in.png")))return false;
+            QWindowSystemInterface::handleTouchCancelEvent(window,time+=35,device);
+            QWindowSystemInterface::flushWindowSystemEvents();settle();
+            if(!canvas_view(QJsonDocument(viewBeforeMotion).toJson(QJsonDocument::Compact).constData()))return false;
+            canvas->extensionViewChanged();
+            return std::abs(canvas->viewScale()-scaleBeforeMotion)<1e-8;
+        };
+        if(!pinch(1.85,"pinch-out expands faint landmarks around an unchanged center")||
+           !pinch(.60,"pinch-in contracts faint landmarks around an unchanged center"))return 8;
+
         const auto scale=canvas->viewScale();
         frame({{1,State::Pressed,{}},{2,State::Pressed,{}}});
         frame({{1,State::Updated,{-48,0}},{2,State::Updated,{48,0}}},180);
@@ -2146,6 +2722,57 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!check(pageList&&pageList->property("currentIndex").toInt()==1,
                   "the thumbnail list selects the page reached by swiping"))return 8;
         if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+"/qt-page-swipe-notebook.png"))return 8;
+        const auto findVisual=[&](auto &&self,QQuickItem *item,const QString &name) -> QQuickItem* {
+            if(item->objectName()==name&&item->isVisible())return item;
+            for(auto *child:item->childItems())if(auto *result=self(self,child,name))return result;
+            return nullptr;
+        };
+        const auto visual=[&](const QString &name){return findVisual(findVisual,window->contentItem(),name);};
+        const auto sceneCenter=[](QQuickItem *item){return item->mapToScene({item->width()/2.,item->height()/2.});};
+        const auto mouse=[&](QEvent::Type phase,QPointF at,Qt::MouseButton trigger,Qt::MouseButtons held){
+            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                window,time+=35,at,QPointF(window->mapToGlobal(at.toPoint())),held,trigger,phase,Qt::NoModifier);
+            settle();
+        };
+        const auto pageOrder=[&]{
+            QStringList result;
+            for(const auto &row:canvas->notebookPages().value("pages").toList())
+                result.append(row.toMap().value("id").toString());
+            return result;
+        };
+        const auto initialOrder=pageOrder();
+        auto *firstGrip=visual("notebookPageGrip-1");
+        auto *secondGrip=visual("notebookPageGrip-2");
+        if(!check(firstGrip&&secondGrip,"page grips are visible before reordering"))return 8;
+        const auto dragFrom=sceneCenter(firstGrip), dragTo=sceneCenter(secondGrip);
+        if(!record())return 8;
+        mouse(QEvent::MouseButtonPress,dragFrom,Qt::LeftButton,Qt::LeftButton);
+        const int dragSamples=recording.isEmpty()?3:16;
+        for(int i=1;i<=dragSamples;++i){
+            mouse(QEvent::MouseMove,dragFrom+(dragTo-dragFrom)*(double(i)/dragSamples),Qt::NoButton,Qt::LeftButton);
+            if(!record())return 8;
+        }
+        if(!check(pageList->property("reordering").toBool()&&pageList->property("dragTarget").toInt()==1&&pageOrder()==initialOrder,
+                  "neighbor moves in the preview without mutating saved page order"))return 8;
+        if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+"/qt-page-reorder-preview.png"))return 8;
+        mouse(QEvent::MouseButtonRelease,dragTo,Qt::LeftButton,Qt::NoButton);
+        if(!record())return 8;
+        auto reordered=initialOrder;
+        reordered.swapItemsAt(0,1);
+        if(!check(pageOrder()==reordered&&active()=="2","release saves exactly one move and preserves the active page"))return 8;
+        firstGrip=visual("notebookPageGrip-1");
+        secondGrip=visual("notebookPageGrip-2");
+        if(!firstGrip||!secondGrip)return 8;
+        const auto touchFrom=sceneCenter(firstGrip)-QPointF(656,358),touchTo=sceneCenter(secondGrip)-QPointF(656,358);
+        frame({{1,State::Pressed,touchFrom}});
+        frame({{1,State::Updated,touchFrom+(touchTo-touchFrom)*.35}});
+        frame({{1,State::Updated,touchTo}});
+        if(!check(pageList->property("reordering").toBool(),"touch can start a reorder in the opposite direction"))return 8;
+        QWindowSystemInterface::handleTouchCancelEvent(window,time+=35,device);
+        QWindowSystemInterface::flushWindowSystemEvents();
+        settle();
+        if(!check(!pageList->property("reordering").toBool()&&pageOrder()==reordered,
+                  "a cancelled touch drag leaves the preview and saves no move"))return 8;
         if(!canvas->selectNotebookPage("4"))return 8;
         swipe(left);
         if(!check(addOpen()&&pageCount()==4,"last swipe opens Add page from the open Notebook view"))return 8;
@@ -2193,6 +2820,18 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!check(active()=="1"&&count()==original,"two-finger tap still undoes drawing"))return 8;
         together(State::Pressed,{});together(State::Released,{});
         if(!check(active()=="1"&&count()==ink,"three-finger tap still redoes without a page turn"))return 8;
+        // Hold blank paper by touch, then use the real context action.
+        const QPointF paperAt{790,520},paperDelta=paperAt-QPointF(656,358);
+        frame({{1,State::Pressed,paperDelta}});
+        QEventLoop hold;QTimer::singleShot(700,&hold,&QEventLoop::quit);hold.exec();
+        frame({{1,State::Released,paperDelta}});
+        auto *paperAction=visual("canvasPagePaperAction");
+        if(!check(paperAction,"touch-hold on empty paper offers background settings"))return 8;
+        const auto paperButton=sceneCenter(paperAction);
+        mouse(QEvent::MouseButtonPress,paperButton,Qt::LeftButton,Qt::LeftButton);
+        mouse(QEvent::MouseButtonRelease,paperButton,Qt::LeftButton,Qt::NoButton);
+        if(!check(visual("paperPattern"),"background action opens the page pattern picker"))return 8;
+        if(!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+"/qt-touch-page-paper.png"))return 8;
         return 0;
     }
     const int nativeReplayIndex=args.indexOf("--diagnostic-native-replay");
@@ -2250,9 +2889,9 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
         if(!loadShell(engine,appearance))return 1;
         auto *canvas=engine.rootObjects().first()->findChild<CanvasItem *>("canvasSurface");
         if(!canvas){std::fprintf(stderr,"Canvas surface missing\n");return 2;}
-        if(!polishTest&&!canvas->smoke(dir.filePath("shell.canvas")))return 3;
+        if(!polishTest&&!resourceTest&&!canvas->smoke(dir.filePath("shell.canvas")))return 3;
         QCoreApplication::processEvents();
-        if(paperTest||notebookTest||menuTest||themeTest||sidebarTest||polishTest||!artifacts.isEmpty()){
+        if(paperTest||notebookTest||menuTest||themeTest||sidebarTest||polishTest||resourceTest||!artifacts.isEmpty()){
             if(!artifacts.isEmpty())QDir().mkpath(artifacts);
             if(auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first())){
                 // Capture actual shell states, not just the primitive renderer.
@@ -2600,6 +3239,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         return row&&row->isVisible()&&clickAt(row->mapToScene({row->width()/2,row->height()/2}));
                     };
                     auto image=[&](const char *name){return artifacts.isEmpty()||capture(name);};
+
                     auto drag=[&](const char *which,qreal dx,int dwell=0,qreal expectedPreview=-1,
                                   const char *capture=nullptr,qreal startFraction=.5) {
                         auto *target=qobject_cast<QQuickItem*>(findUi(which));
@@ -2615,8 +3255,6 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         const auto panelVisible=panel&&panel->isVisible();
                         bool stable=true;
                         event(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton);
-                        // A deliberate flick should be comfortably above the
-                        // velocity threshold even when the offscreen event loop stretches.
                         for(int i=1;i<=5;++i){
                             pause(8);
                             event(QEvent::MouseMove,from+QPointF(dx*i/5.,0),Qt::NoButton,Qt::LeftButton);
@@ -2626,7 +3264,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         if(dwell>0)pause(dwell);
                         const auto *preview=qobject_cast<QQuickItem*>(findUi("sidebarSnapPreview"));
                         const auto predicted=window->property("sidebarSnapWidth").toDouble();
-                        const auto rail=window->property("compactRailWidth").toDouble()+window->property("sidebarResizeGutter").toDouble();
+                        const auto rail=window->property("compactRailWidth").toDouble();
                         const bool right=window->property("dockX").toDouble()>0.5;
                         const auto edge=right?window->width()-rail-predicted:rail+predicted;
                         const bool show=preview&&preview->isVisible()&&
@@ -2657,11 +3295,11 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         auto *marker=qobject_cast<QQuickItem*>(findUi("sidebarWidthGripMarker"));
                         auto *divider=qobject_cast<QQuickItem*>(findUi("sidebarCanvasDivider"));
                         auto *target=qobject_cast<QQuickItem*>(findUi("sidebarWidthGrip"));
-                        if(!marker||!divider||!target||!marker->isVisible()||target->width()<20.||
+                        if(!marker||!divider||!target||!marker->isVisible()||target->width()<12.||
                            qAbs(target->height()-divider->height())>.5)return false;
                         const auto border=divider->mapToScene(QPointF(right?0.:divider->width(),0.)).x();
-                        const auto visibleEdge=marker->mapToScene(QPointF(right?0.:marker->width(),0.)).x();
-                        return qAbs(border-visibleEdge)<.5&&marker->width()<=5.;
+                        const auto visibleEdge=marker->mapToScene(QPointF(marker->width()/2.,0.)).x();
+                        return qAbs(border-visibleEdge)<.5&&marker->width()==12.;
                     };
                     canvas->setTool("phenix.ink.pen");
                     settle();
@@ -2672,7 +3310,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         return label&&label->property("visible").toBool()&&!label->property("truncated").toBool()&&
                             label->property("text").toString()==QString::fromUtf8(expected);
                     };
-                    if(!check(!visible("firstDrawingTip")&&!visible("interactionStatusStrip")&&fingerCaption("Pan")&&
+                    if(!check(!visible("firstDrawingTip")&&visible("viewportRotationLock")&&fingerCaption("Pan")&&
                               click("fingerDrawButton")&&canvas->fingerDraw()&&fingerCaption("Draw")&&
                               click("fingerDrawButton")&&!canvas->fingerDraw()&&fingerCaption("Pan"),
                               "brush touch mode follows the saved toggle and no empty hint blocks the canvas"))return 8;
@@ -2697,15 +3335,24 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               "the selected Brushes tile still folds and unfolds the picker"))return 8;
                     if(!check(click("dockTool-phenix.geometry.construct.line")&&
                               canvas->tool()=="phenix.ink.pencil"&&state(true,false,false)&&
+                              click("dockGeometryMode-draw")&&canvas->tool()=="phenix.ink.pencil"&&
+                              visible("familyTool-phenix.geometry.line-tool")&&!visible("familyTool-phenix.geometry.construct.point")&&
+                              click("dockGeometryMode-construct")&&!visible("familyTool-phenix.geometry.line-tool")&&
                               click("familyTool-phenix.geometry.construct.point")&&
                               canvas->tool()=="phenix.geometry.construct.point"&&click("dockTool-phenix.ink.eraser")&&
                               click("dockTool-phenix.geometry.construct.line")&&
                               canvas->tool()=="phenix.geometry.construct.point"&&state(true,false,false)&&
                               click("dockTool-phenix.ink.pen")&&click("familyTool-phenix.ink.pen")&&
                               click("dockTool-phenix.ink.pen")&&click("dockTool-phenix.ink.pen")&&state(true,false,false),
-                              "unvisited Guides browses first and later recalls the selected Point"))return 8;
+                              "unvisited Geometry browses first and later recalls the selected Point"))return 8;
                     if(!check(markerOnDivider(false)&&!findUi("fullSettingsToggle")&&!findUi("collapseFullSettings"),
                               "full-height divider is the only settings width control; blue cue stays flush"))return 8;
+                    const auto cue=[&]{
+                        auto *grip=findUi("sidebarWidthGrip");
+                        return grip?grip->property("cue").toString():QString();
+                    };
+                    if(!check(!findUi("sidebarFamilyGrip")&&!findUi("sidebarSettingsGrip")&&cue()=="both",
+                              "only the moving boundary has a grip; the two fixed dividers are plain"))return 8;
                     const auto family=stop("family"),quick=stop("quick"),full=stop("full");
                     if(!check(family>0&&quick>family&&full>quick,"declared detents increase by actual layout width"))return 8;
                     if(!check(visible("sidebarStepArrow")&&click("sidebarWidthGrip")&&state(true,true,false)&&
@@ -2732,8 +3379,10 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     if(!check(duringDrag(quick+2,true,false)&&
                               duringDrag((quick+full)/2,true,false)&&
                               duringDrag(full+2,false,true)&&
-                              duringDrag(full-2,true,false)&&
-                              duringDrag(quick-2,false,false),
+                              duringDrag(full-2,false,true)&&
+                              duringDrag(full-13,true,false)&&
+                              duringDrag(quick-2,true,false)&&
+                              duringDrag(quick-13,false,false),
                               "held drag swaps visible tool settings in both directions without stretching them"))return 8;
                     event(QEvent::MouseButtonRelease,dragOrigin,Qt::LeftButton,Qt::NoButton);
                     settle();
@@ -2742,15 +3391,17 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     const auto partialQuick=std::ceil((quick-family)*.62);
                     if(!check(drag("sidebarWidthGrip",partialQuick,145,family)&&state(true,false,false)&&width()==family,
                               "pause above midpoint still settles to the smaller fitting width")||
-                       !check(drag("sidebarWidthGrip",partialQuick,0,quick,nullptr,.04)&&state(true,true,false)&&width()==quick&&
+                       !check(drag("sidebarWidthGrip",partialQuick,0,family,nullptr,.04)&&state(true,false,false)&&width()==family&&
+                              drag("sidebarWidthGrip",quick-family,0,quick,nullptr,.04)&&state(true,true,false)&&width()==quick&&
                               image("qt-sidebar-compact-vertical"),
-                              "same partial width flicks open Quick settings from the top of the divider"))return 8;
+                              "fast and slow drags at the same width stay put; crossing opens Quick"))return 8;
                     const auto partialFull=std::ceil((full-quick)*.54);
                     if(!check(drag("sidebarWidthGrip",partialFull,145,quick)&&state(true,true,false)&&width()==quick,
                               "a paused drag previews Quick without reflowing the sidebar")||
-                       !check(drag("sidebarWidthGrip",partialFull,0,full,nullptr,.96)&&state(true,false,true)&&width()==full&&
+                       !check(drag("sidebarWidthGrip",partialFull,0,quick,nullptr,.96)&&state(true,true,false)&&width()==quick&&
+                              drag("sidebarWidthGrip",full-quick,0,full,nullptr,.96)&&state(true,false,true)&&width()==full&&
                               !visible("advancedSettingsHeading")&&visible("full-live-stroke")&&
-                              image("qt-sidebar-full-settings"),"bottom divider flick opens all settings"))return 8;
+                              cue()=="left"&&image("qt-sidebar-full-settings"),"Full shows only the collapse direction"))return 8;
                     const auto previousInk=window->property("activeColorHex");
                     if(!check(window->property("activePaletteName").toString()=="@system"&&
                               visible("full-swatch-color-25")&&!findUi("full-swatch-color-26")&&
@@ -2762,7 +3413,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               window->property("activePaletteName").toString()=="@system"&&
                               window->property("activeColorHex")==previousInk,
                               "inline menu switches entire palettes without recoloring the brush or leaving settings"))return 8;
-                    if(!check(drag("sidebarSettingsGrip",full-family+10,145,family,"qt-sidebar-snap-preview")&&state(true,false,false)&&width()==family,
+                    if(!check(drag("sidebarWidthGrip",-(full-family)+4,145,family,"qt-sidebar-snap-preview")&&state(true,false,false)&&width()==family,
                               "shrink previews the tool picker and settles at the same stop")||
                        !check(drag("sidebarWidthGrip",quick-family,145,quick)&&state(true,true,false)&&width()==quick,
                               "a crossed detent stays open without release velocity"))return 8;
@@ -2809,7 +3460,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               "Palette cards wrap every chip; headers select a collection without painting; chips set the tool color"))return 8;
                     const auto wideColors=width(),compactColors=stop("utility");
                     if(!check(wideColors>compactColors&&
-                              drag("sidebarWidthGrip",std::ceil((compactColors-wideColors)*.6),145,compactColors)&&
+                              drag("sidebarWidthGrip",(compactColors-wideColors),145,compactColors)&&
                               visible("colorsSidebar")&&width()==compactColors&&
                               drag("sidebarWidthGrip",wideColors-compactColors,145,wideColors)&&width()==wideColors,
                               "utility panels also keep their original width until release"))return 8;
@@ -2819,8 +3470,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     if(!QMetaObject::invokeMethod(window,"changeDockSide",Qt::DirectConnection))return 8;
                     settle();
                     if(!check(markerOnDivider(true),"right resize marker mirrors exactly to the border"))return 8;
-                    if(!check(drag("sidebarWidthGrip",-partialFull)&&state(true,false,true)&&width()==full&&
-                              image("qt-sidebar-right-full"),"right-edge resize mirrors outward direction"))return 8;
+                    if(!check(drag("sidebarWidthGrip",-((full-quick)+4))&&state(true,false,true)&&width()==full&&
+                              cue()=="right"&&image("qt-sidebar-right-full"),"right-edge resize and collapse cue mirror"))return 8;
                     // Deliver fingers through Qt's platform input path.
                     // This is not a QML click or synthesized mouse drag.
                     const auto *touch=new QPointingDevice("Sidebar test touch",7899,QInputDevice::DeviceType::TouchScreen,
@@ -2945,8 +3596,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         qWarning()<<"Sidebar fallback scroll and swatch values"<<offset()<<beforeColor<<colorValue();
                         return 8;
                     }
-                    // A stylus can grab the same gutter without painting or scrolling.
-                    const auto fromPen=fullHeightGrip->mapToScene({fullHeightGrip->width()/2.,fullHeightGrip->height()*.08});
+                    // Begin on the canvas half of the edge target: this must resize, not ink.
+                    const auto fromPen=fullHeightGrip->mapToScene({fullHeightGrip->width()/2.+3.,fullHeightGrip->height()*.08});
                     const QPointF penDelta(quick-full,0.);
                     tablet(fromPen,true);
                     for(int i=1;i<=5;++i){
@@ -3009,6 +3660,29 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     lift(hub);
                     if(!check(!isQuick()&&!palette()&&image("qt-radial-explicit-tools"),
                               "a deliberate center tap switches to Tools"))return 8;
+                    const auto wheelTool=canvas->tool();
+                    const auto compactScale=wheel->property("wheelScale").toDouble();
+                    const auto tapGeometry=[&](const QString &nodeId,int depth){
+                        const auto entry=QStringLiteral("rings[%1].find(e=>e.node.id==='%2')").arg(depth).arg(nodeId);
+                        const auto mid=evalWheel(entry+QStringLiteral("?.mid ?? -999")).toDouble();
+                        const auto radius=evalWheel(entry+QStringLiteral(" ? (%1.inner+%1.outer)/2 : 0").arg(entry)).toDouble();
+                        return radius>0.&&mid!=-999.&&clickAt(atAngle(mid,radius));
+                    };
+                    if(!check(wheel->property("navigationDepth").toInt()==2&&
+                              visible("radialLabel-group:phenix.geometry.tools")&&
+                              tapGeometry("group:phenix.geometry.tools",0)&&
+                              visible("radialLabel-phenix.geometry.construct.point")&&
+                              tapGeometry("group:phenix.geometry.tools:switch-draw",1)&&
+                              visible("radialLabel-phenix.geometry.line-tool")&&
+                              !visible("radialLabel-phenix.geometry.construct.point")&&
+                              wheel->property("page").toInt()==2&&canvas->tool()==wheelTool&&
+                              wheel->property("wheelScale").toDouble()==compactScale&&
+                              image("qt-radial-geometry-draw")&&
+                              tapGeometry("group:phenix.geometry.tools:switch-construct",1)&&
+                              visible("radialLabel-phenix.geometry.construct.point")&&
+                              image("qt-radial-geometry-construct")&&
+                              clickAt(hub)&&isQuick()&&clickAt(hub)&&!isQuick(),
+                              "Geometry switches modes inside the same two radial bands at 760x520"))return 8;
                     press(hub);move(atAngle(120.,36.));move(hub);lift(hub);
                     if(!check(!isQuick()&&!palette()&&clickAt(hub)&&isQuick()&&palette(),
                               "a hub drag stays in Tools; another tap returns to Quick Settings"))return 8;
@@ -3083,12 +3757,18 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     settle();
                     rotate(Qt::BeginNativeGesture,0.);
                     rotate(Qt::RotateNativeGesture,27.);
-                    if(!check(visible("viewportRotationLevel"),"a compact level appears while twisting")||
+                    if(!check(visible("viewportContactAxis"),"the shared angle rim appears while twisting")||
                        (!artifacts.isEmpty()&&!window->grabWindow().save(artifacts+"/tablet-ux-rotation-level.png")))return 8;
                     rotate(Qt::EndNativeGesture,0.);
                     settle();
+                    const auto previousRotation=canvas->viewRotation();
+                    if(!check(visible("viewportRotationLock")&&click("viewportRotationLock")&&
+                              !canvas->rotationEnabled()&&canvas->viewRotation()==previousRotation&&
+                              click("viewportRotationLock")&&canvas->rotationEnabled()&&
+                              canvas->viewRotation()==previousRotation,
+                              "rotation lock is reachable and preserves the current angle"))return 8;
                     auto *rotationReadout=findUi("viewportRotationReadout");
-                    if(!check(!visible("viewportRotationLevel")&&rotationReadout&&visible("viewportRotationReadout")&&
+                    if(!check(!visible("viewportContactAxis")&&rotationReadout&&visible("viewportRotationReadout")&&
                               rotationReadout->property("text").toString().contains("27°")&&shot("tablet-ux-rotation-readout"),
                               "canvas status shows the current free rotation")||
                        !check(click("viewportRotationReadout")&&qAbs(canvas->viewRotation())<1.e-8&&
@@ -3113,8 +3793,10 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     const auto *innerLabel=findUi("viewportZoomGuideLabel-0.3333333333333333");
                     const double fixedSize=zoomRing?zoomRing->property("width").toDouble():0.;
                     if(!check(fixedSize>0.&&innerLabel&&!visible("viewportZoomGuideLabel-0.3333333333333333")&&
+                              visible("viewportZoomGuide-0.75")&&visible("viewportZoomGuide-1")&&
+                              !visible("viewportZoomGuide-3")&&visible("viewportZoomGuide-4")&&
                               near(canvas->viewScale(),.94)&&zoomShot("tablet-ux-zoom-free-near-unity"),
-                              "current ring is fixed and distant lower guides start hidden at the center"))return 8;
+                              "nearby stops remain visible, while far minor rings thin before the major landmarks"))return 8;
                     rotate(Qt::ZoomNativeGesture,.5/.94-1.);
                     const auto *unityRing=findUi("viewportZoomGuide-1");
                     const auto *unityLabel=qobject_cast<const QQuickItem *>(findUi("viewportZoomGuideLabel-1"));
@@ -3134,9 +3816,9 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               unityLabel->property("text").toString()=="100%"&&
                               labelFits(unityLabel,unityShape)&&near(canvas->viewScale(),.5)&&
                               near(zoomRing->property("width").toDouble(),fixedSize)&&
-                              near(unityRing->property("width").toDouble(),2.*fixedSize)&&
+                              near(unityRing->property("width").toDouble(),std::sqrt(2.)*fixedSize)&&
                               cue&&cue->property("wasLatched").toBool()&&zoomShot("tablet-ux-zoom-50-and-100"),
-                              "at 50% the current ring is unchanged and 100% is twice as wide and labeled inside"))return 8;
+                              "at 50% the current ring is unchanged and 100% uses square-root spacing and labeled inside"))return 8;
                     rotate(Qt::ZoomNativeGesture,-.26); // 50% × .74 = 37%.
                     if(!check(visible("viewportZoomGuideLabel-0.3333333333333333")&&
                               near(zoomRing->property("width").toDouble(),fixedSize)&&
@@ -3147,7 +3829,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     unityRing=findUi("viewportZoomGuide-1");
                     if(!check(zoomRing&&unityRing&&visible("viewportZoomGuide-1")&&
                               near(canvas->viewScale(),1.25)&&near(zoomRing->property("width").toDouble(),fixedSize)&&
-                              near(unityRing->property("width").toDouble(),fixedSize/1.25)&&cue&&
+                              near(unityRing->property("width").toDouble(),fixedSize/std::sqrt(1.25))&&cue&&
+                              canvas->viewZoomSnapLatched()&&cue->property("wasLatched").toBool()&&
                               near(cue->property("lastStop").toDouble(),1.25)&&zoomShot("tablet-ux-zoom-125-and-100"),
                               "at 125% the 100% guide has moved inward while the fixed ring signals the new snap"))return 8;
                     rotate(Qt::EndNativeGesture,0.);
@@ -3163,8 +3846,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     if(!check(canvas->viewZoomSnapLatched()&&near(canvas->viewScale(),4./3.),
                               "small movement near the guide does not flicker"))return 8;
                     rotate(Qt::RotateNativeGesture,24.);
-                    if(!check(visible("viewportRotationLevel")&&visible("viewportZoomRings")&&zoomShot("tablet-ux-zoom-and-rotation"),
-                              "one indicator shows both zoom and rotation"))return 8;
+                    if(!check(visible("viewportContactAxis")&&visible("viewportZoomRings")&&zoomShot("tablet-ux-zoom-and-rotation"),
+                              "one blue rim shows both zoom and rotation"))return 8;
                     rotate(Qt::ZoomNativeGesture,.035);
                     if(!check(!canvas->viewZoomSnapLatched()&&near(canvas->viewScale(),1.324*1.013*1.035),
                               "incremental zoom escapes the guide without trapping the camera"))return 8;
@@ -3179,8 +3862,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     const auto *freeGuide=findUi("viewportZoomGuide-1.25");
                     if(!check(!canvas->viewZoomSnapLatched()&&near(canvas->viewScale(),1.324)&&visible("viewportZoomRings")&&
                               zoomRing&&freeGuide&&visible("viewportZoomGuide-1.25")&&near(freeGuide->property("width").toDouble(),
-                                  zoomRing->property("width").toDouble()*1.25/1.324),
-                              "free zoom keeps the true guide proportions when snapping is off"))return 8;
+                                  zoomRing->property("width").toDouble()*std::sqrt(1.25/1.324)),
+                              "free zoom keeps blended guide proportions when snapping is off"))return 8;
                     rotate(Qt::EndNativeGesture,0.);
                     canvas->setSnapViewZoom(true);
                     auto wheelView=zoomView;wheelView["scale"]=.99;
@@ -3380,13 +4063,25 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     const auto adjustment=canvas->interaction().value("accept_adjustment");
                     if(!check(!adjustment.isValid()||adjustment.isNull(),"finger tap accepts geometry without Tab"))return 8;
                     const auto title="Field notes "+QFileInfo(dir.path()).fileName().right(6);
-                    if(!click("notebooksActionsButton")||!click("moreNotebookActionsButton")||!click("newNotebookSidebarButton")||
+                    if(!click("notebooksActionsButton")||!click("openNotebookSidebarButton")||!click("newNotebookSidebarButton")||
                        !findUi("notebookNameInput")||!findUi("notebookNameInput")->setProperty("text",title)||
                        !click("createNotebookButton")||!check(canvas->notebookName()==title&&canvas->recentNotebooks().size()>0,
                                                             "new notebook is independent and previous notebook is recent"))return 8;
-                    if(!click("notebooksActionsButton")||!click("moreNotebookActionsButton")||!click("reopenLastNotebook")||
-                       !check(canvas->notebookName()=="Design notebook"&&canvas->pageTitle("2")=="Idea board",
-                              "Notebook sidebar reopens the most recent other notebook in one tap"))return 8;
+                    if(!click("notebooksActionsButton")||!click("openNotebookSidebarButton")||
+                       !check(visible("notebookExplorer")&&!visible("notebookPagePicker")&&
+                              visible("explorerCurrentNotebook")&&shot("tablet-ux-notebook-explorer"),
+                              "the notebook explorer is separate from the current page order"))return 8;
+                    const auto previousBook=point("notebookSearchResult-Design notebook");
+                    if(previousBook.x()<0)return 8;
+                    m(QEvent::MouseButtonPress,previousBook,Qt::LeftButton,Qt::LeftButton);
+                    QEventLoop notebookHold;
+                    QTimer::singleShot(1050,&notebookHold,&QEventLoop::quit);notebookHold.exec();
+                    m(QEvent::MouseButtonRelease,previousBook,Qt::LeftButton,Qt::NoButton);
+                    settle();
+                    if(!check(canvas->notebookName()==title&&visible("notebookExplorerContext")&&
+                              shot("tablet-ux-notebook-context")&&click("notebookContextOpen")&&
+                              canvas->notebookName()=="Design notebook"&&canvas->pageTitle("2")=="Idea board",
+                              "hold shows notebook actions without switching; Open restores its existing pages"))return 8;
                     // Push the managed note out of the recent list. Title search should still find it.
                     for(int i=0;i<8;++i)
                         if(!canvas->open(QUrl::fromLocalFile(dir.filePath(QString("Scratch %1.canvas").arg(i)))))return 8;
@@ -3409,7 +4104,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     typeSearch("  FiELD NoTeS  ");
                     if(!check(visible(resultName.constData())&&!visible("notebookSearchResult-Scratch 0")&&
                               shot("tablet-ux-notebook-search"),"case-insensitive title search includes managed notebooks beyond recents")||
-                       !click(resultName.constData())||!check(canvas->notebookName()==title&&!visible("notebookSidebar"),
+                       !click(resultName.constData())||!check(canvas->notebookName()==title&&!visible("notebookSidebar")&&!visible("notebookExplorer"),
                               "title search opens the matching notebook and returns to the canvas")||
                        !canvas->open(fixture))return 8;
                     const auto ids=[&]{
@@ -3534,7 +4229,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               "an invalid provider copy never replaces the open notebook"))return 8;
                     return 0;
                 }
-                if(menuTest){
+                if(menuTest||resourceTest){
                     auto check=[](bool ok,const char *label){
                         std::fprintf(stderr,"Menus %s: %s\n",label,ok?"PASS":"FAIL");return ok;
                     };
@@ -3594,11 +4289,193 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         for(auto *parent=panel->parentItem();parent;parent=parent->parentItem())
                             if(parent==dock){child=true;break;}
                         const auto local=panel->mapToItem(dock,QPointF());
-                        const auto gutter=window->property("sidebarResizeGutter").toDouble();
+                        const auto gutter=0.;
                         return child&&local.x()>=0&&local.x()+panel->width()<=dock->width()+1&&
                             qAbs((right?local.x():local.x()+panel->width())-(right?gutter:dock->width()-gutter))<1;
                     };
                     auto image=[&](const char *name){return artifacts.isEmpty()||capture(name);};
+                    if(resourceTest){
+                        appearance.setTestScheme(Qt::ColorScheme::Dark);
+                        if(!canvas->open(QUrl::fromLocalFile(dir.filePath("resources-review.canvas"))))return 8;
+                        settle();
+                        auto findResources=[&](auto &&self,QQuickItem *item)->MediaFrameRuntime*{
+                            if(auto *found=item->findChild<MediaFrameRuntime *>("mediaFrameRuntime",Qt::FindDirectChildrenOnly))return found;
+                            for(auto *child:item->childItems())if(auto *result=self(self,child))return result;
+                            return nullptr;
+                        };
+                        auto *resources=findResources(findResources,window->contentItem());
+                        QImage sample(72,52,QImage::Format_ARGB32_Premultiplied);
+                        sample.fill(QColor("#779fba"));
+                        const auto source=dir.filePath("Palette sample.payload");
+                        if(!check(resources!=nullptr,"the real notebook resource runtime is loaded")||
+                           !check(sample.save(source,"PNG"),"create an image for resource testing")||
+                           !check(resources->addResourceSource(QVariantMap{{"kind","file"},{"url",QUrl::fromLocalFile(source)}}),
+                                  "save an image in Resources without placing it")){
+                            std::fprintf(stderr,"Resource fixture: canvas error '%s', diag %d, editing busy %d\n",
+                                qPrintable(canvas->error()),canvas->diagnosticRecording(),canvas->extensionEditingBusy());
+                            return 8;
+                        }
+                        for(int i=0;i<20&&resources->resourceBusy();++i)settle();
+                        if(!check(!resources->resourceBusy()&&QFile::remove(source)&&
+                                  resources->addResourceLink("https://example.com/notes")&&resources->resources().size()==2&&
+                                  click("notebooksActionsButton")&&click("notebookResourcesTab")&&visible("resourceSearch"),
+                                  "resource rows include saved files and separate links"))return 8;
+                        const auto imageEntry=resources->resources().at(1).toMap();
+                        if(!check(imageEntry.value("mime")=="image/png",
+                                  "File import detects the actual PNG despite an unknown extension"))return 8;
+                        const auto rowName=("resourceRow-"+imageEntry.value("id").toString()).toUtf8();
+                        auto *search=findUi("resourceSearch");
+                        if(!check(search&&search->setProperty("text","palette"),"search resource names"))return 8;
+                        settle();
+                        if(!check(visible(rowName.constData())&&image("qt-notebook-resources-populated")&&
+                                  invoke("notebookSidebar","close"),"the named resource is found without its original file"))return 8;
+                        canvas->setTool("phenix.media.resources");
+                        settle();
+                        const QPointF insertion(870,405);
+                        const auto *resourceTouch=new QPointingDevice("Resource tablet touch",39473,QInputDevice::DeviceType::TouchScreen,
+                            QPointingDevice::PointerType::Finger,QInputDevice::Capability::Position,1,0,QString(),
+                            QPointingDeviceUniqueId(),QCoreApplication::instance());
+                        QWindowSystemInterface::registerInputDevice(resourceTouch);
+                        const auto tapResource=[&](QPointF at){
+                            static ulong t=36000;
+                            for(const auto state:{QEventPoint::Pressed,QEventPoint::Released}){
+                                QWindowSystemInterface::TouchPoint contact;
+                                contact.id=1;contact.area={QPointF(window->mapToGlobal(at.toPoint()))-QPointF(5,5),QSizeF(10,10)};
+                                contact.normalPosition={at.x()/window->width(),at.y()/window->height()};
+                                contact.pressure=state==QEventPoint::Pressed?1.:0.;contact.state=state;
+                                QWindowSystemInterface::handleTouchEvent<QWindowSystemInterface::SynchronousDelivery>(
+                                    window,t+=30,resourceTouch,{contact});
+                            }
+                            settle();
+                        };
+                        tapResource(insertion);
+                        auto *resourceMenu=findUi("canvasContextBubble");
+                        if(!check(canvas->tool()=="phenix.media.resources"&&visible("canvasContextBubble")&&resourceMenu&&
+                                  resourceMenu->property("at").toPointF()==insertion&&image("qt-resources-insert-here"),
+                                  "finger tap opens the Resources insert menu at the input point"))return 8;
+                        if(!invoke("canvasContextBubble","close"))return 8;
+                        auto *pen=new QPointingDevice("Resource tablet pen",39474,QInputDevice::DeviceType::Stylus,
+                            QPointingDevice::PointerType::Pen,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure,
+                            1,3,QString(),QPointingDeviceUniqueId(),QCoreApplication::instance());
+                        QWindowSystemInterface::registerInputDevice(pen);
+                        for(int i=0;i<2;++i){
+                            QWindowSystemInterface::handleTabletEvent(window,ulong(36100+i*30),pen,insertion,
+                                window->mapToGlobal(insertion),i==0?Qt::LeftButton:Qt::NoButton,
+                                i==0?.5:0.,0,0,0.,0.,0);
+                        }
+                        settle();
+                        if(!check(visible("canvasContextBubble")&&resourceMenu->property("at").toPointF()==insertion,
+                                  "pen tip opens the same anchored menu"))return 8;
+                        const auto linkEntry=resources->resources().front().toMap();
+                        const auto linkRow=("resourceRow-"+linkEntry.value("id").toString()).toUtf8();
+                        if(!check(click("canvasContextAction")&&visible("resourceSearch")&&
+                                  visible(rowName.constData())&&!visible(linkRow.constData())&&!visible("resourceAdd")&&
+                                  image("qt-resources-placement-picker"),
+                                  "place picker shows compatible items and no management actions"))return 8;
+                        auto *placeSearch=findUi("resourceSearch");
+                        if(!check(placeSearch&&placeSearch->setProperty("text","no matching resource"),
+                                  "filter the placement list"))return 8;
+                        settle();
+                        if(!check(!visible(rowName.constData())&&click("resourceClearSearch")&&visible(rowName.constData()),
+                                  "clear search restores matching resources")||
+                           !check(click("resourcePlacementClose")&&!visible("resourcePlacementTitle")&&
+                                  canvas->contextPlacement(insertion,false).value("type").toString().isEmpty(),
+                                  "closing the picker does not insert anything"))return 8;
+                        tapResource(insertion);
+                        if(!check(click("canvasContextAction")&&visible("resourceSearch")&&click(rowName.constData()),
+                                  "choose a saved image from the anchored menu after deleting the original"))return 8;
+                        for(int i=0;i<20&&resources->resourceBusy();++i)settle();
+                        settle();
+                        if(!check(canvas->contextPlacement(insertion,false).value("type")=="phenix.media.raster"&&
+                                  !canvas->contextPlacement(QPointF(0,0),false).contains("type")&&image("qt-resource-placed-at-tap"),
+                                  "placed at the held document coordinate, not the origin"))return 8;
+                        if(!check(resources->removeResource(imageEntry.value("id").toString())&&
+                                  canvas->contextPlacement(insertion,false).value("type")=="phenix.media.raster",
+                                  "removing a saved source never deletes existing placements"))return 8;
+                        canvas->undo();
+                        settle();
+                        if(!check(canvas->contextPlacement(insertion,false).value("type").toString().isEmpty(),
+                                  "undo removes the placement without changing Resources"))return 8;
+                        const QString diagram="flowchart LR\nStart[Capture] --> End[Reuse]";
+                        auto *clipboard=QGuiApplication::clipboard();
+                        clipboard->setText(diagram);
+                        if(!check(click("notebooksActionsButton")&&click("notebookResourcesTab")&&
+                                  visible("resourceAdd")&&!visible("resourceAddFile")&&!visible("resourceAddLink")&&
+                                  image("qt-resources-add-button")&&click("resourceAdd")&&
+                                  visible("resourceSourcePicker")&&visible("resourceBrowseFile"),
+                                  "one bottom-of-panel Add opens the File and Clipboard chooser"))return 8;
+                        if(!check(visible("resourceClipboardChoice-text/x-mermaid")&&
+                                  visible("resourceClipboardChoice-text/plain")&&image("qt-resources-add-chooser"),
+                                  "the chooser offers both valid clipboard interpretations")||
+                           !check(click("resourceSourceBack")&&visible("resourceSearch")&&visible("resourceAdd")&&
+                                  !visible("resourceSourcePicker"),"Back returns to the saved resource list"))return 8;
+                        auto *addFill=findUi("resourceAddFill");
+                        auto *addAction=findUi("resourceAdd");
+                        const auto diameter=addFill ? addFill->property("width").toDouble() : 0.;
+                        const auto reverseAccent=[&]{
+                            const auto fill=addFill->property("color").value<QColor>();
+                            const auto ink=addAction->property("iconColor").value<QColor>();
+                            return fill.isValid()&&ink.isValid()&&fill.blue()>fill.red()&&
+                                qGray(fill.rgb())-qGray(ink.rgb())>90;
+                        };
+                        if(!check(addAction&&diameter>=48&&addFill->property("height").toDouble()==diameter&&
+                                  addFill->property("radius").toDouble()==diameter/2&&reverseAccent(),
+                                  "the Add action uses a blue circular fill and dark glyph with a full touch target"))return 8;
+                        appearance.setTestScheme(Qt::ColorScheme::Light);
+                        settle();
+                        if(!check(reverseAccent()&&image("qt-resources-light"),
+                                  "the reverse accent remains readable in light mode"))return 8;
+                        appearance.setTestScheme(Qt::ColorScheme::Dark);
+                        settle();
+                        clipboard->clear();
+                        if(!check(click("resourceAdd")&&!visible("resourceClipboardChoice-text/x-mermaid")&&
+                                  visible("resourceBrowseFile")&&image("qt-resources-empty-clipboard"),
+                                  "empty clipboard leaves the File action available"))return 8;
+                        clipboard->setText(diagram);
+                        if(!check(click("resourceRefreshClipboard")&&visible("resourceClipboardChoice-text/x-mermaid"),
+                                  "Refresh updates the visible clipboard choices without closing the picker"))return 8;
+                        clipboard->setText("Clipboard changed after opening");
+                        if(!check(click("resourceClipboardChoice-text/x-mermaid"),"save the selected clipboard interpretation"))return 8;
+                        for(int i=0;i<20&&resources->resourceBusy();++i)settle();
+                        const auto fromClipboard=resources->resources().front().toMap();
+                        if(!check(!visible("resourceSourcePicker")&&fromClipboard.value("mime")=="text/x-mermaid"&&
+                                  canvas->frameRows("phenix.diagram.mermaid-frame").isEmpty(),
+                                  "saving Clipboard into Resources does not place it on the canvas")||
+                           !invoke("notebookSidebar","close"))return 8;
+                        if(!check(resources->placeResource(fromClipboard,QRectF(100,30,1000,700),
+                                    resources->captureResourcePlacement(insertion)),
+                                  "place the saved Mermaid source through its contributing provider"))return 8;
+                        for(int i=0;i<20&&resources->resourceBusy();++i)settle();
+                        const auto placed=canvas->frameRows("phenix.diagram.mermaid-frame").value(0).toMap();
+                        if(!check(placed.value("payload").toMap().value("source").toString().contains("Start[Capture]"),
+                                  "the saved diagram uses the original clipboard snapshot"))return 8;
+                        canvas->undo();settle();
+                        QFile mmd(dir.filePath("Mermaid without extension"));
+                        const auto secondDiagram=diagram+"\nEnd --> Archive";
+                        if(!mmd.open(QIODevice::WriteOnly)||mmd.write(secondDiagram.toUtf8())<=0)return 8;
+                        mmd.close();
+                        if(!resources->addResourceSource(QVariantMap{{"kind","file"},{"url",QUrl::fromLocalFile(mmd.fileName())}}))return 8;
+                        for(int i=0;i<20&&resources->resourceBusy();++i)settle();
+                        const auto fromFile=resources->resources().front().toMap();
+                        if(!check(fromFile.value("name")=="Mermaid without extension"&&fromFile.value("mime")=="text/x-mermaid",
+                                  "file source automatically selects Mermaid over its plain text fallback"))return 8;
+                        clipboard->setImage(sample);
+                        if(!check(click("notebooksActionsButton")&&click("notebookResourcesTab")&&click("resourceAdd")&&
+                                  visible("resourceClipboardChoice-image")&&click("resourceClipboardChoice-image"),
+                                  "choose the image interpretation of a clipboard bitmap"))return 8;
+                        for(int i=0;i<20&&resources->resourceBusy();++i)settle();
+                        if(!check(resources->resources().front().toMap().value("mime")=="image/png"&&
+                                  canvas->frameRows("phenix.media.raster").isEmpty(),
+                                  "the clipboard bitmap is saved inside the notebook without placing it"))return 8;
+                        clipboard->setText("https://example.invalid/research");
+                        if(!check(click("resourceAdd")&&visible("resourceClipboardChoice-link")&&
+                                  visible("resourceClipboardChoice-text/plain")&&click("resourceClipboardChoice-link")&&
+                                  resources->resources().front().toMap().value("url")=="https://example.invalid/research",
+                                  "offer Link and Text separately and save the link without fetching it")||
+                           !check(image("qt-resources-saved-mixed"),"render the saved resources with mixed source types"))return 8;
+                        return 0;
+                    }
+
                     if(!check(canvas->setNotebookPageSize({{"size","iso"},{"number",4},{"pattern",1},{"x",32},{"y",32}})&&
                               canvas->addNotebookPage({{"size","infinite"},{"pattern",4},{"x",32},{"y",32}})&&
                               canvas->addNotebookPage({{"size","iso"},{"number",2},{"landscape",true},{"pattern",2},{"x",32},{"y",32}}),
@@ -3616,15 +4493,16 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               "notebook is attached with quick file actions and rendered page previews")||
                        !check(click("notebookTransferTab")&&visible("notebookTabs")&&
                               visible("exportFromNotebookTab")&&!visible("notebookPagePicker")&&image("qt-notebook-import-export")&&
-                              click("notebookMediaTab")&&visible("notebookTabs")&&visible("notebookMediaFrames")&&
-                              !visible("exportFromNotebookTab")&&image("qt-notebook-media")&&
+                              click("notebookResourcesTab")&&visible("notebookTabs")&&visible("notebookResourceLibrary")&&visible("resourceSearch")&&
+                              !visible("exportFromNotebookTab")&&image("qt-notebook-resources")&&
                               click("notebookPagesTab")&&visible("notebookPagePicker"),
-                              "notebook tabs retain their shell while switching pages, transfer, and media")||
+                              "notebook tabs retain their shell while switching pages, transfer, and resources")||
                        !check(click("notebookPage-1")&&canvas->notebookPages().value("active").toString()=="1"&&
                               !visible("notebookSidebar")&&click("notebooksActionsButton"),
                               "the unified Notebook list switches pages directly")||
-                       !check(click("openNotebookSidebarButton")&&visible("browseNotebookButton")&&image("qt-open-notebook-sidebar")&&
-                              invoke("notebookSidebar","close"),"open notebook stays in sidebar until Browse")||
+                       !check(click("openNotebookSidebarButton")&&visible("notebookExplorer")&&visible("browseNotebookButton")&&
+                              !visible("notebookPagePicker")&&image("qt-open-notebook-sidebar")&&
+                              invoke("notebookExplorer","close"),"the explorer has its own attached sidebar until Browse")||
                        !check(click("notebooksActionsButton")&&attached("notebookSidebar",false)&&visible("notebookPagePicker")&&
                               image("qt-notebook-pages-sidebar")&&click("notebookPage-2"),"page list is attached")||
                        !check(window->property("activePaletteName").toString()=="@system","system palette is the clean default")||
@@ -4433,7 +5311,14 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 if(!search->setProperty("text","no-such-tool-123")||!invoke("toolSearchField","textEdited")||
                    !visible("emptyToolSearch")||!capture("qt-tool-search-empty"))return 8;
                 if(!invoke("clearToolSearch","clicked")||!visible("toolCategoryScroll")||visible("emptyToolSearch")||
-                   !invoke("toolLibraryPopup","close"))return 8;
+                   !pointerClick("tool-category-Geometry")||visible("tool-category-Shapes")||
+                   visible("tool-category-Construction guides")||!visible("libraryGeometryModes")||
+                   !pointerClick("libraryGeometryMode-draw")||!visible("library-tool-phenix.geometry.line-tool")||
+                   visible("library-tool-phenix.geometry.construct.point")||canvas->tool()!="phenix.ink.pen"||
+                   !capture("qt-tool-library-geometry-draw")||
+                   !pointerClick("libraryGeometryMode-construct")||!visible("library-tool-phenix.geometry.construct.point")||
+                   visible("library-tool-phenix.geometry.line-tool")||canvas->tool()!="phenix.ink.pen"||
+                   !capture("qt-tool-library-geometry-construct")||!invoke("toolLibraryPopup","close"))return 8;
                 canvas->setTool("phenix.ink.pen");
                 if(!visible("compactSettingsPanel")||!dragSidebarTo(window,"full")||
                    !capture("qt-brush-options")||!visible("toolSettingsPanel")||
@@ -4744,16 +5629,22 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                         std::fprintf(stderr,"Unreadable tool wheel label: %s\n",name.constData());return 8;
                     }
                 }
+                // Compare two open-wheel captures so the intentional modal
+                // scrim isn't mistaken for paint from an unused child sector.
+                const auto rootRadialCanvas=window->grabWindow();
                 // A folder opens during contact; releasing on it does not
                 // select or close. Ancestor sectors remain rendered.
                 press(groupTap);
                 if(!state(2)||!capture("qt-radial-tool-family"))return 8;
                 const auto radialFamily=window->grabWindow();
                 const auto sameBackgroundAt=[&](QPointF scene){
-                    if(radialFamily.isNull()||radialFamily.size()!=bareRadialCanvas.size())return false;
+                    if(radialFamily.isNull()||radialFamily.size()!=rootRadialCanvas.size()||
+                        radialFamily.size()!=bareRadialCanvas.size())return false;
                     const QPoint pixel(qRound(scene.x()*radialFamily.width()/window->width()),
                                        qRound(scene.y()*radialFamily.height()/window->height()));
-                    return radialFamily.rect().contains(pixel)&&radialFamily.pixel(pixel)==bareRadialCanvas.pixel(pixel);
+                    return radialFamily.rect().contains(pixel)&&
+                        radialFamily.pixel(pixel)==rootRadialCanvas.pixel(pixel)&&
+                        rootRadialCanvas.pixel(pixel)!=bareRadialCanvas.pixel(pixel);
                 };
                 if(!sameBackgroundAt(radialPoint(groupAngle+180.,childRadius))){
                     std::fprintf(stderr,"Unused radial space painted over the canvas\n");return 8;
@@ -4764,8 +5655,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 }
                 release(groupTap);
                 if(!state(2))return 8;
-                // Only the live target gets the full highlight. The active
-                // folder is tinted, and the current tool keeps a neutral fill.
+                // The selected tool keeps the strong accent, distinct from
+                // both the live hover target and the muted ancestor tint.
                 const auto penMember=std::find_if(members.begin(),members.end(),[](const QVariant &entry){
                     return entry.toMap().value("id").toString()=="phenix.ink.pen";
                 });
@@ -4792,23 +5683,31 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 const auto matchingPixels=[&](double angle,double inner,const QColor &expected){
                     int matched=0;
                     for(double da:{-6.,-3.,0.,3.,6.})
-                        for(double dr:{9.,13.,17.})
-                            if(frameColor(hoverFrame,angle+da,inner+dr)==expected)++matched;
+                        for(double dr:{9.,13.,17.}){
+                            const auto pixel=frameColor(hoverFrame,angle+da,inner+dr);
+                            // The Qt Canvas and the window grab quantize separately.
+                            if(std::max({std::abs(pixel.red()-expected.red()),
+                                         std::abs(pixel.green()-expected.green()),
+                                         std::abs(pixel.blue()-expected.blue())})<=2)++matched;
+                        }
                     return matched;
                 };
                 const auto tint=[](double base,double hover){return base+(hover-base)*.45;};
                 const auto groupTint=QColor::fromRgbF(tint(surface.redF(),hot.redF()),
                     tint(surface.greenF(),hot.greenF()),tint(surface.blueF(),hot.blueF()));
+                const auto activeFill=window->property("uiFocus").value<QColor>();
                 const auto folderFill=matchingPixels(groupAngle,radialInner,QColor(groupTint.name()));
-                const auto currentFill=matchingPixels(penAngle,boundary,surface);
+                const auto currentFill=matchingPixels(penAngle,boundary,activeFill);
                 const auto targetFill=matchingPixels(pencilAngle,boundary,hot);
-                if(!surface.isValid()||!hot.isValid()||surface==hot||
+                if(!surface.isValid()||!hot.isValid()||!activeFill.isValid()||
+                   surface==hot||surface==activeFill||activeFill==hot||
                    folderFill<8||currentFill<8||targetFill<8){
-                    std::fprintf(stderr,"Radial highlight interior color matches: folder=%d/15 current=%d/15 target=%d/15\n",
-                                 folderFill,currentFill,targetFill);
+                    std::fprintf(stderr,"Radial highlight interior color matches: folder=%d/15 current=%d/15 target=%d/15 (accent %s, sample %s)\n",
+                                 folderFill,currentFill,targetFill,qPrintable(activeFill.name()),
+                                 qPrintable(frameColor(hoverFrame,penAngle,boundary+13).name()));
                     return 8;
                 }
-                std::fprintf(stderr,"Radial group tint, neutral selected tool and full hover highlight: PASS\n");
+                std::fprintf(stderr,"Radial group tint, readable selected accent and distinct hover highlight: PASS\n");
                 // Cross shallowly into the entry sector and immediately
                 // correct; a deep inward crossing closes only that ring.
                 move(childCenter);
@@ -5356,8 +6255,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 if(!centeredStatus()||
                    !QMetaObject::invokeMethod(window,"changeDockSide",Qt::DirectConnection))return 8;
                 settle();
-                if(!centeredStatus()||dockItem->width()>120.+window->property("sidebarResizeGutter").toDouble()||!visible("interactionStatusStrip")||
-                   !dragSidebarTo(window,"full")||dockItem->width()>444.+window->property("sidebarResizeGutter").toDouble()||
+                if(!centeredStatus()||dockItem->width()>120.||!visible("interactionStatusStrip")||
+                   !dragSidebarTo(window,"full")||dockItem->width()>444.||
                    !visible("inspectorReadiness")||!capture("qt-selection-bounded-inspector")||
                    !dragSidebarTo(window,"quick")){
                     std::fprintf(stderr,"Selection side-dock invariant failed: width=%.1f\n",dockItem->width());return 8;

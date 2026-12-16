@@ -1,6 +1,6 @@
 .pragma library
 
-const motionTimeout=90
+const latchBand=12
 
 // A column declares its ordered local minimum widths. The path to a
 // secondary column reserves the first layout of each preceding column.
@@ -42,26 +42,17 @@ function caption(layout, variants) {
     return ""
 }
 
-function settled(variants, width, velocity, capacity) {
-    const limit=Math.min(width,capacity)
-    const current=fitting(variants,limit)
-    const index=variants.indexOf(current)
-    const next=variants[index+1]
-    // A flick is intentional input, not a velocity projection past more
-    // than one stop. A pause or inward release only uses the fitting stop.
-    return next && next.minimum<=capacity && limit>current.minimum &&
-        velocity>=0.35 ? next.minimum : current.minimum
-}
-
-function velocity(samples, position, now) {
-    const last=samples[samples.length-1]
-    if(!last || now-last.time>=motionTimeout)
-        return 0
-    // Do not dilute a flick with the stationary portion before motion.
-    const previous=samples[samples.length-2]
-    if(!previous)return 0
-    const ref=samples.find(sample=>sample.time>=now-105 && sample!==last)
-    if(!ref)return 0
-    if((last.x-previous.x)*(position-ref.x)<=0)return 0
-    return (position-ref.x)/Math.max(16,now-ref.time)
+// A stop is entered at its full width and left below a separate threshold.
+function latched(variants, width, previous, floor, capacity) {
+    const stops = variants.filter(stop => stop.minimum >= floor && stop.minimum <= capacity)
+    if (!stops.length) return fitting(variants, capacity).minimum
+    let i = stops.indexOf(fitting(stops, previous))
+    while (i+1 < stops.length && width >= stops[i+1].minimum) ++i
+    while (i > 0) {
+        const upper = stops[i].minimum
+        const band = Math.min(latchBand, (upper-stops[i-1].minimum)/3)
+        if (width > upper-band) break
+        --i
+    }
+    return stops[i].minimum
 }

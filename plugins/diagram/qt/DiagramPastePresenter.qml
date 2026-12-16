@@ -67,10 +67,14 @@ Item {
         return services.actionResult("phenix.diagram.edit",{action:"frame_create",screen:at,
             source:"flowchart LR\n    A[Start] --> B[Next]\n"}).ok
     }
+    readonly property var resourceFormats:[{mime:"text/x-mermaid",label:qsTr("Mermaid diagram"),
+        input:source=>({action:"frame_create",source})}]
     function clipboardChoices(snapshot) {
-        if (snapshot.hasUrls && !snapshot.url.toString()) return null
-        const source = MermaidClipboard.source(snapshot.text, snapshot.url)
-        return source ? {choices:[{label:qsTr("Paste as diagram"),input:{action:"frame_create",source:source}}],
+        const text = snapshot.hasUrls ? snapshot.fileText : snapshot.text
+        if (!text) return null
+        const source = MermaidClipboard.source(text, "")
+        return source ? {choices:[{label:qsTr("Paste as diagram"),input:{action:"frame_create",source:source},
+            resource:{kind:"text",mime:"text/x-mermaid",label:qsTr("Mermaid diagram"),text:source}}],
             plainText:snapshot.hasUrls ? source : ""} : null
     }
     function invokeClipboard(input, point) {

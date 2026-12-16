@@ -10,18 +10,104 @@ Item {
     required property var services
     required property var chrome
     MediaFrameRuntime { id: runtime; objectName: "mediaFrameRuntime"; surface: media.services }
-    readonly property bool dialogVisible: imageFile.visible || pdfFile.visible || multimediaFile.visible
+    readonly property bool dialogVisible: imageFile.visible || pdfFile.visible || multimediaFile.visible || resourceFile.visible
     property var placement: null
-    function filePlacement(area, point) {
-        const scope=point ? services.contextPlacement(point,false) : null
-        return {area:area||chrome.viewArea,point:point||null,scope:scope}
+    property var pendingResource: null
+    property string pendingContext: ""
+    readonly property string resourceTool: "phenix.media.resources"
+    readonly property Component notebookResources: Component {
+        ResourceLibrary {
+            runtime: runtime
+            chrome: media.resourceChrome
+            onPlace: entry => media.armResource(entry)
+            onBrowseFile: resourceFile.open()
+        }
     }
-    function placementIsCurrent() {
-        if (!placement?.scope) return true
-        const current=services.contextPlacement(placement.point,true)
-        if (current.context === placement.scope.context && current.layer === placement.scope.layer) return true
-        chrome.notice(qsTr("The insertion location changed. Hold again to choose a new location."))
-        return false
+    function armResource(entry) {
+        if (!chrome.openTool(resourceTool)) return
+        pendingResource=entry
+        pendingContext=services.extensionContextKey()
+        chrome.dismissNotebook()
+        chrome.hidePanel()
+        chrome.notice(qsTr("Tap the canvas to place %1").arg(entry.name))
+    }
+    readonly property var resourceChrome: QtObject {
+        readonly property color secondaryText:media.chrome.secondaryText
+        readonly property int touchTarget:media.chrome.touchTarget
+        readonly property color accent:media.chrome.accent
+        readonly property color accentInk:media.chrome.accentInk
+        readonly property color accentFill:media.chrome.accentFill
+        readonly property color text:media.chrome.text
+        readonly property color container:media.chrome.container
+        readonly property color sectionSurface:media.chrome.sectionSurface
+        readonly property color sectionRow:media.chrome.sectionRow
+        readonly property color selected:media.chrome.selected
+        readonly property color outline:media.chrome.outline
+        function inspectClipboard(){ return media.chrome.resourceChoices() }
+        function releaseClipboard(){ media.chrome.releaseClipboard() }
+        function resourceFormat(mime){ return media.chrome.resourceFormat(mime) }
+        function requestAction(label,initial,confirm,apply){
+            return media.chrome.requestAction(label,initial,confirm,apply)
+        }
+    }
+    Connections {
+        target:runtime
+        function onResourceTextImported(name,text){
+            const option=media.chrome.resourceTextType(text)
+            if(!option){media.chrome.notice(qsTr("There is no supported format for this text file."));return}
+            runtime.addResourceSource(Object.assign({},option,{name}))
+        }
+        function onStoredResourceTextReady(mime,text,at){
+            if(!media.chrome.placeResourceText(mime,text,at))
+                media.chrome.notice(qsTr("This resource could not be placed."))
+        }
+    }
+    Connections {
+        target:media.services
+        function onNotebookChanged(){media.pendingResource=null}
+        function onToolChanged(){if(media.services.tool!==media.resourceTool)media.pendingResource=null}
+    }
+    TapHandler {
+        enabled:media.services.tool===media.resourceTool && media.chrome.allowInteractiveOverlay && media.services.enabled
+        acceptedButtons:Qt.LeftButton
+        acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchScreen|PointerDevice.TouchPad
+        gesturePolicy:TapHandler.DragThreshold
+        onTapped:(point)=>{
+            const at=media.mapToItem(media.services,point.position)
+            const a=media.chrome.viewArea
+            if (at.x<a.x||at.y<a.y||at.x>a.x+a.width||at.y>a.y+a.height)return
+            Qt.callLater(()=>media.tapResourceAt(at,a))
+
+        }
+    }
+    function pointTapped(tool,at) {
+        if(tool!==resourceTool)return false
+        const a=chrome.viewArea
+        if(at.x>=a.x&&at.y>=a.y&&at.x<=a.x+a.width&&at.y<=a.y+a.height)
+            Qt.callLater(()=>media.tapResourceAt(at,a))
+        return true
+    }
+    function tapResourceAt(at,area) {
+        if(services.tool!==resourceTool||!chrome.allowInteractiveOverlay||!services.enabled)return
+        if (!pendingResource) { chrome.requestInsertMenu(at,"frames.media"); return }
+        const entry=pendingResource
+        if(pendingContext!==services.extensionContextKey()){
+            pendingResource=null
+            chrome.notice(qsTr("The page changed. Choose the resource again."))
+            return
+        }
+        if(runtime.placeResource(entry,area,runtime.captureResourcePlacement(at)))pendingResource=null
+    }
+    function filePlacement(area, point) {
+        return {area:area||chrome.viewArea,target:point ? runtime.captureResourcePlacement(point) : null}
+    }
+    function placementPoint() {
+        return placement?.target ? runtime.resourcePlacementPoint(placement.target) : null
+    }
+    function acceptPlacement(callback) {
+        const point=placementPoint()
+        if(placement?.target && (!point || point.x===undefined))return
+        callback(point)
     }
 
     function colors() {
@@ -55,19 +141,22 @@ Item {
          contextLabel:qsTr("Insert PDF…")},
         {id: "placeMultimediaFrame", order:30, shortLabel:qsTr("Audio / video"), label: qsTr("Place audio or video…"),
          contextLabel:qsTr("Insert audio or video…")},
-        {id: "openWebFramePanel", order:40, shortLabel:qsTr("Web media"), label: qsTr("Place from web…")},
+        {id: "openWebFramePanel", order:40, shortLabel:qsTr("Web media"), label: qsTr("Place from web…"),contextLabel:qsTr("From a link…")},
         {id:"placeImageFrame",order:10,shortLabel:qsTr("Image"),label:qsTr("Image…"),
-         contextLabel:qsTr("Insert image…")}
+         contextLabel:qsTr("Insert image…")},
+        {id:"chooseResource",order:5,shortLabel:qsTr("Resources"),label:qsTr("Choose a resource…"),
+         contextLabel:qsTr("Choose a saved resource…")}
     ].map(action=>Object.assign({notebookTab:"media"},action))
     function invokeAction(id, area, point) {
-        if (id === "openWebFramePanel") {
-            chrome.showPanel(webForm)
+        placement=filePlacement(area,point)
+        if(point && !placement.target?.scope) return false
+        if (id === "openWebFramePanel" || id === "chooseResource") {
+            chrome.showPanel(id==="chooseResource" ? resourcePicker : webForm)
             return true
         }
         const picker=id==="placeImageFrame" ? imageFile : id==="placePdfFrame" ? pdfFile :
             id==="placeMultimediaFrame" ? multimediaFile : null
         if (!picker) return false
-        placement=filePlacement(area,point)
         picker.open()
         return true
     }
@@ -79,17 +168,35 @@ Item {
         return provider === "canvas.pdf" && schema === 1 && (checkOnly || runtime.resolveDestination(target,area))
     }
     function clipboardChoices(snapshot) {
-        if (snapshot.hasImage) return {choices:[{label:qsTr("Paste image"),
-            input:{pasteImage:true,imageKey:snapshot.imageKey,imageUri:snapshot.imageUri}}]}
+        const choices=[]
+        if (snapshot.hasImage) choices.push({label:qsTr("Paste image"),
+            input:{pasteImage:true,imageKey:snapshot.imageKey,imageUri:snapshot.imageUri},
+            resource:{kind:"image",label:qsTr("Image"),imageKey:snapshot.imageKey,imageUri:snapshot.imageUri}})
+        const fileKind=runtime.clipboardFileKind(snapshot.fileMime)
+        if(fileKind && (fileKind!=="image" || !snapshot.hasImage)){
+            const label=fileKind==="pdf"?qsTr("Paste PDF"):fileKind==="image"?qsTr("Paste image"):
+                snapshot.fileMime.startsWith("audio/")?qsTr("Paste audio"):qsTr("Paste video")
+            const type=fileKind==="pdf"?qsTr("PDF"):fileKind==="image"?qsTr("Image"):
+                snapshot.fileMime.startsWith("audio/")?qsTr("Audio"):qsTr("Video")
+            choices.push({label,input:{file:snapshot.url,fileKind},
+                resource:{kind:"file",label:type,url:snapshot.url}})
+        }
         const link = snapshot.hasUrls ? snapshot.url.toString() : snapshot.text.trim()
         const kind = runtime.clipboardLinkKind(link)
-        if (!kind) return null
-        return {choices:[{label:kind === "youtube" ? qsTr("Paste as video") : qsTr("Paste as web image"),
-            input:{link:link}}]}
+        if (kind) choices.push({label:kind === "youtube" ? qsTr("Paste as video") : qsTr("Paste as web image"),
+            input:{link:link}})
+        return choices.length ? {choices} : null
+    }
+    function additionalResources(snapshot) {
+        const url=snapshot.hasUrls ? snapshot.url.toString() : snapshot.text.trim()
+        return runtime.resourceLinkSupported(url) ? [{kind:"link",label:qsTr("Link"),url}] : []
     }
     function invokeClipboard(input, point) {
         const scene=services.mapToItem(null,point.x,point.y)
         if (input.pasteImage) return {ok:runtime.pasteClipboardImageAt(scene,input.imageKey,input.imageUri)}
+        if(input.fileKind==="pdf")return {ok:runtime.insertPdfFrame(input.file,chrome.viewArea,point)}
+        if(input.fileKind==="image")return {ok:runtime.placeImageFile(input.file,point)}
+        if(input.fileKind==="media")return {ok:runtime.addMultimediaFile(input.file,"",chrome.viewArea,point)}
         return {ok:runtime.pasteMediaLinkAt(scene,input.link)}
     }
 
@@ -99,7 +206,7 @@ Item {
         title: qsTr("Insert image")
         fileMode: FileDialog.OpenFile
         nameFilters: media.services.imageImportFilters()
-        onAccepted: if (media.placementIsCurrent()) runtime.placeImageFile(selectedFile,media.placement.point)
+        onAccepted: media.acceptPlacement(point=>runtime.placeImageFile(selectedFile,point))
     }
     FileDialog {
         id: pdfFile
@@ -107,8 +214,7 @@ Item {
         title: qsTr("Place a PDF frame")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("PDF files (*.pdf)")]
-        onAccepted: if (media.placementIsCurrent())
-            runtime.insertPdfFrame(selectedFile,media.placement.area,media.placement.point)
+        onAccepted: media.acceptPlacement(point=>runtime.insertPdfFrame(selectedFile,media.placement.area,point))
     }
     FileDialog {
         id: multimediaFile
@@ -116,8 +222,30 @@ Item {
         title: qsTr("Place audio or video")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("Media files (*.mp3 *.m4a *.aac *.flac *.wav *.ogg *.opus *.webm *.mp4 *.mkv *.mov *.mpg *.mpeg *.ogv)")]
-        onAccepted: if (media.placementIsCurrent())
-            runtime.addMultimediaFile(selectedFile,"",media.placement.area,media.placement.point)
+        onAccepted: media.acceptPlacement(point=>runtime.addMultimediaFile(selectedFile,"",media.placement.area,point))
+    }
+    FileDialog {
+        id:resourceFile
+        objectName:"resourceFileDialog"
+        title:qsTr("Add resource to notebook")
+        fileMode:FileDialog.OpenFile
+        nameFilters:[qsTr("All files (*)")]
+        onAccepted:runtime.addResourceSource({kind:"file",url:selectedFile})
+    }
+    Component {
+        id: resourcePicker
+        ResourceLibrary {
+            runtime:runtime
+            chrome:media.resourceChrome
+            placing:true
+            anchored:!!media.placement?.target
+            onCloseRequested:media.chrome.hidePanel()
+            onPlace: entry=>{
+                if(!media.placement.target) media.armResource(entry)
+                else if(runtime.placeResource(entry,media.placement.area,media.placement.target))
+                    media.chrome.hidePanel()
+            }
+        }
     }
     Component {
         id: webForm
@@ -167,10 +295,13 @@ Item {
                 enabled: webMediaUrl.text.trim().length > 0
                 onClicked: {
                     const url = webMediaUrl.text.trim()
-                    const area = media.chrome.viewArea
-                    const ok = webMediaKind.currentIndex === 0
-                        ? runtime.addWebImageFrame(url, area) : runtime.addYouTubeFrame(url, area)
-                    if (ok) media.chrome.hidePanel()
+                    const area = media.placement.area
+                    media.acceptPlacement(point=>{
+                        const ok = webMediaKind.currentIndex === 0
+                            ? runtime.addWebImageFrame(url, area, point)
+                            : runtime.addYouTubeFrame(url, area, point)
+                        if (ok) media.chrome.hidePanel()
+                    })
                 }
             }
             Item { Layout.fillHeight: true }

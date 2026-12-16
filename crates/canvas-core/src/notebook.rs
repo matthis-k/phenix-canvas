@@ -16,6 +16,8 @@ use std::{
 };
 
 mod destinations;
+mod resources;
+pub use resources::{NotebookResource, MAX_RESOURCE_BYTES};
 mod session;
 pub use session::NotebookReadSnapshot;
 pub use destinations::{SavedDestination, MAX_DESTINATION_PAYLOAD};

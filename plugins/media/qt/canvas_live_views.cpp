@@ -3,6 +3,7 @@
 
 #include <QClipboard>
 #include <QDesktopServices>
+#include <QUuid>
 
 using canvas_detail::json;
 using canvas_detail::object;
@@ -72,6 +73,11 @@ QByteArray MediaFrameRuntime::pdfResource(const QVariantMap &frame)const {
 }
 
 bool MediaFrameRuntime::insertPdfFrame(const QUrl &url,const QRectF &area,const QVariant &position) {
+    return placePdfSource(url,area,position,{});
+}
+
+bool MediaFrameRuntime::placePdfSource(const QUrl &url,const QRectF &area,const QVariant &position,
+                                       std::shared_ptr<QTemporaryDir> inputStage) {
     if(busy()||m_pdfImportPending||!area.isValid())
         return fail(tr("Finish the current operation before adding a PDF."));
     const auto context=pdfContextKey();
@@ -90,7 +96,7 @@ bool MediaFrameRuntime::insertPdfFrame(const QUrl &url,const QRectF &area,const 
     m_pdfImportPending=true;
     m_pdfWorkers.setMaxThreadCount(2);
     QPointer<MediaFrameRuntime> self(this);
-    m_pdfWorkers.start([self,url,rect,context,layer]{
+    m_pdfWorkers.start([self,url,rect,context,layer,inputStage=std::move(inputStage)]{
         const auto stage=std::make_shared<QTemporaryDir>();
         const auto path=stage->filePath("source.pdf");
         QString mime,error;
@@ -182,24 +188,28 @@ void MediaFrameRuntime::requestPdfPage(const QString &id) {
         QTimer::singleShot(0,this,[this,id,page]{emit pdfPageReady(id,page,pdfError(tr("PDF is busy or unavailable.")));});
 }
 
-void MediaFrameRuntime::searchPdfFrame(const QString &id,const QString &query) {
+QString MediaFrameRuntime::searchPdfFrame(const QString &id,const QString &query) {
     const auto frame=pdfFrame(id);
-    if(frame.isEmpty()||query.trimmed().isEmpty()||query.size()>256)return;
+    if(frame.isEmpty()||query.trimmed().isEmpty()||query.size()>256)return {};
     const auto range=frame.value("range").toList();
     const int first=range.isEmpty()?0:range.at(0).toInt();
     const int last=range.isEmpty()?frame.value("page_count").toInt()-1:range.at(1).toInt();
+    const auto request=QUuid::createUuid().toString(QUuid::WithoutBraces);
     if(!runPdfJob(frame,[first,last,query](const QByteArray &bytes){return canvas_pdf_runtime::search(bytes,first,last,query);},
-       [this,id,query](const auto &result){emit pdfSearchReady(id,query,result);},false))
-        QTimer::singleShot(0,this,[this,id,query]{emit pdfSearchReady(id,query,pdfError(tr("PDF is busy or unavailable.")));});
+       [this,id,query,request](const auto &result){emit pdfSearchReady(id,query,request,result);},false))
+        QTimer::singleShot(0,this,[this,id,query,request]{emit pdfSearchReady(id,query,request,pdfError(tr("PDF is busy or unavailable.")));});
+    return request;
 }
 
-void MediaFrameRuntime::selectPdfFrame(const QString &id,QPointF from,QPointF to) {
+QString MediaFrameRuntime::selectPdfFrame(const QString &id,QPointF from,QPointF to) {
     const auto frame=pdfFrame(id);
-    if(frame.isEmpty())return;
+    if(frame.isEmpty())return {};
     const int page=frame.value("page").toInt();
+    const auto request=QUuid::createUuid().toString(QUuid::WithoutBraces);
     if(!runPdfJob(frame,[page,from,to](const QByteArray &bytes){return canvas_pdf_runtime::select(bytes,page,from,to);},
-       [this,id,page](const auto &result){emit pdfSelectionReady(id,page,result);},true))
-        QTimer::singleShot(0,this,[this,id,page]{emit pdfSelectionReady(id,page,pdfError(tr("PDF is busy or unavailable.")));});
+       [this,id,page,request](const auto &result){emit pdfSelectionReady(id,page,request,result);},true))
+        QTimer::singleShot(0,this,[this,id,page,request]{emit pdfSelectionReady(id,page,request,pdfError(tr("PDF is busy or unavailable.")));});
+    return request;
 }
 
 void MediaFrameRuntime::copyPdfText(const QString &text) {
@@ -246,6 +256,7 @@ void MediaFrameRuntime::setSurface(QQuickItem *item) {
     if(m_surface==canvas)return;
     if(m_surface)disconnect(m_surface,nullptr,this,nullptr);
     m_surface=canvas;
+    if(canvas)connect(canvas,&CanvasItem::notebookChanged,this,&MediaFrameRuntime::resourcesChanged);
     if(canvas)connect(canvas,&CanvasItem::extensionSceneChanged,this,[this]{
         refreshPdfFrames();
         refreshMultimediaFrames();

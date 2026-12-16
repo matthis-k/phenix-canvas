@@ -12,9 +12,13 @@ Rectangle {
     readonly property var adaptive:services.adaptive
     readonly property Item inspectorMount:settingsSlot
     readonly property Item utilityMount:sidebarUtilitySlot
-    property Item compactAngleControl: null
     readonly property var familyLayouts:familyRail.layouts
     readonly property var settingsLayouts:settingsSlot.layouts
+    function edgeGripContainsScene(x,y) {
+        if(!outerGrip.visible||!outerGrip.enabled)return false
+        const local=outerGrip.mapFromItem(null,x,y)
+        return local.x>=0&&local.x<outerGrip.width&&local.y>=0&&local.y<outerGrip.height
+    }
     component IconButton: CanvasRailButton {services:dock.adaptive}
     component RailAction: IconButton {
         compactRootLabel:true
@@ -33,12 +37,11 @@ Rectangle {
     x: adaptive.dockX>0.5?adaptive.width-width:0
     y:0
     readonly property bool fullHeight:true
-    width:adaptive.compactRailWidth+adaptive.displayedSidebarExtent+adaptive.sidebarResizeGutter
+    width:adaptive.compactRailWidth+adaptive.displayedSidebarExtent
     height:adaptive.height
     color:adaptive.uiSurface
     component SidebarGrip: CanvasSidebarGrip {
         adaptive:dock.adaptive
-        compactAngleControl:dock.compactAngleControl
     }
     Rectangle {
         x:adaptive.dockX>0.5?dock.width-width:0
@@ -56,8 +59,6 @@ Rectangle {
     GridLayout {
         id: dockContent
         anchors.fill:parent
-        anchors.leftMargin:adaptive.dockX>0.5?adaptive.sidebarResizeGutter:0
-        anchors.rightMargin:adaptive.dockX>0.5?0:adaptive.sidebarResizeGutter
         // System insets protect controls; chrome itself reaches the edge.
         anchors.topMargin:adaptive.safeMargin
         anchors.bottomMargin:adaptive.safeBottomMargin
@@ -87,6 +88,8 @@ Rectangle {
                 checked:adaptive.notebookOpen
                 ToolTip.visible:Qt.platform.os!=="android"&&hovered&&!down&&!checked
                 onClicked:adaptive.toggleNotebook()
+                onPressAndHold:adaptive.toggleNotebookExplorer()
+                Accessible.description:qsTr("Tap for pages. Press and hold to browse notebooks.")
             }
             IconButton {
                 visible: true
@@ -200,7 +203,7 @@ Rectangle {
             readonly property var layouts:[{mode:"family",minimum:adaptive.familyRailWidth}]
             Layout.row:adaptive.sideDock?0:1
             Layout.column:adaptive.sideDock?1:0
-            visible:adaptive.familyVisible && adaptive.familyMembers.length>1
+            visible:adaptive.familyVisible
             Layout.alignment:Qt.AlignTop
             Layout.fillHeight:dock.fullHeight
             Layout.minimumWidth:adaptive.familyRailWidth
@@ -218,6 +221,28 @@ Rectangle {
                 id:familyTools
                 columns:adaptive.sideDock?1:Math.max(1,adaptive.familyMembers.length)
                 spacing:2
+                Column {
+                    visible:adaptive.familyGeometryModes.length>1
+                    width:adaptive.familyTileWidth
+                    spacing:2
+                    ButtonGroup{id:dockGeometryGroup}
+                    Repeater {
+                        model:adaptive.familyGeometryModes
+                        delegate:Button {
+                            required property string modelData
+                            objectName:"dockGeometryMode-"+modelData
+                            width:adaptive.familyTileWidth
+                            height:adaptive.touchTarget
+                            padding:0
+                            text:adaptive.geometryModeLabel(modelData)
+                            font.pixelSize:11
+                            checkable:true
+                            checked:adaptive.geometryMode===modelData
+                            ButtonGroup.group:dockGeometryGroup
+                            onClicked:adaptive.selectGeometryMode(modelData)
+                        }
+                    }
+                }
                 Repeater {
                     model:adaptive.familyMembers
                     delegate:IconButton {
@@ -425,8 +450,6 @@ Rectangle {
                             anchors.horizontalCenter:parent.horizontalCenter
                             sourceComponent:GuideAngleDial {
                                 id:angleControl
-                                Component.onCompleted:dock.compactAngleControl=angleControl
-                                Component.onDestruction:if(dock.compactAngleControl===angleControl)dock.compactAngleControl=null
                                 objectName:"direct-"+quickEntry.descriptor.key
                                 compact:true
                                 services:adaptive
@@ -618,8 +641,7 @@ Rectangle {
     Item {
         id:snapPreview
         objectName:"sidebarSnapPreview"
-        // The destination may be one detent ahead of the visible content
-        // during a flick. Both are anchored to the same edge.
+        // The preview line is the boundary of the currently latched layout.
         visible:adaptive.sidebarResizing
         z:13
         readonly property bool mirrored:adaptive.dockX>0.5
@@ -627,8 +649,8 @@ Rectangle {
         readonly property string targetLabel:SidebarLayout.caption(
             SidebarLayout.fitting(adaptive.sidebarLayouts,targetExtent),adaptive.sidebarLayouts)
         x:Math.round(mirrored
-            ?dock.width-adaptive.compactRailWidth-adaptive.sidebarResizeGutter-targetExtent
-            :adaptive.compactRailWidth+adaptive.sidebarResizeGutter+targetExtent-2)
+            ?dock.width-adaptive.compactRailWidth-targetExtent
+            :adaptive.compactRailWidth+targetExtent-2)
         width:2
         height:dock.height
         Rectangle {
@@ -650,40 +672,18 @@ Rectangle {
         }
     }
     SidebarGrip {
+        id:outerGrip
         objectName:"sidebarWidthGrip"
-        canvasEdge:true
-        markerAnchor:adaptive.dockX>0.5?0:1
-        // Reserve a full-height gutter rather than covering the tool rows.
-        // The small blue marker is a cue, not the input target.
-        width:adaptive.sidebarResizeGutter
+        width:16
         height:dock.height
-        // Keep the grab at its original scene position while the outer
-        // edge reveals a different layout. Mouse, touch and pen deltas
-        // therefore do not include movement of the grip itself.
-        x:adaptive.dockX>0.5 ? adaptive.displayedSidebarExtent-adaptive.sidebarExtent
-            : adaptive.compactRailWidth+adaptive.sidebarExtent
+        // Keep input coordinates fixed during an active grab; paint the
+        // pill right on the visible edge of the current layout.
+        readonly property real delta:adaptive.displayedSidebarExtent-adaptive.sidebarExtent
+        markerOffset:adaptive.dockX>0.5?-delta:delta
+        x:(adaptive.dockX>0.5 ? delta : adaptive.compactRailWidth+adaptive.sidebarExtent)-width/2
         y:0
         z:12
     }
-    SidebarGrip {
-        objectName:"sidebarFamilyGrip"
-        action:"Resize tool family and settings columns"
-        visible:tracking||adaptive.familyVisible
-        x:(adaptive.dockX>0.5?dock.width-adaptive.compactRailWidth:adaptive.compactRailWidth)-width/2
-        y:Math.round((dock.height-height)/2)
-        z:12
-        polarity:-1
-        tint:adaptive.uiOnSurfaceVariant
-    }
-    SidebarGrip {
-        objectName:"sidebarSettingsGrip"
-        action:"Resize tool settings column"
-        visible:tracking||(adaptive.settingsVisible&&adaptive.familyVisible)
-        x:(adaptive.dockX>0.5?dock.width-adaptive.compactRailWidth-adaptive.familyRailWidth:adaptive.compactRailWidth+adaptive.familyRailWidth)-width/2
-        y:Math.round((dock.height-height)/2)
-        z:12
-        polarity:-1
-        floorWidth:adaptive.familyInset
-        tint:adaptive.uiOnSurfaceVariant
-    }
+    // The seams between fixed-width columns do not move. Only the
+    // outer boundary gets a resize affordance or takes a resize grab.
 }

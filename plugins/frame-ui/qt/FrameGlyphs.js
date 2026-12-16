@@ -1,6 +1,7 @@
 .pragma library
 
 const paths = Object.freeze({
+    add: "M 12 5 V 19 M 5 12 H 19",
     close: "M 6.5 6.5 L 17.5 17.5 M 17.5 6.5 L 6.5 17.5",
     rename: "M 4 20 L 5.2 15.2 L 15.8 4.6 Q 17 3.4 18.2 4.6 L 19.4 5.8 Q 20.6 7 19.4 8.2 L 8.8 18.8 Z M 13.8 6.6 L 17.4 10.2",
     duplicate: "M 8 8 H 19 Q 20 8 20 9 V 19 Q 20 20 19 20 H 9 Q 8 20 8 19 Z M 5 16 H 4 V 4 H 16 V 5",

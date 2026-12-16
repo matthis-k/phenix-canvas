@@ -25,8 +25,8 @@ Item {
     property string loadMessage: ""
     property string searchMessage: ""
     property string selectionMessage: ""
-    property string pendingQuery: ""
-    property int pendingSelectionPage: -1
+    property string pendingSearch: ""
+    property string pendingSelection: ""
     property real pageRatio: 0
     property var searchMatches: []
     property int matchIndex: -1
@@ -59,15 +59,14 @@ Item {
             services.updatePdfFrame(frameId, {"page": target})
     }
     function clearSelection() {
-        pendingSelectionPage = -1
+        pendingSelection = ""
         selectionRects = []
         selectionText = ""
         selectionMessage = ""
     }
     function refreshPage() {
         clearSelection()
-        livePoints = []
-        marks.requestPaint()
+        pageInput.cancelGesture()
         if (!frameId || !services || pageCount <= 0)
             return
         paper.source = ""
@@ -76,7 +75,7 @@ Item {
         services.requestPdfPage(frameId)
     }
     function clearSearch() {
-        pendingQuery = ""
+        pendingSearch = ""
         searchMessage = ""
         searchMatches = []
         matchIndex = -1
@@ -86,9 +85,10 @@ Item {
         clearSearch()
         if (!query || !textSupported)
             return
-        pendingQuery = query
         searchMessage = qsTr("Searching…")
-        services.searchPdfFrame(frameId, query)
+        pendingSearch = services.searchPdfFrame(frameId, query)
+        if (!pendingSearch)
+            searchMessage = qsTr("Could not start PDF search.")
     }
     function showMatch(index) {
         if (searchMatches.length === 0)
@@ -108,12 +108,15 @@ Item {
     function setMode(next) {
         mode = mode === next ? "" : next
         clearSelection()
-        livePoints = []
-        marks.requestPaint()
     }
 
-    onPageChanged: refreshTimer.restart()
+    onModeChanged: pageInput?.cancelGesture()
+    onPageChanged: {
+        pageInput?.cancelGesture()
+        refreshTimer.restart()
+    }
     onFrameIdChanged: {
+        pageInput?.cancelGesture()
         clearSearch()
         mode = ""
         refreshTimer.restart()
@@ -149,10 +152,11 @@ Item {
                 view.loadMessage = result.error || qsTr("Could not display this page.")
             }
         }
-        function onPdfSearchReady(id, query, result) {
-            if (String(id) !== view.frameId || query !== view.pendingQuery || query !== findField.text.trim())
+        function onPdfSearchReady(id, query, request, result) {
+            if (String(id) !== view.frameId || !view.pendingSearch ||
+                    request !== view.pendingSearch || query !== findField.text.trim())
                 return
-            view.pendingQuery = ""
+            view.pendingSearch = ""
             view.searchMatches = result.ok ? (result.matches || []).filter(m =>
                 Number(m.page) >= view.firstPage && Number(m.page) <= view.lastPage &&
                 (view.editable || Number(m.page) === view.page)) : []
@@ -168,11 +172,11 @@ Item {
             const nearby = view.searchMatches.findIndex(m => Number(m.page) >= view.page)
             view.showMatch(nearby < 0 ? 0 : nearby)
         }
-        function onPdfSelectionReady(id, page, result) {
+        function onPdfSelectionReady(id, page, request, result) {
             if (String(id) !== view.frameId || Number(page) !== view.page ||
-                    Number(page) !== view.pendingSelectionPage || view.mode !== "select")
+                    !view.pendingSelection || request !== view.pendingSelection || view.mode !== "select")
                 return
-            view.pendingSelectionPage = -1
+            view.pendingSelection = ""
             view.selectionText = result.ok ? result.text || "" : ""
             view.selectionRects = result.ok ? result.rects || [] : []
             view.selectionMessage = result.ok ? (view.selectionText ? "" : qsTr("No text selected."))
@@ -444,6 +448,11 @@ Item {
                     property point pressStart
                     property int pressPage: -1
                     property bool leftPage: false
+                    function cancelGesture() {
+                        pressPage = -1
+                        view.livePoints = []
+                        marks.requestPaint()
+                    }
                     function appendInkPosition(x, y) {
                         if (leftPage)
                             return
@@ -479,7 +488,7 @@ Item {
                         }
                     }
                     onPressed: function(mouse) {
-                        if (view.mode === "select" && view.pendingSelectionPage >= 0) {
+                        if (view.mode === "select" && view.pendingSelection) {
                             pressPage = -1
                             return
                         }
@@ -500,6 +509,7 @@ Item {
                     onReleased: function(mouse) {
                         if (pressPage !== view.page)
                             return
+                        pressPage = -1
                         const end = view.normalized(mouse.x, mouse.y)
                         if (view.mode === "ink") {
                             appendInkPosition(mouse.x, mouse.y)
@@ -514,14 +524,12 @@ Item {
                             marks.requestPaint()
                         } else if (view.mode === "select") {
                             view.selectionMessage = qsTr("Selecting…")
-                            view.pendingSelectionPage = view.page
-                            view.services.selectPdfFrame(view.frameId, pressStart, end)
+                            view.pendingSelection = view.services.selectPdfFrame(view.frameId, pressStart, end)
+                            if (!view.pendingSelection)
+                                view.selectionMessage = qsTr("Could not start text selection.")
                         }
                     }
-                    onCanceled: {
-                        view.livePoints = []
-                        marks.requestPaint()
-                    }
+                    onCanceled: cancelGesture()
                 }
             }
         }

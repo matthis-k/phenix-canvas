@@ -2,7 +2,7 @@
 #include "media_frame_runtime.h"
 
 #include <QDesktopServices>
-#include <QMimeDatabase>
+#include "source_mime.h"
 #include <QRegularExpression>
 #include <QUrlQuery>
 #ifdef CANVAS_VIDEO_POSTER
@@ -65,12 +65,7 @@ bool stageMedia(const QUrl &url, const QString &path, const QString &kind, QStri
         }
         if (chunk.isEmpty()) break;
         if (total == 0) {
-            mime = QMimeDatabase().mimeTypeForData(chunk).name();
-            if (mime == QStringLiteral("application/ogg")) {
-                if (chunk.contains("OpusHead")) mime = QStringLiteral("audio/opus");
-                else if (chunk.contains("vorbis")) mime = QStringLiteral("audio/ogg");
-                else if (chunk.contains("theora")) mime = QStringLiteral("video/ogg");
-            }
+            mime = canvas_source::inferMime(chunk);
             if ((!kind.isEmpty() && !mime.startsWith(kind + '/')) || extensionForMime(mime).isEmpty()) {
                 error = kind.isEmpty() ? QObject::tr("This is not a supported local audio or video file.")
                                        : QObject::tr("This is not a supported local %1 file.").arg(kind);
@@ -205,6 +200,12 @@ void MediaFrameRuntime::refreshMultimediaFrames()
 
 bool MediaFrameRuntime::addMultimediaFile(const QUrl &url, const QString &kind, const QRectF &area, const QVariant &position)
 {
+    return placeMultimediaSource(url,kind,area,position,{});
+}
+
+bool MediaFrameRuntime::placeMultimediaSource(const QUrl &url,const QString &kind,const QRectF &area,
+                                               const QVariant &position,std::shared_ptr<QTemporaryDir> inputStage)
+{
     if (busy() || m_multimediaImportPending)
         return fail(tr("Finish the current operation before adding media."));
     if (!kind.isEmpty() && kind != QStringLiteral("audio") && kind != QStringLiteral("video"))
@@ -218,7 +219,7 @@ bool MediaFrameRuntime::addMultimediaFile(const QUrl &url, const QString &kind, 
     m_multimediaImportPending = true;
     m_pdfWorkers.setMaxThreadCount(2);
     QPointer<MediaFrameRuntime> self(this);
-    m_pdfWorkers.start([self, url, kind, rect, audioRect, context,layer] {
+    m_pdfWorkers.start([self, url, kind, rect, audioRect, context,layer,inputStage=std::move(inputStage)] {
         const auto stage = std::make_shared<QTemporaryDir>();
         const auto path = stage->filePath(QStringLiteral("source-media"));
         QString mime, error;
@@ -249,13 +250,14 @@ bool MediaFrameRuntime::addMultimediaFile(const QUrl &url, const QString &kind, 
     return true;
 }
 
-bool MediaFrameRuntime::addYouTubeFrame(const QString &url, const QRectF &area)
+bool MediaFrameRuntime::addYouTubeFrame(const QString &url, const QRectF &area, const QVariant &position)
 {
     if (busy()) return false;
     const auto id = youtubeId(url);
     if (id.isEmpty())
         return fail(tr("Use an HTTPS YouTube watch, short, live, or share link."));
-    const auto rect = placementRect(m_surface->extensionView(), area, QStringLiteral("youtube"), m_multimediaFrames.size());
+    const auto anchor=position.canConvert<QPointF>()?std::optional<QPointF>(position.toPointF()):std::nullopt;
+    const auto rect = placementRect(m_surface->extensionView(), area, QStringLiteral("youtube"), m_multimediaFrames.size(),anchor);
     if (rect.isEmpty()) return false;
     const auto result = object(canvas_media_frame_create("", payload(QVariantMap{
         {"kind", "youtube"}, {"video_id", id}, {"rect", rect}}).constData()));
@@ -266,13 +268,14 @@ bool MediaFrameRuntime::addYouTubeFrame(const QString &url, const QRectF &area)
     return true;
 }
 
-bool MediaFrameRuntime::addWebImageFrame(const QString &url, const QRectF &area)
+bool MediaFrameRuntime::addWebImageFrame(const QString &url, const QRectF &area, const QVariant &position)
 {
     if (busy()) return false;
     const auto link = httpsUrl(url);
     if (!link.isValid() || link.isEmpty())
         return fail(tr("Use an HTTPS image address without credentials or a nonstandard port."));
-    const auto rect = placementRect(m_surface->extensionView(), area, QStringLiteral("web_image"), m_multimediaFrames.size());
+    const auto anchor=position.canConvert<QPointF>()?std::optional<QPointF>(position.toPointF()):std::nullopt;
+    const auto rect = placementRect(m_surface->extensionView(), area, QStringLiteral("web_image"), m_multimediaFrames.size(),anchor);
     if (rect.isEmpty()) return false;
     const auto result = object(canvas_media_frame_create("", payload(QVariantMap{
         {"kind", "web_image"}, {"url", link.toString(QUrl::FullyEncoded)}, {"rect", rect}}).constData()));
@@ -280,6 +283,14 @@ bool MediaFrameRuntime::addWebImageFrame(const QString &url, const QRectF &area)
         return fail(result.value("error").toString(tr("Could not place the image link.")));
     changed();
     return true;
+}
+
+QString MediaFrameRuntime::clipboardFileKind(const QString &mime)const {
+    if(mime=="application/pdf")return QStringLiteral("pdf");
+    if(mime.startsWith("image/")&&QImageReader::supportedMimeTypes().contains(mime.toLatin1()))
+        return QStringLiteral("image");
+    if(!extensionForMime(mime).isEmpty())return QStringLiteral("media");
+    return {};
 }
 
 QString MediaFrameRuntime::clipboardLinkKind(const QString &text) const

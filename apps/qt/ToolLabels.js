@@ -10,8 +10,9 @@ function local(tool, label) {
     const prefixes = [tool.group.label, tool.group.compact_label]
     // Older guide descriptors are also used as search aliases. They do
     // not need a verb on a surface that already identifies the group.
-    if (tool.group.id === "canvas.construction.references")
-        prefixes.push("Construction", "Construct")
+    if (tool.group.mode === "construct")
+        prefixes.push("Construction guides", "Guides", "Construction", "Construct")
+    if (tool.group.mode === "draw") prefixes.push("Shapes", "Draw")
     const lower = label.toLowerCase()
     for (const prefix of prefixes) {
         if (!prefix) continue
@@ -32,10 +33,20 @@ function family(tool) {
     return local(tool, tool.variant?.family_label || tool.browse_label || tool.label)
 }
 
+function geometry(tool) {
+    return tool.group?.mode || ""
+}
+
+function geometryModes(tools) {
+    return ["draw", "construct"].filter(mode => tools.some(t => geometry(t) === mode))
+}
+
 function qualified(tool, label) {
     const category = group(tool)
     if (!category || category.toLowerCase() === label.toLowerCase()) return label
-    return category + " / " + label
+    const mode = geometry(tool)
+    if (!mode) return category + " / " + label
+    return category + " / " + (mode === "draw" ? qsTr("Draw") : qsTr("Construct")) + " / " + label
 }
 
 function normalized(text) {
@@ -47,7 +58,13 @@ function matches(tool, query) {
     const category = group(tool)
     const child = name(tool)
     const full = tool.group?.label || ""
-    return [tool.label, category, full, tool.variant?.label, tool.variant?.primary === tool.id ? family(tool) : "", child,
+    const mode = geometry(tool)
+    const aliases = mode === "construct" ? ["construct", "guides", "construction guides"]
+        : mode === "draw" ? ["draw", "shapes"] : []
+    const alternativeNames = []
+    for (const alias of aliases) alternativeNames.push(alias, alias + " " + child, child + " " + alias)
+    return [...alternativeNames,
+            tool.label, category, full, tool.variant?.label, tool.variant?.primary === tool.id ? family(tool) : "", child,
             qualified(tool, child), child + " " + category, full + " " + child,
             tool.label + " " + full]
            .some(value => normalized(value).includes(term))

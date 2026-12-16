@@ -3,6 +3,9 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QMimeData>
+#include "source_mime.h"
+#include <QFile>
+#include <QFileInfo>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -49,6 +52,18 @@ class ClipboardSnapshot final : public QObject {
             !url.authority().isEmpty() ? url : QUrl{};
     }
 #endif
+    static void sniffLocalFile(const QUrl &url,QString &mime,QString &text) {
+        if(!url.isLocalFile()||!url.host().isEmpty())return;
+        const QFileInfo info(url.toLocalFile());
+        if(!info.isFile()||info.isSymLink()||info.size()<=0)return;
+        QFile file(info.filePath());
+        if(!file.open(QIODevice::ReadOnly))return;
+        const auto header=file.read(8192);
+        if(header.isEmpty())return;
+        mime=canvas_source::inferMime(header);
+        if(info.size()>canvas_source::maxTextBytes||!canvas_source::mayBeText(mime))return;
+        if(file.seek(0))text=canvas_source::decodeText(file.read(canvas_source::maxTextBytes+1));
+    }
 public:
     using QObject::QObject;
     static QImage takeImage(const QString &key) {
@@ -62,7 +77,17 @@ public:
         const auto *clipboard = QGuiApplication::clipboard();
         const auto *data = clipboard ? clipboard->mimeData() : nullptr;
         const auto urls = data && data->hasUrls() ? data->urls() : QList<QUrl>{};
-        const auto text = data && data->hasText() ? data->text() : QString{};
+        auto text = data && data->hasText() &&
+            (urls.isEmpty()||data->formats().contains(QStringLiteral("text/plain"))) ? data->text() : QString{};
+        const auto url=urls.size()==1?urls.front():QUrl{};
+        // File managers may advertise the same file again as a plain path.
+        // That is not another interpretation of the copied contents.
+        if(url.isLocalFile()&&!text.isEmpty()){
+            const auto plain=text.trimmed();
+            if(plain==url.toLocalFile()||plain==url.toString()||plain==url.toString(QUrl::FullyEncoded))text.clear();
+        }
+        QString fileMime,fileText;
+        sniffLocalFile(url,fileMime,fileText);
         constexpr qsizetype maxImageBytes = 64 * 1024 * 1024;
         const auto image = data && data->hasImage() ? clipboard->image() : QImage{};
         const bool hasImage = !image.isNull() && image.sizeInBytes() <= maxImageBytes;
@@ -76,7 +101,9 @@ public:
         if (!hasImage) imageUri = androidImageUri();
 #endif
         return {{QStringLiteral("text"), text.size() <= maxUnits ? text : QString{}},
-                {QStringLiteral("url"), urls.size() == 1 ? urls.front() : QUrl{}},
+                {QStringLiteral("url"), url},
+                {QStringLiteral("fileMime"),fileMime},
+                {QStringLiteral("fileText"),fileText},
                 {QStringLiteral("hasUrls"), !urls.isEmpty()},
                 {QStringLiteral("hasImage"), hasImage || !imageUri.isEmpty()},
                 {QStringLiteral("imageKey"), hasImage ? QString::number(snapshot.generation) : QString{}},

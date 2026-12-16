@@ -43,3 +43,29 @@ function annulus(ctx, center, start, end, inner, outer, fill, outline, weight) {
     ctx.fill()
     if(outline){ctx.strokeStyle=outline;ctx.lineWidth=weight;ctx.stroke()}
 }
+
+// Paint below the actual sectors. The opaque plate stops document ink
+// showing through their seams; the halo changes nothing outside the wheel.
+function backplate(ctx, center, start, end, inner, outer, plate, rim, shadow, shadowClear, halo=26) {
+    if (end <= start || outer <= inner) return
+    const radius=outer+3
+    if (halo>3) {
+        const fade=outer+halo
+        const gradient=ctx.createRadialGradient(center,center,radius,center,center,fade)
+        gradient.addColorStop(0,shadow)
+        gradient.addColorStop(1,shadowClear)
+        annulus(ctx,center,start,end,inner,fade,gradient,null,0)
+    }
+    annulus(ctx,center,start,end,inner,radius,plate,rim,1.8)
+}
+
+// Entries are not necessarily ordered (the palette lays out in reverse).
+function bandSpan(entries) {
+    if (!entries.length) return null
+    return {
+        start:Math.min(...entries.map(entry=>entry.start)),
+        end:Math.max(...entries.map(entry=>entry.end)),
+        inner:Math.min(...entries.map(entry=>entry.inner)),
+        outer:Math.max(...entries.map(entry=>entry.outer)),
+    }
+}

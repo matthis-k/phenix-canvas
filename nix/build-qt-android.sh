@@ -20,7 +20,8 @@ cd "$repo"
 build_dir="${PHENIX_QT_ANDROID_BUILD_DIR:-build/qt-android-$abi}"
 dist_dir="${PHENIX_QT_ANDROID_DIST_DIR:-dist}"
 revision="${GITHUB_SHA:-$(git rev-parse HEAD)}"
-version_code="${GITHUB_RUN_NUMBER:-1}"
+version_code="${PHENIX_ANDROID_VERSION_CODE:-${GITHUB_RUN_NUMBER:-1}}"
+[[ "$version_code" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid Android versionCode" >&2; exit 2; }
 # Use the exact Nix Cargo closure, including git dependencies, without
 # editing the checkout or the user's Cargo configuration.
 cmp Cargo.lock "$PHENIX_CARGO_VENDOR/Cargo.lock"
@@ -37,16 +38,6 @@ export GRADLE_USER_HOME="${PHENIX_GRADLE_HOME:-$repo/build/gradle-qt}"
 mkdir -p "$GRADLE_USER_HOME/init.d"
 cat > "$GRADLE_USER_HOME/init.d/phenix-offline.init.gradle" <<'GRADLE'
 gradle.startParameter.offline = System.getenv('PHENIX_GRADLE_OFFLINE') == '1'
-
-// Direct-download APKs trade one-time extraction for a smaller download.
-// App-bundle packaging is configured separately.
-gradle.beforeProject { project ->
-    project.pluginManager.withPlugin('com.android.application') {
-        project.extensions.getByName('androidComponents').finalizeDsl { android ->
-            android.packaging.jniLibs.useLegacyPackaging = true
-        }
-    }
-}
 // On a throttled cold cache, keep Google's Android repository and its order,
 // and use the read-only Google-hosted mirror for Maven Central itself.
 if (System.getenv('PHENIX_CENTRAL_MIRROR') == '1') {
@@ -75,6 +66,8 @@ test -f "$ndk_include/GLES2/gl2.h"
     -DANDROID_SDK_ROOT="$ANDROID_HOME" \
     -DANDROID_NDK_ROOT="$ANDROID_NDK_HOME" \
     -DEGL_INCLUDE_DIR:PATH="$ndk_include" -DGLESv2_INCLUDE_DIR:PATH="$ndk_include" \
+    -DCANVAS_ANDROID_ISOLATED_REVIEW="${PHENIX_ANDROID_ISOLATED_REVIEW:-OFF}" \
+    -DCANVAS_ANDROID_COMPACT_APK="${PHENIX_ANDROID_COMPACT_APK:-ON}" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_MIN_SDK" \
     -DCANVAS_ANDROID_COMPILE_SDK="$ANDROID_COMPILE_SDK" \
     -DCANVAS_ANDROID_VERSION_CODE="$version_code" \
@@ -121,27 +114,6 @@ case "${PHENIX_GRADLE_OFFLINE:-0}" in
 esac
 mapfile -t apks < <(find "$build_dir" -path '*/outputs/apk/*/*.apk' -type f)
 test "${#apks[@]}" = 1
-# Catch Android Gradle Plugin or Qt changes that silently stop compressing APKs.
-python3 - "${apks[0]}" <<'PY'
-import sys
-import zipfile
-
-with zipfile.ZipFile(sys.argv[1]) as apk:
-    libraries = [entry for entry in apk.infolist()
-                 if entry.filename.startswith("lib/") and entry.filename.endswith(".so")]
-    if not libraries:
-        sys.exit("APK contains no native libraries")
-    uncompressed = [entry.filename for entry in libraries
-                    if entry.compress_type != zipfile.ZIP_DEFLATED]
-    if uncompressed:
-        sys.exit("APK native libraries not deflated: " + ", ".join(uncompressed))
-PY
-manifest=$("$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/aapt2" \
-    dump xmltree --file AndroidManifest.xml "${apks[0]}")
-grep -q 'extractNativeLibs.*=true' <<< "$manifest" || {
-    echo 'Compact APK must extract native libraries at install time' >&2
-    exit 1
-}
 # Test the signed APK, not just our own ELF; Qt, QML plugins, libc++ and
 # codec libraries can independently introduce 4 KiB-only segments.
 bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"

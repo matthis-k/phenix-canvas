@@ -263,7 +263,7 @@ bool CanvasItem::importFileAt(const QString &id,const QUrl &url,std::optional<QP
     const auto origin=view.map(center-QPointF(extent.width()/2.,extent.height()/2.));
     const QJsonArray previews{QJsonObject{{"path",preview},{"width",qMax(1.,extent.width())},{"height",qMax(1.,extent.height())},{"page",QJsonValue(QJsonValue::Null)}}};
     return action(id,QJsonObject{{"source",source},{"mime",mime},{"previews",previews},
-        {"origin",QJsonObject{{"x",origin.x()},{"y",origin.y()}}}}.toVariantMap());
+        {"origin",QJsonObject{{"x",origin.x()},{"y",origin.y()}}},{"place_here",anchor.has_value()}}.toVariantMap());
 }
 
 bool CanvasItem::startPdfImport(const QUrl &url,bool grid,const QString &pages,int columns,bool intoCurrent,const QString &toolId) {

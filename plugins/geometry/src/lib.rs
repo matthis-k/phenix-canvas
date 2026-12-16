@@ -11,6 +11,7 @@ mod straight;
 mod rounded;
 mod boundaries;
 mod bezier;
+mod bezier_chain;
 mod calibration;
 mod point;
 mod angle;
@@ -470,6 +471,7 @@ impl phenix_plugin::PluginInstance for GeometryPlugin {
         quadrilateral::register(into)?;
         polygon::register(into)?;
         bezier::register(into)?;
+        bezier_chain::register(into)?;
         calibration::register(into)?;
         point::register(into)?;
         angle::register(into)?;

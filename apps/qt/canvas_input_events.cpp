@@ -11,6 +11,7 @@ void CanvasItem::mousePressEvent(QMouseEvent *e) {
     const auto route=routeInput();
     const auto hold=route.value("hold").toArray();
     const QString button=mouseSignal(e->button());
+    if(e->button()==Qt::LeftButton&&hasPointPresenter(route.value("tool").toString(m_tool))){e->ignore();return;}
     if (e->button()!=Qt::LeftButton && !hold.contains(button)) { if(e->button()==Qt::RightButton && showContext(e->position()))e->accept();else e->ignore(); return; }
     m_mouseButton=e->button();
     m_pointerDeviceId=e->pointingDevice()->systemId();
@@ -209,14 +210,14 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     const double angle=count==2?std::atan2(second.y()-first.y(),second.x()-first.x()):0.;
     if(!m_navigating||m_navCount!=count||m_navIds!=ids){
         m_navigating=true;m_navCount=count;m_navCenter=center;m_navSpan=span;m_navBase=m_view;
-        m_navIds=ids;m_navRotationAcquired=false;
+        m_navIds=ids;m_navRotationAcquired=false;m_navZoomAcquired=false;
         m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;m_navRawRotation=0.;
         endRotationGesture();endZoomGesture();endPanGesture();
         if(count==2&&!terminal)showZoomGesture(center,span/2.,angle);
         return;
     }
-    // The small angular dead zone prevents incidental twist while
-    // pinching. After acquisition, angle is continuous to the anchor.
+    // Accumulate against gesture start, never the displayed angle.
+    // The tap recognizer gates camera motion, but not the raw finger guide.
     constexpr double pi=3.14159265358979323846;
     const auto dt=timestamp>m_navSampleTime?timestamp-m_navSampleTime:0;
     const double angularDelta=std::remainder(angle-m_navLastAngle,2.*pi);
@@ -227,9 +228,11 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     m_navRawRotation+=angularDelta;
     m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;
     double rotation=count==2&&m_rotationEnabled?m_navRawRotation:0.;
-    if(std::abs(rotation)>=5.*pi/180.)m_navRotationAcquired=true;
-    if(!m_navRotationAcquired)rotation=0.;
-    else if(count==2&&m_rotationEnabled&&!terminal){
+    // Only arm a magnet after real twist. A straight pinch or pan
+    // must not pull a previously off-axis view onto a rotation stop.
+    // This threshold does not filter the free camera angle.
+    if(std::abs(rotation)>.1*canvas_zoom::degree)m_navRotationAcquired=true;
+    if(m_navRotationAcquired&&tap!=1&&count==2&&m_rotationEnabled&&!terminal){
         const auto baseRotation=m_navBase.value("rotation").toDouble();
         rotation=magneticRotation(baseRotation+rotation,rotationSpeed)-baseRotation;
         showRotationGesture(center,baseRotation);
@@ -242,12 +245,17 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
         if(count==2&&!terminal){
             const auto start=m_navBase.value("scale").toDouble(1.);
             const auto raw=std::clamp(start*factor,.01,100.);
-            // Pure pan must not acquire a zoom snap on its own.
-            const bool zoomChanged=std::abs(std::log(factor))>=.012||m_zoomMagnet.active();
-            factor=m_zoomMagnet.apply(raw,zoomSnapAllowed()&&zoomChanged,zoomSpeed)/start;
+            // Do not arm zoom during pure pan, but keep it armed after
+            // real pinch motion, including a return to the start scale.
+            if(std::abs(std::log(factor))>=.012)m_navZoomAcquired=true;
+            factor=m_zoomMagnet.apply(raw,zoomSnapAllowed()&&m_navZoomAcquired,zoomSpeed)/start;
             if(navigate(m_navBase,m_navCenter,touchPanTarget(center,factor,rotation,panSpeed),factor,true,rotation))
                 showZoomGesture(center,span/2.,angle);
         }else navigate(m_navBase,m_navCenter,touchPanTarget(center,factor,rotation,panSpeed),factor,true,rotation);
+    }else if(count==2&&!terminal){
+        // The tap recognizer can withhold camera motion on small drags.
+        // The ring still belongs to the fingers, not to that dead zone.
+        showZoomGesture(center,span/2.,angle);
     }
 }
 
@@ -317,10 +325,11 @@ bool CanvasItem::eventFilter(QObject *watched, QEvent *event) {
                 {"x",pos.x()},{"y",pos.y()},{"value",e->value()},{"dx",e->delta().x()},{"dy",e->delta().y()}});
         }
     }
-    if (event->type() == QEvent::WindowDeactivate) { cancel(); m_input.reset(); m_uiTabletDevice.reset();m_contextPenDevice.reset(); m_barrel.cancel();m_penHoverValid=false;m_nativePenHoverActive=false;m_acceptTabDown=false;return false; }
+    if (event->type() == QEvent::WindowDeactivate) { cancel(); m_input.reset(); m_uiTabletDevice.reset();m_contextPenDevice.reset();m_frontendPenTap.reset(); m_barrel.cancel();m_penHoverValid=false;m_nativePenHoverActive=false;m_acceptTabDown=false;return false; }
     const bool tabletEvent=event->type()==QEvent::TabletPress||event->type()==QEvent::TabletMove||event->type()==QEvent::TabletRelease;
-    const bool consumedContact=tabletEvent&&m_contextPenDevice&&
-        static_cast<QTabletEvent*>(event)->pointingDevice()->systemId()==*m_contextPenDevice;
+    const auto tabletDevice=tabletEvent?static_cast<QTabletEvent*>(event)->pointingDevice()->systemId():-1;
+    const bool consumedContact=tabletEvent&&((m_contextPenDevice&&tabletDevice==*m_contextPenDevice)||
+        (m_frontendPenTap&&tabletDevice==m_frontendPenTap->device));
     if (!isEnabled()&&!consumedContact) {
         if(m_drawing)cancel();
         m_barrel.cancel();
@@ -356,6 +365,18 @@ bool CanvasItem::handleTablet(QTabletEvent *e,NativePenContact native){
     const bool contact=native.valid()||m_tablet||tip||e->pressure()>0.;
     const bool tipDown=native.valid()?native.start():e->type()==QEvent::TabletPress;
     const bool tipUp=native.valid()?native.end():e->type()==QEvent::TabletRelease&&(!tip||e->button()==Qt::LeftButton);
+    if(m_frontendPenTap&&m_frontendPenTap->device==device){
+        auto &tap=*m_frontendPenTap;
+        tap.moved|=QLineF(pos,tap.origin).length()>8.||barrel||!isEnabled()||
+            !contains(pos)||overInputExclusion(e->position())||m_tool!=tap.tool;
+        const bool canceled=native.valid()&&native.cancelled();
+        if(tipUp||canceled){
+            const auto completed=tap;
+            m_frontendPenTap.reset();m_tablet=false;m_input.pen(e,native);routeInput();
+            if(!canceled&&!completed.moved)emit frontendPointTapped(completed.tool,completed.origin);
+        }
+        e->accept();return true;
+    }
     if(m_contextPenDevice&&*m_contextPenDevice==device){
         // Opening the menu cancelled the edit, not the physical tip.
         // Neither the popup nor Qt's synthesized mouse may inherit it.
@@ -424,6 +445,12 @@ bool CanvasItem::handleTablet(QTabletEvent *e,NativePenContact native){
         inputPrecision(1.);
         forceActiveFocus(); m_input.pen(e,native);
         const auto route=routeInput();
+        const auto tool=route.value("tool").toString(m_tool);
+        if(hasPointPresenter(tool)&&tool==m_tool&&!barrel){
+            m_frontendPenTap=FrontendPenTap{device,pos,tool};
+            m_navigating=false;m_tablet=true;
+            e->accept();return true;
+        }
         m_navigating = false;
         m_tablet = true;
         m_pointerDeviceId=e->pointingDevice()->systemId();

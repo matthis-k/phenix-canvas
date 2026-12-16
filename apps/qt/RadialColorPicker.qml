@@ -1,5 +1,7 @@
 import QtQuick
 import QtQuick.Controls
+import "RadialGeometry.js" as Radial
+import "ThemePalette.js" as Colors
 
 Item {
     id: picker
@@ -11,6 +13,8 @@ Item {
     required property color selectionColor
     required property color outlineColor
     required property color ink
+    property color rimColor:outlineColor
+    onRimColorChanged:chrome.requestPaint()
     onPanelColorChanged:chrome.requestPaint()
     onInnerColorChanged:chrome.requestPaint()
     onSelectionColorChanged:chrome.requestPaint()
@@ -35,6 +39,7 @@ Item {
         {key:"back",start:194,end:220,label:qsTr("Back")}
     ]
     property string inputOwner:""
+    property var dragStart:null
 
     function load(rgb) {
         const [r,g,b]=Array.from(rgb).map(n=>n/255)
@@ -48,6 +53,7 @@ Item {
         initial=Qt.rgba(values[0]/255,values[1]/255,values[2]/255,1)
         load(values)
         inputOwner=""
+        dragStart=null
         hexField.visible=false
         forceActiveFocus()
     }
@@ -95,6 +101,15 @@ Item {
             brightness=1-Math.max(0,Math.min(1,(pos.y+104)/157))
         }
     }
+    function cancelDrag() {
+        if(dragStart){
+            hue=dragStart.hue
+            saturation=dragStart.saturation
+            brightness=dragStart.brightness
+        }
+        dragStart=null
+        inputOwner=""
+    }
     Keys.onEscapePressed:event=>{activate("back");event.accepted=true}
 
     Canvas {
@@ -115,6 +130,12 @@ Item {
                 ctx.arc(c,c,ri,rad(b),rad(a),true)
                 ctx.closePath();ctx.fillStyle=fill;ctx.fill()
             }
+            const shadow=Qt.rgba(0,0,0,Colors.luminance(picker.panelColor.toString())>.45?.34:.60)
+            const clear=Qt.rgba(0,0,0,0)
+            Radial.backplate(ctx,c,0,360,0,picker.radius,picker.innerColor,picker.rimColor,shadow,clear)
+            const actions=picker.actions
+            Radial.backplate(ctx,c,actions[0].start,actions[actions.length-1].end,
+                             picker.actionInner-2,picker.actionOuter,picker.innerColor,picker.rimColor,shadow,clear)
             ctx.beginPath();ctx.arc(c,c,picker.radius,0,2*Math.PI)
             ctx.fillStyle=picker.panelColor.toString();ctx.fill()
             ctx.beginPath();ctx.arc(c,c,picker.hueInner-1,0,2*Math.PI)
@@ -178,7 +199,10 @@ Item {
         onPressed:mouse=>{
             const pos=picker.polar(mouse.x,mouse.y)
             picker.inputOwner=picker.target(pos)
-            if((picker.inputOwner==="hue"||picker.inputOwner==="shade")&&!picker.useHex())picker.inputOwner=""
+            if(picker.inputOwner==="hue"||picker.inputOwner==="shade"){
+                if(!picker.useHex())picker.inputOwner=""
+                else picker.dragStart={hue:picker.hue,saturation:picker.saturation,brightness:picker.brightness}
+            }
             picker.adjust(pos)
         }
         onPositionChanged:mouse=>{if(pressed)picker.adjust(picker.polar(mouse.x,mouse.y))}
@@ -186,9 +210,10 @@ Item {
             const pos=picker.polar(mouse.x,mouse.y), owner=picker.inputOwner
             picker.adjust(pos)
             picker.inputOwner=""
+            picker.dragStart=null
             if(owner!=="hue"&&owner!=="shade"&&owner===picker.target(pos))picker.activate(owner)
         }
-        onCanceled:picker.inputOwner=""
+        onCanceled:picker.cancelDrag()
     }
     TextField {
         id:hexField

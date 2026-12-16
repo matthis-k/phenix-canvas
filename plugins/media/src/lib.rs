@@ -58,6 +58,8 @@ struct Import {
     #[serde(default)]
     preview_only:bool,
     #[serde(default)]
+    place_here:bool,
+    #[serde(default)]
     grid_columns:Option<usize>,
 }
 #[derive(Deserialize)]
@@ -131,7 +133,10 @@ impl Tool for ImportTool {
         let source=if import.preview_only{None}else{Some(ctx.document.add_asset(&import.mime,read(&import.source)?)?)};
         // Media must not obscure subsequent ink on the current drawing layer.
         // Both media types start below ordinary content; images remain editable.
-        let layer=ctx.document.add_background_layer(if is_pdf{"PDF"}else{"Image"})?;
+        let layer=if import.place_here&&!is_pdf {
+            if !ctx.document.layer_access(ctx.layer,true){return Err("layer not editable".into());}
+            ctx.layer
+        }else{ctx.document.add_background_layer(if is_pdf{"PDF"}else{"Image"})?};
         ctx.selection.clear();
         let origin=ctx.view.to_document(import.origin);
         let columns=import.grid_columns.map(|n|n.min(import.previews.len()));
@@ -175,6 +180,24 @@ impl Tool for ImportTool {
         Ok(())
     }
 }
+pub const RESOURCE_TOOL:&str="phenix.media.resources";
+struct ResourceTool;
+impl Tool for ResourceTool {
+    fn id(&self)->&'static str{RESOURCE_TOOL}
+    fn label(&self)->&'static str{"Resources"}
+    fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE,"canvas.surface.point-presenter"]}
+    fn group(&self)->Option<canvas_core::ToolGroup>{Some(canvas_core::ToolGroup{id:"phenix.media",label:"Media"})}
+    fn icon(&self)->Option<&'static str>{Some("M 3 6 H 9 L 11 8 H 21 V 19 H 3 Z M 12 10 V 17 M 8.5 13.5 H 15.5")}
+    fn interaction_status(&self,_:&canvas_core::ToolRead<'_>)->Result<Option<canvas_core::InteractionStatus>>{
+        Ok(Some(canvas_core::InteractionStatus{
+            hint:"Tap where you want to insert".into(),pending:false,cancel:None,back:None,
+            confirm:None,accept_adjustment:None,secondary:None,
+        }))
+    }
+    // The presenter owns file picking. Activating the tool never edits the document.
+    fn apply(&self,_:&mut ToolContext<'_>,_:Value)->Result<()>{Err("resources require a file presenter".into())}
+    fn scenario_methods(&self)->Result<Vec<canvas_core::ScenarioMethod>>{Ok(vec![])}
+}
 pub struct MediaPlugin;
 impl phenix_plugin::PluginInstance for MediaPlugin{
     fn contribute(&self,r:&mut phenix_plugin::Registrar)->std::result::Result<(),phenix_plugin::Failure>{
@@ -183,6 +206,7 @@ impl phenix_plugin::PluginInstance for MediaPlugin{
         r.add(ObjectContribution(Box::new(media_frame::MediaFrameType)))?;
         r.add(ToolContribution(Box::new(ImportTool{pdf:false})))?;
         r.add(ToolContribution(Box::new(ImportTool{pdf:true})))?;
-        r.add(Workspace::new("phenix.media.workspace","Media / PDF",&[IMPORT,PDF_IMPORT]))
+        r.add(ToolContribution(Box::new(ResourceTool)))?;
+        r.add(Workspace::new("phenix.media.workspace","Media / PDF",&[RESOURCE_TOOL,IMPORT,PDF_IMPORT]))
     }
 }

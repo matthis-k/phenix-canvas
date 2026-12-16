@@ -20,9 +20,9 @@ fn shared_ui_catalog_publishes_simple_to_complex_families()->canvas_core::Result
         result?
     };
     let tools=json["tools"].as_array().unwrap();
-    let family=|group:&str|tools.iter().filter(|t|t["group"]["id"]==group)
+    let family=|mode:&str|tools.iter().filter(|t|t["group"]["id"]==canvas_standard::GEOMETRY_GROUP && t["group"]["mode"]==mode)
         .map(|t|t["id"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(family("canvas.construction.references"),[
+    assert_eq!(family("construct"),[
         "phenix.geometry.construct.point",
         "phenix.geometry.construct.line","phenix.geometry.construct.ray","phenix.geometry.construct.infinite-line",
         "phenix.geometry.construct.angle",
@@ -34,9 +34,9 @@ fn shared_ui_catalog_publishes_simple_to_complex_families()->canvas_core::Result
         "phenix.paths.construct.cubic",
         "phenix.geometry.construct.segment","phenix.geometry.construct.area","phenix.geometry.symmetry",
     ]);
-    let grouped=tools.iter().filter(|t|t["group"]["id"]=="canvas.construction.references")
+    let grouped=tools.iter().filter(|t|t["group"]["id"]==canvas_standard::GEOMETRY_GROUP && t["group"]["mode"]=="construct")
         .filter(|t|t["variant"].is_null()||t["variant"]["primary"]==t["id"]).count();
-    assert_eq!(grouped,9,"Guides keeps one catalog entry per family");
+    assert_eq!(grouped,9,"Construct keeps one catalog entry per family");
     let polygon=tools.iter().filter(|t|t["variant"]["family"]=="polygon").collect::<Vec<_>>();
     assert_eq!(polygon.len(),7);
     for t in &polygon {
@@ -50,7 +50,7 @@ fn shared_ui_catalog_publishes_simple_to_complex_families()->canvas_core::Result
     assert_eq!(choices(3),["Free","Regular"]);
     assert_eq!(choices(4),["Rectangle","Parallelogram","Free","Regular"]);
     assert_eq!(choices(6),["Free","Regular","Equal angles"]);
-    assert_eq!(family("phenix.geometry.shapes"),[
+    assert_eq!(family("draw"),[
         "phenix.geometry.line-tool","phenix.geometry.ellipse-tool","phenix.geometry.circle-tool","phenix.geometry.oval-tool",
         "phenix.geometry.rectangle-tool","phenix.paths.cubic-tool",
         "phenix.geometry.outline","phenix.geometry.fill",

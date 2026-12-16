@@ -12,7 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMimeDatabase>
+#include "source_mime.h"
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -41,7 +41,7 @@ inline bool copySource(const QUrl &url,const QString &path,QString &mime,QString
         const auto count=input.read(chunk.data(),chunk.size());
         if(count<0){error=QObject::tr("Cannot read the selected file.");return false;}
         if(!count)break;
-        if(!total)mime=QMimeDatabase().mimeTypeForData(QByteArray::fromRawData(chunk.constData(),count)).name();
+        if(!total)mime=canvas_source::inferMime(QByteArray::fromRawData(chunk.constData(),count));
         total+=count;
         if(total>maxSourceBytes){error=QObject::tr("The file exceeds the 128 MiB import limit.");return false;}
         if(stage.write(chunk.constData(),count)!=count){

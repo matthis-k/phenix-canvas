@@ -386,6 +386,26 @@ impl Document {
         let object=&mut self.objects.make_mut()[i];
         object.payload=std::sync::Arc::new(payload);Ok(())
     }
+    /// Convert an independent leaf without changing its stacking slot,
+    /// placement, or identity. Associated content needs an explicit policy.
+    pub fn replace_independent_leaf_type(&mut self, id:u64, type_id:&str, schema:u32, payload:Value)->Result<()> {
+        let index=self.editable_position(id)?;
+        let original=&self.objects[index];
+        if original.attachment.is_some()||original.has_geometry_dependencies()
+            ||original.lifetime!=ObjectLifetime::Independent
+            ||original.outline.is_some()||original.construction.is_some()
+            ||!original.resources.is_empty()
+            ||self.layers.iter().any(|layer|layer.frame==Some(id))
+            ||self.objects.iter().flat_map(|o|o.relation_sources(|_|true))
+                .any(|(_,source)|source==id) {
+            return Err("associated content cannot be replaced by an independent object".into());
+        }
+        let object=&mut self.objects.make_mut()[index];
+        object.type_id=type_id.into();
+        object.schema=schema;
+        object.payload=Arc::new(payload);
+        Ok(())
+    }
     /// Replace one object's payload with ordered fragments at the original
     /// stacking position. The first fragment retains the original identity.
     /// Splitting owned/associated content requires a provider-specific policy.
@@ -1311,7 +1331,9 @@ impl Editor {
         if !screen.x.is_finite()||!screen.y.is_finite(){return Err("invalid context point".into());}
         if self.control_hit(id,screen)?{return Ok(None);}
         if let Some(menu)=self.context_menu(id,screen)?.filter(|m|!m.choices.is_empty()){
-            return Ok(Some(RoutedMenu{sections:vec![ContextSection{tool:id.into(),menu,open_settings:None}]}));
+            let mut sections=vec![ContextSection{tool:id.into(),menu,open_settings:None}];
+            self.append_selection_context(id,self.view.to_document(screen),&mut sections)?;
+            return Ok(Some(RoutedMenu{sections}));
         }
         let mut sections=vec![];
         if global{
@@ -1366,7 +1388,22 @@ impl Editor {
         if !tool.0.selection_editor()||self.selection.is_empty(){return Ok(None);}
         let ctx=self.read(id);
         let Some(menu)=tool.0.selection_context_menu(&ctx,self.view.to_document(screen))?.filter(|m|!m.choices.is_empty())else{return Ok(None);};
-        Ok(Some(RoutedMenu{sections:vec![ContextSection{tool:id.into(),menu,open_settings:None}]}))
+        let mut sections=vec![ContextSection{tool:id.into(),menu,open_settings:None}];
+        self.append_selection_context(id,self.view.to_document(screen),&mut sections)?;
+        Ok(Some(RoutedMenu{sections}))
+    }
+    /// Add declared tools' selection-specific actions without displacing
+    /// the editor's local menu or admitting unrelated global context.
+    fn append_selection_context(&self,id:&str,at:Point,sections:&mut Vec<ContextSection>)->Result<()> {
+        if self.selection.is_empty()||!self.contributions.tools.get(id).is_some_and(|t|t.0.selection_editor()){
+            return Ok(());
+        }
+        for tool in self.contributions.tools().filter(|t|t.id()!=id&&!t.selection_editor()&&t.global_context_menu()){
+            if let Some(menu)=tool.selection_context_menu(&self.read(tool.id()),at)?.filter(|m|!m.choices.is_empty()){
+                sections.push(ContextSection{tool:tool.id().into(),menu,open_settings:None});
+            }
+        }
+        Ok(())
     }
     pub fn menu(&self,id:&str)->Result<Option<ToolMenu>>{
         self.contributions.tools.get(id).ok_or("unknown tool")?.0.menu(&self.read(id))
@@ -1678,7 +1715,12 @@ impl Editor {
         let Some(tool)=self.contributions.tools.get(id)else{return Ok(None);};
         let read=self.read(id);
         let Some(frame)=tool.0.selection_pivot_frame(&read)?else{return Ok(None);};
-        selection_pivot_drag(&read,frame,a,b)
+        let pivot=selection_pivot_drag(&read,frame,a,b)?;
+        // A visible semantic handle takes precedence over a coincident pivot ring.
+        if pivot.is_some()&&(construction::selection_handle_hit(&read,a)?||self.control_at(id,a)?.is_some()){
+            return Ok(None);
+        }
+        Ok(pivot)
     }
     fn controls_enabled(&self,id:&str)->bool{
         self.contributions.tools.get(id).is_some_and(|t|t.0.object_controls())

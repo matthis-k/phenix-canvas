@@ -381,6 +381,7 @@ mod pdf_notebook;
 mod pdf_frame;
 mod media_frame;
 mod saved_views;
+mod notebook_resources;
 #[no_mangle]
 pub unsafe extern "C" fn canvas_benchmark_fixture(path:*const c_char,visible:usize,remote:usize,detail:usize,seed:u64,randomized:bool,mixed_remote:bool)->bool{
     guard(false,||benchmark_fixture::write_fixture(PathBuf::from(unsafe{string(path)}?),visible,remote,detail,seed,randomized,mixed_remote).map(|_|true))
@@ -734,9 +735,10 @@ pub extern "C" fn canvas_tools() -> *mut c_char {
     result_string(|| session(|s| {
         let contributions = s.editor.contributions();
         let tools: Vec<_> = canvas_standard::catalog_tools(contributions).into_iter().map(|g| {
-            let group=g.group().map(|group|json!({
-                "id":group.id,"label":group.label,"compact_label":canvas_standard::compact_group_label(group.id)
-            }));
+            let group=g.group().map(|group| match canvas_standard::geometry_mode(group.id) {
+                Some(mode)=>json!({"id":canvas_standard::GEOMETRY_GROUP,"label":"Geometry","mode":mode}),
+                None=>json!({"id":group.id,"label":group.label}),
+            });
             let variant=canvas_standard::tool_variant(g.id()).map(|(family,label)|json!({
                 "family":family.id,"family_label":family.label,"label":label,"primary":family.members[0].0,
                 "selector":family.selector,"shared_parameters":canvas_standard::preset_shared_parameters(family.id),

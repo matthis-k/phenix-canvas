@@ -474,3 +474,30 @@ fn interrupted_page_save_keeps_previous_payload_assets_and_active_page() -> Resu
     assert_eq!(reopened.load_page(first)?.document, outgoing);
     Ok(())
 }
+
+#[test]
+fn resources_are_notebook_wide_portable_and_separate_from_pages() -> Result<()> {
+    let source = Case::new();
+    let dest = Case::new();
+    let book = Notebook::create(source.file(), PageLayout::default())?;
+    assert!(book.resources()?.is_empty());
+    let first = book.add_resource("Plan.pdf", "application/pdf", "", b"example document")?;
+    let same = book.add_resource("Another name.pdf", "application/pdf", "", b"example document")?;
+    let link = book.add_resource("Example", "text/uri-list", "https://example.com/image.png", &[])?;
+    assert_eq!(same, first);
+    assert_ne!(first, link);
+    assert!(book.add_resource("", "image/png", "", b"data").is_err());
+    assert!(book.add_resource("Two sources", "image/png", "https://example.com", b"data").is_err());
+    assert!(book.resource_bytes(link).is_err());
+    assert!(book.active_page()?.document.objects().is_empty());
+    book.snapshot_to(dest.file())?;
+    book.remove_resource(first)?;
+    drop(book);
+    let restored = Notebook::open(dest.file())?;
+    let entries = restored.resources()?;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].url, "https://example.com/image.png");
+    assert_eq!(entries[1].name, "Plan.pdf");
+    assert_eq!(restored.resource_bytes(first)?, b"example document");
+    Ok(())
+}

@@ -64,6 +64,10 @@ function contrast(a,b) {
     var x=luminance(a), y=luminance(b)
     return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)
 }
+// Pick the stronger of black and white for text painted on an opaque accent.
+function contrastInk(background) {
+    return contrast(background,"#000000")>=contrast(background,"#ffffff")?"#000000":"#ffffff"
+}
 function validVariant(a) {
     return !!a && roles.every(r=>validHex(a[r.key])) &&
         drawingRoles.every(r=>a[r.key]===undefined||validHex(a[r.key])) &&

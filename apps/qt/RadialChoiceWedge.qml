@@ -17,6 +17,7 @@ Item {
     required property color selectionColor
     required property color outlineColor
     required property color ink
+    property color accentInk:ink
     required property var fitBox
     property Component optionContent
     signal chosen(int index)
@@ -57,6 +58,7 @@ Item {
     onSelectionColorChanged:surface.requestPaint()
     onOutlineColorChanged:surface.requestPaint()
     onInkChanged:surface.requestPaint()
+    onAccentInkChanged:surface.requestPaint()
 
     Canvas {
         id:surface
@@ -101,9 +103,10 @@ Item {
                 const hot=segment.index===wedge.candidate
                 const segmentInset=Radial.inset(segment.start,segment.end,.65)
                 arc(segment.start+segmentInset,segment.end-segmentInset,wedge.bandInner+1,wedge.bandOuter-1,
-                    active||hot?wedge.selectionColor.toString():wedge.trackColor.toString(),
-                    active||hot?wedge.accent.toString():null)
-                ctx.fillStyle=wedge.ink.toString()
+                    (active?wedge.accent:hot?wedge.selectionColor:wedge.trackColor).toString(),
+                    hot?(active?wedge.accentInk:wedge.accent).toString():null)
+                ctx.fillStyle=(active?wedge.accentInk:wedge.ink).toString()
+                ctx.font=active?"bold 10px sans-serif":"10px sans-serif"
                 const offset=segment.hasContent?(segment.wraps?6:10):0
                 if(segment.wraps&&ctx.measureText(segment.option.label).width>2*segment.box.halfWidth-2){
                     text(segment.splitLabel[0],segment.box,offset-5)

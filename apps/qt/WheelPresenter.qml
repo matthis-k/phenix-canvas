@@ -13,7 +13,8 @@ Popup {
     width:Math.max(1,Math.min(designDiameter,services.width-16,services.safeHeight-16))
     height:width
     padding:0
-    modal:true;dim:false;focus:true;z:45
+    modal:true;dim:true;focus:true;z:45
+    Overlay.modal: Rectangle { color:Qt.rgba(0,0,0,.32) }
     closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
     background:Item{}
     property string toolId:""
@@ -84,14 +85,17 @@ Popup {
     readonly property int page:rings.length // zero = quick settings
     readonly property int navigationDepth:treeDepth(groups)
     readonly property var navigationItems:rings.reduce((all,ring)=>all.concat(ring),[])
-    // Only the deepest visible entry for the current tool gets a marker.
-    // An expanded group gets a soft tint; only the live target gets strong contrast.
+    // A selected tool stays visible even while another sector is targeted.
+    // Open ancestors are tinted but don't look like the selected tool.
     readonly property string currentToolEntryKey:{
         for(let i=navigationItems.length-1;i>=0;i--)
             if(containsTool(navigationItems[i].node))return navigationItems[i].key
         return ""
     }
+    readonly property color accentInk:Colors.contrastInk(services.uiFocus.toString())
+    function currentEntry(entry){return currentToolEntryKey===entry.key}
     function navigationFill(entry){
+        if(currentEntry(entry))return services.uiFocus
         if(highlighted===entry.key)return services.uiSelected
         if(!branch.some(e=>e.key===entry.key))return services.uiSurface
         const base=services.uiSurface, active=services.uiSelected
@@ -123,8 +127,8 @@ Popup {
     readonly property real outerRadius:180
     readonly property real innerRadius:48
     readonly property real ringThickness:66
-    // Two tool rings fit inside the existing palette wheel (48 + 2*98 < 180 + 66).
-    // Leave the palette, value tracks and the hub at their original radii.
+    // Leave the palette, value tracks and hub at their original design
+    // radii. The complete navigation tree determines the fit scale.
     readonly property real navigationThickness:98
     readonly property real choiceRingThickness:96
     readonly property real navigationTarget:66
@@ -163,7 +167,18 @@ Popup {
         }
         return {x:center+ux*bestRadius,y:center+uy*bestRadius,halfWidth:bestWidth}
     }
-    function children(node){return node.members||[]}
+    function children(node){
+        const modes=node.geometryModes
+        if(!modes)return node.members||[]
+        const mode=modes.find(m=>m.mode===services.geometryMode)||modes[0]
+        const other=modes.find(m=>m!==mode)
+        if(!other)return mode.members
+        return mode.members.concat([{
+            id:node.id+":switch-"+other.mode, modeTarget:other.mode,
+            label:other.label+" ›", accessibleLabel:qsTr("Switch to %1 geometry").arg(other.label),
+            icon:other.icon
+        }])
+    }
     function treeDepth(items){
         let depth=0
         for(const item of items)depth=Math.max(depth,1+treeDepth(children(item)))
@@ -209,7 +224,7 @@ Popup {
                 glyphSize:icon.halfWidth>=10?20:0,firstBaseline:0,lineStep:10}
     }
     function containsTool(node){
-        const members=children(node)
+        const members=node.geometryModes ? node.geometryModes.reduce((all,mode)=>all.concat(mode.members),[]) : children(node)
         return members.length?members.some(containsTool):node.id===toolId
     }
     function inAngle(entry,angle){
@@ -353,20 +368,35 @@ Popup {
     function navigationGroups(){
         const groupsById=new Map()
         for(const t of services.tools){
-            if(!t.gesture||t.file_input?.length||t.variant&&t.id!==t.variant.primary)continue
+            if(!(t.gesture||t.surfaces?.includes("canvas.surface.point-presenter"))||t.file_input?.length||t.variant&&t.id!==t.variant.primary)continue
             const id=t.group?"group:"+t.group.id:"tool:"+t.id
             if(!groupsById.has(id)){
                 const ringLabel=t.group?.compact_label || (t.group?.id==="phenix.navigation.tools"?qsTr("View"):"")
                 groupsById.set(id,{id,label:t.group?.label||t.label,ringLabel,icon:t.icon,members:[]})
             }
+            const group=groupsById.get(id), mode=ToolLabels.geometry(t)
+            let destination=group
+            if(mode){
+                destination=group.members.find(node=>node.mode===mode)
+                if(!destination){
+                    destination={id:id+":"+mode,mode,label:mode==="draw"?qsTr("Draw"):qsTr("Construct"),icon:t.icon,members:[]}
+                    group.members.push(destination)
+                }
+            }
             const current=t.variant?services.preferredVariant(t):t
-            groupsById.get(id).members.push({id:current?.id||t.id,label:ToolLabels.family(t),icon:current?.icon||t.icon})
+            destination.members.push({id:current?.id||t.id,label:ToolLabels.family(t),icon:current?.icon||t.icon})
         }
         // Stable ordering without asking the document editor to build a wheel.
         return Array.from(groupsById.keys()).sort().map(id=>{
             const group=groupsById.get(id)
             // Group metadata also organizes the dock and tool catalog.
             // A single eligible tool needs no navigational level here.
+            if(group.members.some(node=>node.mode)){
+                group.members.sort((a,b)=>a.mode===b.mode?0:a.mode==="draw"?-1:1)
+                group.geometryModes=group.members
+                delete group.members
+                return group
+            }
             return group.members.length===1?group.members[0]:group
         })
     }
@@ -555,7 +585,11 @@ Popup {
                 if(services.choiceIndex(p,panel.values[p.key])!==target.index&&
                    services.applyParameter(id,p.key,target.value))refreshControls(id)
             }else if(target&&paletteOpen)applyPaletteTarget(target)
-            else if(target&&target.node&&!children(target.node).length){
+            else if(target?.node?.modeTarget){
+                const parentEntry=branch[branch.length-1]
+                services.selectGeometryMode(target.node.modeTarget)
+                rings=rings.slice(0,-1).concat([layoutRing(children(parentEntry.node),target.depth,parentEntry)])
+            }else if(target&&target.node&&!children(target.node).length){
                 const id=target.node.id
                 close()
                 Qt.callLater(()=>services.activate(id))
@@ -588,6 +622,8 @@ Popup {
             id:wheelPaint
             visible:!radialWheel.customColorMode
             anchors.fill:parent
+            readonly property real paintPad:26*radialWheel.wheelScale
+            anchors.margins:-paintPad
             renderTarget:Canvas.Image
             antialiasing:true
             onWidthChanged:requestPaint()
@@ -599,6 +635,7 @@ Popup {
             onPaint:{
                 const ctx=getContext("2d");ctx.reset()
                 ctx.clearRect(0,0,width,height)
+                ctx.translate(paintPad,paintPad)
                 ctx.scale(radialWheel.wheelScale,radialWheel.wheelScale)
                 const c=radialWheel.center,inner=radialWheel.innerRadius,outer=radialWheel.outerRadius
                 const radians=a=>(a-90)*Math.PI/180
@@ -672,6 +709,17 @@ Popup {
                 }
                 const sectors=radialWheel.sectors
                 const items=radialWheel.navigationItems
+                const rim=services.uiOnSurfaceVariant
+                const seam=services.uiOutline.toString()
+                const shadow=Qt.rgba(0,0,0,Colors.luminance(wedgeFill)>.45?.34:.60)
+                const shadowClear=Qt.rgba(0,0,0,0)
+                function plate(a,b,from,to,halo){
+                    Radial.backplate(ctx,c,a,b,from,to,services.uiContainer,rim,shadow,shadowClear,halo)
+                }
+                function band(entries){
+                    const span=Radial.bandSpan(entries)
+                    if(span)plate(span.start,span.end,Math.max(0,span.inner-2),span.outer)
+                }
                 function paintHub(quick){
                     const paper=services.previewPaper.toString()
                     ctx.beginPath();ctx.arc(c,c,inner-4,0,2*Math.PI)
@@ -685,18 +733,24 @@ Popup {
                     }
                 }
                 if(radialWheel.page!==0){
+                    // Keep the base fade short and fixed across branch changes.
+                    // Additional backing and fade follow only the open fan.
+                    plate(0,360,0,radialWheel.ringBoundary(1),16)
+                    for(const ring of radialWheel.rings.slice(1))band(ring)
                     for(const entry of items){
                         const hot=radialWheel.highlighted===entry.key
+                        const current=radialWheel.currentEntry(entry)
+                        const edge=hot?(current?radialWheel.accentInk:accent):current?accent:seam
                         wedge(entry.start,entry.end,entry.inner,entry.outer,
-                              radialWheel.navigationFill(entry).toString(),hot?accent:null)
-                        if(radialWheel.currentToolEntryKey===entry.key){
-                            const angle=radians(entry.mid),r=entry.inner+6
-                            ctx.beginPath();ctx.arc(c+Math.cos(angle)*r,c+Math.sin(angle)*r,2.5,0,2*Math.PI)
-                            ctx.fillStyle=accent;ctx.fill()
-                        }
+                              radialWheel.navigationFill(entry).toString(),edge.toString())
                     }
                     paintHub(false)
                     return
+                }
+                if(sectors.length){
+                    const fanOpen=!!(radialWheel.expandedChoice||radialWheel.paletteOpen)
+                    plate(0,360,0,outer,16)
+                    if(fanOpen)band(radialWheel.quickOuterItems)
                 }
                 for(let i=0;i<sectors.length;i++){
                     const sector=sectors[i],p=sector.parameter,a=sector.start,b=sector.end
@@ -709,7 +763,7 @@ Popup {
                         }
                         continue
                     }
-                    wedge(a,b,inner,outer,wedgeFill)
+                    wedge(a,b,inner,outer,wedgeFill,seam)
                     if(p.kind.type==="range")paintRange(sector,radialWheel.activeSector===i)
                     else wedge(a,b,inner,inner+(outer-inner)*radialWheel.fraction(p),selectedFill)
                     if(p.snap_marks)for(const mark of p.marks||[]){
@@ -719,7 +773,7 @@ Popup {
                         ctx.strokeStyle=accent;ctx.lineWidth=1.5;ctx.stroke()
                     }
                     if(radialWheel.activeSector===i){
-                        ctx.beginPath();ctx.arc(c,c,outer-1,radians(a+1),radians(b-1));ctx.strokeStyle="white";ctx.lineWidth=2;ctx.stroke()
+                        ctx.beginPath();ctx.arc(c,c,outer-1,radians(a+1),radians(b-1));ctx.strokeStyle=accent;ctx.lineWidth=3;ctx.stroke()
                     }
                     sectorLabel(a,b,p.compact?.label||p.label,
                                 services.parameterLabel(p,radialWheel.panel.values[p.key])+(p.compact?.unit||""),
@@ -801,7 +855,7 @@ Popup {
                 x:labelBox.x*factor-width/2
                 y:labelBox.y*factor-height/2
                 Accessible.role:Accessible.Button
-                Accessible.name:entry.label
+                Accessible.name:entry.accessibleLabel||entry.label
                 Accessible.onPressAction:{
                     const px=labelBox.x*factor,py=labelBox.y*factor
                     radialWheel.startAt(px,py)
@@ -817,7 +871,7 @@ Popup {
                     colorSample:navItem.toolDescriptor.icon_color_sample||""
                     sampleColorHex:colorSample?services.hex(services.toolColor(navItem.toolDescriptor.id,services.colorRevision)):""
                     sampleBackdrop:radialWheel.navigationFill(navItem.modelData)
-                    ink:services.uiOnSurface
+                    ink:radialWheel.currentEntry(navItem.modelData)?radialWheel.accentInk:services.uiOnSurface
                 }
                 Label {
                     objectName:"radialLabel-"+navItem.entry.id
@@ -834,7 +888,8 @@ Popup {
                     horizontalAlignment:Text.AlignHCenter
                     verticalAlignment:Text.AlignVCenter
                     elide:Text.ElideRight
-                    color:services.uiOnSurface
+                    color:radialWheel.currentEntry(navItem.modelData)?radialWheel.accentInk:services.uiOnSurface
+                    font.bold:radialWheel.currentEntry(navItem.modelData)
                     Accessible.ignored:true
                 }
             }
@@ -883,6 +938,7 @@ Popup {
                 accent:services.uiFocus
                 panelColor:services.uiSurface;trackColor:services.uiContainer
                 selectionColor:services.uiSelected;outlineColor:services.uiOutline;ink:services.uiOnSurface
+                accentInk:radialWheel.accentInk
                 fitBox:(a,b,h,ri,ro)=>radialWheel.sectorTextBox(a,b,h,ri,ro)
                 optionContent:Component {
                     Rectangle {
@@ -931,6 +987,7 @@ Popup {
             accent:services.uiFocus
             panelColor:services.uiSurface;innerColor:services.uiContainer
             selectionColor:services.uiSelected;outlineColor:services.uiOutline;ink:services.uiOnSurface
+            rimColor:services.uiOnSurfaceVariant
             onBack:{
                 radialWheel.customColorMode=false
                 wheelPaint.requestPaint()

@@ -58,6 +58,16 @@ ApplicationWindow {
     // Android gesture exclusion belongs to the platform adapter, not layout.
     readonly property int panelRadius:16
     property string toolGroup: "All"
+    property string geometryMode: "construct"
+    function geometryModeFor(tool) {
+        return ToolLabels.geometry(tool) || geometryMode
+    }
+    function geometryModeLabel(mode) {
+        return mode==="draw" ? qsTr("Draw") : qsTr("Construct")
+    }
+    function selectGeometryMode(mode) {
+        geometryMode=mode
+    }
     // The root is permanent; branch visibility never deactivates a tool.
     SidebarNavigation {
         id: sidebarNavigation
@@ -156,17 +166,19 @@ ApplicationWindow {
     }
     function branchState(key) { return sidebarNavigation.branchState(key) }
     readonly property string currentBranch:openDockBranch||dockKey(activeToolDescriptor)
-    readonly property var familyMembers: {
+    readonly property var allFamilyMembers: {
         const representative=canvas.tools.find(t=>currentBranch==="tool:"+t.id||
             (t.group&&currentBranch==="group:"+t.group.id))
         return representative?dockMembers(representative):[]
     }
-    readonly property bool familyAvailable:familyMembers.length>1&&sidebarHost.hasToolLayouts
+    readonly property var familyGeometryModes:ToolLabels.geometryModes(allFamilyMembers)
+    readonly property var familyMembers:familyGeometryModes.length>1
+        ? allFamilyMembers.filter(t=>ToolLabels.geometry(t)===geometryMode) : allFamilyMembers
+    readonly property bool familyAvailable:allFamilyMembers.length>1&&sidebarHost.hasToolLayouts
     readonly property real familyInset:familyAvailable?familyRailWidth:0
     readonly property bool inspectorAvailable:sidebarHost.hasToolLayouts&&supportsSidebar(activeToolDescriptor)&&!!activeToolDescriptor.menu&&
         (dockKey(activeToolDescriptor)===currentBranch||currentBranch==="shortcut:"+activeToolDescriptor.id)
-    readonly property int sidebarResizeGutter:20
-    readonly property real sidebarCapacity:Math.max(0,width-compactRailWidth-sidebarResizeGutter-Math.min(180,Math.max(96,width*0.32)))
+    readonly property real sidebarCapacity:Math.max(0,width-compactRailWidth-Math.min(180,Math.max(96,width*0.32)))
     readonly property var sidebarLayouts:SidebarLayout.compose(
         sidebarUtility ? [sidebarUtility.layouts] : [
             familyAvailable ? sidebarHost.familyLayouts : [],
@@ -203,8 +215,8 @@ ApplicationWindow {
         if(key && settings.dockMode)settings.resetScroll()
     }
     function resizeSidebar(width) { sidebarNavigation.resizeTo(width) }
-    function finishSidebarResize(width, velocity) {
-        if(sidebarNavigation.settle(width,velocity)===0 && sidebarUtility){sidebarUtility.close();sidebarSpan=0}
+    function finishSidebarResize(width, dragged) {
+        if(sidebarNavigation.settle(width,dragged)===0 && sidebarUtility){sidebarUtility.close();sidebarSpan=0}
         canvas.forceActiveFocus()
     }
     function requestSidebar(mode) { sidebarNavigation.request(mode) }
@@ -223,7 +235,10 @@ ApplicationWindow {
         dockActivating=true
         if(canvas.tool!==t.id)canvas.activate(t.id)
         dockActivating=false
-        if(canvas.tool===t.id)rememberDockTool(activeToolDescriptor)
+        if(canvas.tool===t.id){
+            geometryMode=geometryModeFor(t)
+            rememberDockTool(activeToolDescriptor)
+        }
     }
     function rememberDockTool(t) {
         const key=dockKey(t)
@@ -288,6 +303,7 @@ ApplicationWindow {
         const t=canvas.tools.find(x=>x.id===canvas.tool)
         if(!t)return
         rememberVariant(t)
+        geometryMode=geometryModeFor(t)
         const layer=sidebarUtility?"":sidebarPresentation.mode
         const key=dockKey(t)
         rememberDockTool(t)
@@ -461,7 +477,15 @@ ApplicationWindow {
         pins=canvas.sidebarPins()
         recentColors=JSON.parse(String(canvas.uiPreference("recentColors","[]")))
         variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
-        try { dockBranches=JSON.parse(String(canvas.uiPreference("dockBranches","{}"))) || ({}) }
+        try {
+            const branches=JSON.parse(String(canvas.uiPreference("dockBranches","{}"))) || ({})
+            const geometry="group:phenix.geometry.tools"
+            if(!branches[geometry]){
+                const legacy=branches["group:canvas.construction.references"] || branches["group:phenix.geometry.shapes"]
+                if(legacy)branches[geometry]=legacy
+            }
+            dockBranches=branches
+        }
         catch(e) { dockBranches=({}) }
         openDockBranch=""
         sidebarSpan=0
@@ -1063,9 +1087,13 @@ ApplicationWindow {
     }
     function shownTools(query) {
         let term=(query||"").trim().toLowerCase()
+        const modes=ToolLabels.geometryModes(canvas.tools)
+        const mode=modes.length===1 ? modes[0] : geometryMode
         const matches=canvas.tools.filter(t=>{
             const category=t.group?t.group.label:"Other"
-            return term ? ToolLabels.matches(t,term) : root.toolGroup==="All" || category===root.toolGroup
+            if(term)return ToolLabels.matches(t,term)
+            if(toolGroup==="All")return true
+            return category===toolGroup&&(!ToolLabels.geometry(t)||ToolLabels.geometry(t)===mode)
         })
         return term ? matches : groupedTools(matches)
     }
@@ -1090,9 +1118,35 @@ ApplicationWindow {
     Material.primary:root.uiPrimary
     Material.foreground:root.uiOnSurface
     Material.background:root.uiSurface
+    function applyPasteChoice(choice,at) {
+        const result=choice.clipboardSlot
+            ? framePresenters.invokeClipboard(choice.clipboardSlot,choice.input,at)
+            : canvas.actionResult(choice.clipboardTool,choice.input)
+        if(result?.error) {root.exportNotice=result.error;exportNoticeTimer.restart()}
+    }
+    function pasteOnCanvas(tool) {
+        const area=visibleViewArea()
+        const mouse=canvasHover.point.position
+        const at=canvasHover.hovered&&mouse.x>=area.x&&mouse.x<=area.x+area.width&&
+            mouse.y>=area.y&&mouse.y<=area.y+area.height
+            ? mouse : Qt.point(area.x+area.width/2,area.y+area.height/2)
+        const external=framePresenters.clipboardSections().reduce((rows,s)=>rows.concat(s.menu.choices),[])
+        const local=canvas.clipboardObjectChoices(tool,at).map(row=>
+            Object.assign({},row,{label:external.length ? qsTr("Paste Canvas objects") : row.label}))
+        const choices=external.concat(local)
+        if(choices.length===1)applyPasteChoice(choices[0],at)
+        else if(choices.length>1)contextBubble.openAt([{menu:{title:qsTr("Paste"),choices}}],at)
+        else {root.exportNotice=qsTr("Clipboard has no supported Canvas content.");exportNoticeTimer.restart()}
+        if(choices.length<2)framePresenters.releaseClipboardSnapshot()
+    }
     CanvasSurface {
         id: canvas
         objectName: "canvasSurface"
+        HoverHandler {
+            id:canvasHover
+            acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad
+        }
+        extensionPasteHandler:function(tool){root.pasteOnCanvas(tool)}
         onNotebookPageSwiped:{
             if(pagePicker.opened)pagePicker.revealActivePage()
             pageTurnNoticeTimer.restart()
@@ -1106,7 +1160,11 @@ ApplicationWindow {
         inputExclusion: dock
         secondaryInputExclusion: root.inspectorShown ? settings : null
         auxiliaryInputExclusion:interactionStrip
-        extensionInputHitTest:function(x,y){return framePresenters.interceptsSceneInput(Qt.point(x,y))}
+        extensionInputHitTest:function(x,y){
+            // The outer grip straddles the dock. Its canvas-side half
+            // must claim pen contact before CanvasItem treats it as ink.
+            return dock.edgeGripContainsScene(x,y)||framePresenters.interceptsSceneInput(Qt.point(x,y))
+        }
         extensionContextProvider:framePresenters.hasContextActions
             ? function(x,y,selected,allowCreation){return framePresenters.clipboardSections().concat(framePresenters.contextSections(Qt.point(x,y),selected,allowCreation))} : undefined
         extensionDestinationHandler:function(provider,schema,target,area,checkOnly){
@@ -1175,6 +1233,8 @@ ApplicationWindow {
     // private item tree. Both built-in and alternate presenters see these.
     QtObject {
         id:toolPopupServices
+        readonly property string geometryMode:root.geometryMode
+        function selectGeometryMode(mode){root.selectGeometryMode(mode)}
         readonly property Item contentItem:root.contentItem
         readonly property real width:root.width
         readonly property real height:root.height
@@ -1523,13 +1583,16 @@ ApplicationWindow {
         readonly property var sidebarUtility:root.sidebarUtility
         readonly property int touchTarget:root.touchTarget
         readonly property int compactRailWidth:root.compactRailWidth
-        readonly property int sidebarResizeGutter:root.sidebarResizeGutter
         readonly property real familyInset:root.familyInset
         readonly property int familyTileHeight:root.familyTileHeight
         readonly property int familyTileWidth:root.familyTileWidth
         readonly property int familyRailWidth:root.familyRailWidth
         readonly property bool familyVisible:root.familyVisible
         readonly property var familyMembers:root.familyMembers
+        readonly property var familyGeometryModes:root.familyGeometryModes
+        readonly property string geometryMode:root.geometryMode
+        function geometryModeLabel(mode){return root.geometryModeLabel(mode)}
+        function selectGeometryMode(mode){root.selectGeometryMode(mode)}
         readonly property bool settingsVisible:root.settingsVisible
         readonly property bool fullSettings:root.fullSettings
         readonly property bool contextualInspector:root.contextualInspector
@@ -1549,7 +1612,7 @@ ApplicationWindow {
         readonly property string activeTool:canvas.tool
         readonly property var tools:canvas.tools.filter(t=>sidebarHost.supports(t))
         readonly property bool fingerDrawing:canvas.fingerDraw
-        readonly property bool notebookOpen:fileMenu.opened&&fileMenu.notebookSection
+        readonly property bool notebookOpen:fileMenu.opened&&fileMenu.notebookSection||notebookExplorerPanel.opened
         readonly property bool toolLibraryOpen:toolLibrary.opened
         readonly property bool colorsOpen:colorsPanel.opened||paletteManager.opened||documentPalette.opened
         readonly property bool appSettingsOpen:fileMenu.opened&&!fileMenu.notebookSection
@@ -1564,6 +1627,7 @@ ApplicationWindow {
         function undo(){canvas.undo()}
         function redo(){canvas.redo()}
         function toggleNotebook(){fileMenu.openSection("notebook")}
+        function toggleNotebookExplorer(){notebookExplorerPanel.showExplorer()}
         function toggleAppSettings(){fileMenu.openSection("settings")}
         function toggleColors(){if(colorsPanel.opened)colorsPanel.close();else colorsPanel.open()}
         function toggleToolLibrary(){
@@ -1576,8 +1640,8 @@ ApplicationWindow {
             return rowAction.openAction(id,action)
         }
         function measureLabel(text){return settingsMetrics.advanceWidth(text)}
-        function beginResize(){sidebarNavigation.begin()}
-        function previewResize(width,velocity){sidebarNavigation.preview(width,velocity)}
+        function beginResize(floor){sidebarNavigation.begin(floor)}
+        function previewResize(width){sidebarNavigation.preview(width)}
         function cancelResize(){root.sidebarResizing=false}
         function dockTools(){return root.dockTools()}
         function dockMembers(tool){return root.dockMembers(tool)}
@@ -1613,7 +1677,7 @@ ApplicationWindow {
         function selectDockLeaf(tool){return root.selectDockLeaf(tool)}
         function toggleDockSettings(tool,fromRoot,toggle){return root.toggleDockSettings(tool,fromRoot,toggle)}
         function resizeSidebar(width){return root.resizeSidebar(width)}
-        function finishSidebarResize(width,velocity){return root.finishSidebarResize(width,velocity)}
+        function finishSidebarResize(width,dragged){return root.finishSidebarResize(width,dragged)}
         function dockInward(dx){return root.dockInward(dx)}
         function requestPreview(track){return root.requestPreview(track)}
         function closeSidebarUtility(){return root.closeSidebarUtility()}
@@ -1668,6 +1732,21 @@ ApplicationWindow {
             readonly property color text:root.uiOnSurface
             readonly property color secondaryText:root.uiOnSurfaceVariant
             readonly property color accent:root.uiPrimary
+            readonly property color accentInk:"#191b22"
+            readonly property color accentFill:{
+                const hue=root.themeRoles.accent
+                // Give a reverse glyph a readable fill even on darker accent palettes.
+                for(let step=0;step<10;step++){
+                    const fill=Colors.blend(hue,"#ffffff",step/10)
+                    if(Colors.contrast(fill,"#191b22")>=5.2)return fill
+                }
+                return "#ffffff"
+            }
+            readonly property color container:root.uiContainer
+            readonly property color sectionSurface:Colors.blend(root.themeRoles.surface,root.themeRoles.container,0.65)
+            readonly property color sectionRow:Colors.blend(root.themeRoles.surface,root.themeRoles.outline,0.22)
+            readonly property color selected:root.uiSelected
+            readonly property color outline:root.uiOutline
             readonly property int touchTarget:root.touchTarget
             readonly property rect viewArea:root.visibleViewArea()
             readonly property bool allowInteractiveOverlay:!root.sidebarUtility&&!root.sidebarResizing&&
@@ -1675,6 +1754,17 @@ ApplicationWindow {
                 !openDialog.visible&&!mediaDialog.visible&&!exportFile.visible&&!newNotebook.opened&&
                 !renamePage.opened&&!pageSize.opened&&!advancedColor.opened&&
                 !diagnosticConsent.opened&&!diagnosticDiscard.opened
+            function requestInsertMenu(at,slot){
+                if(!allowInteractiveOverlay||!canvas.enabled) return
+                const entries=framePresenters.insertionSections(slot)
+                if(entries.length)contextBubble.openAt(entries,at)
+            }
+            function dismissNotebook(){fileMenu.close()}
+            function resourceChoices(){return framePresenters.resourceChoices()}
+            function resourceTextType(source){return framePresenters.resourceTextType(source)}
+            function resourceFormat(mime){return framePresenters.resourceFormat(mime)?.format ?? null}
+            function placeResourceText(mime,source,at){return framePresenters.invokeResourceText(mime,source,at)}
+            function releaseClipboard(){framePresenters.releaseClipboardSnapshot()}
             function showPanel(component){framePresenters.panel=component;frameExtensionPanel.open()}
             function hidePanel(){frameExtensionPanel.close()}
             function requestAction(label,initial,confirm,apply){
@@ -1746,6 +1836,99 @@ ApplicationWindow {
     function zoomPercent(scale) {
         return qsTr("%1%").arg(Number((scale*100).toFixed(scale<0.1?2:1)))
     }
+    // Only the landmark geometry spans the page. The blue contact HUD
+    // stays a compact texture and its scale comes from the actual fingers.
+    Item {
+        id:zoomLandmarksCanvas
+        objectName:"viewportZoomLandmarksCanvas"
+        readonly property rect area:root.visibleViewArea()
+        x:area.x;y:area.y;width:area.width;height:area.height
+        z:5.5;clip:true;enabled:false;visible:viewportFeedback.zooming
+        readonly property point center:Qt.point(viewportFeedback.pivot.x-x,viewportFeedback.pivot.y-y)
+        readonly property real farRadius:Math.hypot(Math.max(Math.abs(center.x),Math.abs(width-center.x)),
+                                                   Math.max(Math.abs(center.y),Math.abs(height-center.y)))
+        readonly property real nearRadius:Math.hypot(Math.max(0,-center.x,center.x-width),
+                                                    Math.max(0,-center.y,center.y-height))
+        readonly property real currentZoom:viewportFeedback.currentZoom
+        readonly property var stops:canvas.viewZoomGuides
+        readonly property real below:{
+            for(let i=stops.length-1;i>=0;--i)if(stops[i]<currentZoom*(1-1e-8))return stops[i]
+            return 0
+        }
+        readonly property real above:{
+            for(let i=0;i<stops.length;++i)if(stops[i]>currentZoom*(1+1e-8))return stops[i]
+            return 0
+        }
+        function detailOpacity(stop, radius) {
+            // Always retain the two adjacent stops (where they can be
+            // drawn). Thin the others smoothly, not by jumping list index.
+            if(stop===below||stop===above)return 1
+            if([.25,.5,1,2,4,8].includes(stop))
+                return Math.max(.22,Math.min(1,(radius-8)/28))
+            const distance=Math.abs(Math.log2(stop/currentZoom))
+            const fade=Math.max(0,Math.min(1,(1.05-distance)/.60))
+            const spacing=Math.max(0,Math.min(1,(Math.abs(radius-viewportFeedback.activeRadius)-8)/13))
+            return fade*spacing
+        }
+        function ringOpacity(r) {
+            // Clip to the actual viewport, not a circle near the fingers.
+            // Suppress sub-pixel strokes and the landmark under the blue ring.
+            return Math.max(0,Math.min(1,(r-1)/5,(farRadius+4-r)/8,(r-nearRadius+4)/8,
+                (Math.abs(r-viewportFeedback.activeRadius)-0.75)/6))
+        }
+        Repeater {
+            model:canvas.viewZoomGuides
+            delegate:Item {
+                id:zoomGuide
+                required property int index
+                required property real modelData
+                readonly property real ringRadius:viewportFeedback.zooming?viewportFeedback.ringRadius(modelData):0
+                opacity:zoomLandmarksCanvas.ringOpacity(ringRadius)*zoomLandmarksCanvas.detailOpacity(modelData,ringRadius)
+                visible:opacity>0
+                anchors.fill:parent
+                Rectangle {
+                    objectName:"viewportZoomGuide-"+zoomGuide.modelData
+                    x:zoomLandmarksCanvas.center.x-zoomGuide.ringRadius
+                    y:zoomLandmarksCanvas.center.y-zoomGuide.ringRadius
+                    width:zoomGuide.visible?2*zoomGuide.ringRadius:0
+                    height:width;radius:width/2
+                    color:"transparent";border.color:root.uiOnSurfaceVariant
+                    border.width:1;opacity:0.40
+                }
+                Label {
+                    id:guideLabel
+                    objectName:"viewportZoomGuideLabel-"+zoomGuide.modelData
+                    text:root.zoomPercent(zoomGuide.modelData)
+                    padding:1;leftPadding:4;rightPadding:4
+                    color:root.uiOnSurfaceVariant;font.pixelSize:11
+                    background:Rectangle {radius:5;color:root.uiSurface;opacity:.38}
+                    // Alternate between four slots, stable for each landmark.
+                    // Solve for the farthest corner of the entire pill to
+                    // sit just inside its own ring, even for long labels.
+                    readonly property real angle:{
+                        const slot=[-2.20,0.94,-0.94,2.20][zoomGuide.index%4]
+                        const vertical=slot<0?-Math.PI/2:Math.PI/2
+                        const t=Math.max(0,Math.min(1,(zoomGuide.ringRadius-32)/26))
+                        return vertical+t*(slot-vertical)
+                    }
+                    readonly property real dx:Math.cos(angle)
+                    readonly property real dy:Math.sin(angle)
+                    readonly property real projection:Math.abs(dx)*width/2+Math.abs(dy)*height/2
+                    readonly property real labelRadius:Math.max(0,Math.sqrt(Math.max(0,
+                        Math.pow(zoomGuide.ringRadius-2,2)-width*width/4-height*height/4+
+                        projection*projection))-projection)
+                    x:zoomLandmarksCanvas.center.x+dx*labelRadius-width/2
+                    y:zoomLandmarksCanvas.center.y+dy*labelRadius-height/2
+                    // A clipped or crowded label cannot hide its ring.
+                    opacity:Math.max(0,Math.min(1,(Math.abs(dy*labelRadius)
+                        -(height+zoomValue.height)/2+2)/5,
+                        (x-2)/6,(y-2)/6,(parent.width-x-width-2)/6,
+                        (parent.height-y-height-2)/6))
+                    visible:opacity>0
+                }
+            }
+        }
+    }
     Item {
         id:viewportFeedback
         objectName:"viewportFeedback"
@@ -1754,51 +1937,81 @@ ApplicationWindow {
         readonly property bool zooming:canvas.viewZoomGestureActive
         readonly property bool rotating:canvas.viewRotationGestureActive
         visible:zooming||rotating
-        width:zooming?2*Math.max(100,activeRadius+24):76
-        height:zooming?width:96
-        readonly property real centerY:zooming?height/2:38
+        width:2*Math.max(100,activeRadius+24)
+        height:width
         readonly property point pivot:canvas.mapToItem(root.contentItem,
             zooming?canvas.viewZoomGestureCenter:canvas.viewRotationGestureCenter)
         readonly property real currentZoom:canvas.viewScale
-        readonly property real activeRadius:canvas.viewGuideRadius
-        function ringRadius(ratio) { return activeRadius*ratio/currentZoom }
-        function guideOpacity(r) {
-            // Let rings enter/leave at the edge, and let the active ring
-            // replace the guide when they meet. Never resize individual rings.
-            return Math.max(0,Math.min(1,(r-26)/7,(width/2-2-r)/8,
-                (Math.abs(r-activeRadius)-0.75)/6))
-        }
+        readonly property real activeRadius:zooming?canvas.viewGuideRadius:44
+        // Blend finger-following and camera-relative motion in log space.
+        // Equal zoom still meets the blue ring; higher stops remain outside.
+        function ringRadius(ratio) { return activeRadius*Math.sqrt(ratio/currentZoom) }
         x:pivot.x-width/2
-        y:pivot.y-centerY
+        y:pivot.y-height/2
         Item {
             id:zoomRings
             objectName:"viewportZoomRings"
-            visible:viewportFeedback.zooming
+            visible:viewportFeedback.visible
             anchors.centerIn:parent
             width:parent.width;height:parent.height
             Canvas {
+                objectName:"viewportContactAxis"
                 anchors.fill:parent
-                readonly property real angle:canvas.viewGuideAngle
+                readonly property real extension:12
+                readonly property bool withContacts:viewportFeedback.zooming
+                readonly property real angle:withContacts?canvas.viewGuideAngle:canvas.viewRotation
                 readonly property real radius:viewportFeedback.activeRadius
                 readonly property real orientation:canvas.viewRotation
+                readonly property color ink:root.uiOnSurfaceVariant
+                readonly property color accent:root.uiPrimary
+                readonly property bool rotationSnap:canvas.viewRotationSnapLatched
+                onWithContactsChanged:requestPaint()
                 onAngleChanged:requestPaint()
                 onRadiusChanged:requestPaint()
                 onOrientationChanged:requestPaint()
+                onInkChanged:requestPaint()
+                onAccentChanged:requestPaint()
+                onRotationSnapChanged:requestPaint()
+                onWidthChanged:requestPaint()
+                onHeightChanged:requestPaint()
                 onVisibleChanged:if(visible)requestPaint()
                 onPaint:{
                     const c=getContext("2d"), x=width/2, y=height/2, r=radius
                     c.clearRect(0,0,width,height)
+                    if(r<=0)return
                     c.save();c.translate(x,y)
-                    c.strokeStyle=root.uiOnSurfaceVariant.toString();c.lineWidth=1
-                    for(let i=0;i<4;i++){
-                        const a=i*Math.PI/2
-                        c.beginPath();c.moveTo(Math.cos(a)*(r-8),Math.sin(a)*(r-8))
-                        c.lineTo(Math.cos(a)*(r+8),Math.sin(a)*(r+8));c.stroke()
+                    c.strokeStyle=ink.toString()
+                    // Use a screen-fixed protractor: 0° points right and
+                    // clockwise-positive angles match the camera.
+                    const step=r<55?45:15
+                    for(let degrees=0;degrees<360;degrees+=step){
+                        const cardinal=degrees%90===0
+                        const diagonal=!cardinal&&degrees%45===0
+                        const a=degrees*Math.PI/180
+                        const inner=Math.max(0,r-(cardinal?7:diagonal?5:3))
+                        c.beginPath();c.moveTo(Math.cos(a)*inner,Math.sin(a)*inner)
+                        c.lineTo(Math.cos(a)*r,Math.sin(a)*r)
+                        c.globalAlpha=cardinal?.88:diagonal?.65:.40
+                        c.lineWidth=cardinal?1.5:1;c.stroke()
+                        if(cardinal&&r>=65){
+                            const at=r+13
+                            c.fillStyle=ink.toString();c.font="10px sans-serif"
+                            c.textAlign="center";c.textBaseline="middle"
+                            c.fillText(degrees+"°",Math.cos(a)*at,Math.sin(a)*at)
+                        }
                     }
-                    c.save();c.rotate(angle);c.setLineDash([3,5]);c.beginPath()
-                    c.moveTo(-r,0);c.lineTo(r,0);c.stroke();c.restore()
-                    c.strokeStyle=root.uiPrimary.toString();c.lineWidth=2
-                    c.save();c.rotate(orientation);c.beginPath();c.moveTo(r-14,0);c.lineTo(r+10,0);c.stroke();c.restore()
+                    // The dotted diameter is raw input, not the snapped
+                    // camera orientation. Its intersections are the two
+                    // real fingertip centers; keep a little overhang.
+                    c.globalAlpha=.78
+                    c.save();c.rotate(angle);c.lineWidth=1.5;c.lineCap="round"
+                    c.setLineDash([1,5]);c.beginPath()
+                    c.moveTo(-r-extension,0);c.lineTo(r+extension,0);c.stroke();c.restore()
+                    // A distinct rim tick shows the applied camera angle
+                    // even when a snap temporarily differs from the fingers.
+                    c.globalAlpha=1.;c.strokeStyle=accent.toString();c.lineWidth=rotationSnap?3:2
+                    c.save();c.rotate(orientation);c.beginPath()
+                    c.moveTo(Math.max(0,r-10),0);c.lineTo(r+4,0);c.stroke();c.restore()
                     c.restore()
                 }
             }
@@ -1807,7 +2020,7 @@ ApplicationWindow {
                 anchors.centerIn:parent
                 width:2*viewportFeedback.activeRadius;height:width;radius:width/2
                 color:"transparent";border.color:root.uiPrimary
-                border.width:canvas.viewZoomSnapLatched?3:2
+                border.width:canvas.viewZoomSnapLatched||canvas.viewRotationSnapLatched?3:2
             }
             Rectangle {
                 id:zoomSnapCue
@@ -1839,148 +2052,16 @@ ApplicationWindow {
                 property bool wasLatched:false
                 property real lastStop:0
             }
-            Repeater {
-                model:canvas.viewZoomGuides
-                delegate:Item {
-                    id:zoomGuide
-                    required property int index
-                    required property real modelData
-                    readonly property real ringRadius:viewportFeedback.zooming?viewportFeedback.ringRadius(modelData):0
-                    opacity:Math.min(viewportFeedback.guideOpacity(ringRadius),
-                        Math.max(0, Math.min(1, (Math.abs(guideLabel.dy*guideLabel.labelRadius)
-                            -(guideLabel.height+zoomValue.height)/2+2)/5)))
-                    visible:opacity>0
-                    anchors.fill:parent
-                    Rectangle {
-                        objectName:"viewportZoomGuide-"+zoomGuide.modelData
-                        anchors.centerIn:parent
-                        width:zoomGuide.visible?2*zoomGuide.ringRadius:0
-                        height:width;radius:width/2
-                        color:"transparent";border.color:root.uiOnSurfaceVariant
-                        border.width:1;opacity:0.53
-                    }
-                    Label {
-                        id:guideLabel
-                        objectName:"viewportZoomGuideLabel-"+zoomGuide.modelData
-                        text:root.zoomPercent(zoomGuide.modelData)
-                        padding:1;leftPadding:4;rightPadding:4
-                        color:root.uiOnSurfaceVariant;font.pixelSize:11
-                        background:Rectangle {radius:5;color:root.uiSurface}
-                        // Alternate between four slots, stable for each landmark.
-                        // Solve for the farthest corner of the entire pill to
-                        // sit just inside its own ring, even for long labels.
-                        readonly property real angle:{
-                            const slot=[-2.20,0.94,-0.94,2.20][zoomGuide.index%4]
-                            const vertical=slot<0?-Math.PI/2:Math.PI/2
-                            const t=Math.max(0,Math.min(1,(zoomGuide.ringRadius-32)/26))
-                            return vertical+t*(slot-vertical)
-                        }
-                        readonly property real dx:Math.cos(angle)
-                        readonly property real dy:Math.sin(angle)
-                        readonly property real projection:Math.abs(dx)*width/2+Math.abs(dy)*height/2
-                        readonly property real labelRadius:Math.max(0,Math.sqrt(Math.max(0,
-                            Math.pow(zoomGuide.ringRadius-2,2)-width*width/4-height*height/4+
-                            projection*projection))-projection)
-                        x:parent.width/2+dx*labelRadius-width/2
-                        y:parent.height/2+dy*labelRadius-height/2
-                    }
-                }
-            }
             Label {
                 anchors.centerIn:parent
                 id:zoomValue
                 objectName:"viewportZoomCenterValue"
-                text:root.zoomPercent(canvas.viewScale)
-                color:canvas.viewZoomSnapLatched?root.uiPrimary:root.uiOnSurface
+                text:viewportFeedback.zooming?root.zoomPercent(canvas.viewScale):rotationReadout.degrees+"°"
+                color:canvas.viewZoomSnapLatched||canvas.viewRotationSnapLatched?root.uiPrimary:root.uiOnSurface
                 font.pixelSize:18;font.bold:true
                 padding:3
-                background:Rectangle{color:root.uiSurface;radius:5;opacity:.85}
-            }
-        }
-        Item {
-            id:rotationLevel
-            objectName:"viewportRotationLevel"
-            visible:viewportFeedback.rotating
-            width:76;height:96
-            x:viewportFeedback.zooming?viewportFeedback.width/2+viewportFeedback.activeRadius/Math.sqrt(2)-38:0
-            y:viewportFeedback.zooming?viewportFeedback.height/2+viewportFeedback.activeRadius/Math.sqrt(2)-38:0
-            transform:Scale {
-                origin.x:38;origin.y:38
-                xScale:viewportFeedback.zooming?0.65:1
-                yScale:xScale
-            }
-            Rectangle {
-                anchors.horizontalCenter:parent.horizontalCenter
-                width:72;height:72;radius:36
-                color:root.uiSurface
-                border.color:canvas.viewRotationSnapLatched?root.uiPrimary:root.uiOutline
-                border.width:canvas.viewRotationSnapLatched?2:1
-            }
-            Canvas {
-                id:levelFace
-                anchors.horizontalCenter:parent.horizontalCenter
-                y:5;width:62;height:62
-                readonly property real current:canvas.viewRotation
-                readonly property real origin:canvas.viewRotationGestureStart
-                readonly property color ink:root.uiOnSurface
-                readonly property color faint:root.uiOutline
-                readonly property color accent:root.uiPrimary
-                readonly property color fill:root.uiSelected
-                onCurrentChanged:requestPaint()
-                onOriginChanged:requestPaint()
-                onInkChanged:requestPaint()
-                onFaintChanged:requestPaint()
-                onAccentChanged:requestPaint()
-                onFillChanged:requestPaint()
-                onVisibleChanged:if(visible)requestPaint()
-                onPaint:{
-                    const c=getContext("2d"), x=width/2, y=height/2, r=x-2
-                    const line=(a,b,d,e)=>{c.moveTo(a,b);c.lineTo(d,e)}
-                    c.clearRect(0,0,width,height)
-                    c.save()
-                    c.translate(x,y)
-                    c.beginPath()
-                    c.arc(0,0,r,0,Math.PI*2)
-                    c.clip()
-                    c.save()
-                    c.rotate(current)
-                    c.fillStyle=fill.toString()
-                    c.fillRect(-r,0,2*r,r)
-                    c.beginPath()
-                    line(-r,0,r,0)
-                    c.strokeStyle=accent.toString()
-                    c.lineWidth=2
-                    c.stroke()
-                    c.restore()
-                    if(Math.abs(origin)>0.001 && Math.abs(Math.sin(origin-current))>0.08){
-                        c.save()
-                        c.rotate(origin)
-                        c.beginPath()
-                        line(-r+4,0,-10,0); line(10,0,r-4,0)
-                        c.strokeStyle=faint.toString()
-                        c.lineWidth=1
-                        c.stroke()
-                        c.restore()
-                    }
-                    // Fixed wings and an upright tick define level.
-                    c.beginPath()
-                    line(-r,0,-r+8,0); line(r-8,0,r,0)
-                    line(0,-r,0,-r+6); line(-4,0,4,0)
-                    c.strokeStyle=ink.toString()
-                    c.lineWidth=1.5
-                    c.stroke()
-                    c.restore()
-                }
-            }
-            Label {
-                visible:!viewportFeedback.zooming
-                y:74
-                anchors.horizontalCenter:parent.horizontalCenter
-                text:rotationReadout.degrees+"°"+(canvas.viewRotationSnapLatched?qsTr(" · Snap"):"")
-                font.pixelSize:11;font.bold:canvas.viewRotationSnapLatched
-                padding:3;leftPadding:7;rightPadding:7
-                color:canvas.viewRotationSnapLatched?root.uiPrimary:root.uiOnSurface
-                background:Rectangle {radius:8;color:root.uiSurface;border.color:root.uiOutline}
+                style:Text.Outline
+                styleColor:Qt.rgba(root.uiSurface.r,root.uiSurface.g,root.uiSurface.b,.72)
             }
         }
     }
@@ -2001,13 +2082,14 @@ ApplicationWindow {
         readonly property bool showTip:root.firstDrawing && !inUse && sidebarHost.hasToolLayouts &&
             !!root.activeToolDescriptor.requires_finger_ink && canvas.enabled && !root.sidebarResizing &&
             !root.sidebarUtility && root.sidebarExtent===0 && root.guidanceRight-root.guidanceLeft>=272 && root.safeHeight>=300
-        visible:inUse||showTip
+        visible:inUse||showTip||canvas.enabled
         width:Math.max(1,Math.min(statusBody.implicitWidth+12,root.guidanceRight-root.guidanceLeft-16))
         height:statusBody.implicitHeight+6
         x:(root.guidanceLeft+root.guidanceRight-width)/2
         y:root.guidanceTop+root.guidanceContentInset
         radius:10;topLeftRadius:root.guidanceContentInset>0?10:0;topRightRadius:topLeftRadius
         color:root.uiSurface;border.color:root.uiOutline
+        // The U-shaped tab joins the edge only where there's no safe-area inset.
         Rectangle {visible:root.guidanceContentInset===0;anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right;height:1;color:parent.color}
         RowLayout {
             id:statusBody
@@ -2152,6 +2234,20 @@ ApplicationWindow {
                     acceptedDevices:PointerDevice.TouchScreen
                     onTapped:rotationReadout.reset()
                 }
+            }
+            IconButton {
+                objectName:"viewportRotationLock"
+                visible:canvas.enabled
+                checkable:true
+                checked:!canvas.rotationEnabled
+                label:canvas.rotationEnabled?qsTr("Lock canvas rotation"):qsTr("Unlock canvas rotation")
+                Accessible.description:qsTr("Keep the current angle. Pan and zoom still work.")
+                glyph:canvas.rotationEnabled
+                    ?"M 7 11 V 8 A 5 5 0 0 1 16 5 M 5 11 H 19 V 21 H 5 Z M 12 15 V 17"
+                    :"M 7 11 V 8 A 5 5 0 0 1 17 8 V 11 M 5 11 H 19 V 21 H 5 Z M 12 15 V 17"
+                Layout.minimumWidth:root.touchTarget
+                Layout.alignment:Qt.AlignVCenter
+                onClicked:{canvas.rotationEnabled=!checked;canvas.forceActiveFocus()}
             }
             ToolButton {
                 objectName:"interactionStatusBack"
@@ -2531,7 +2627,7 @@ ApplicationWindow {
                 text:qsTr("Create");highlighted:true;implicitHeight:root.touchTarget
                 enabled:!!notebookNameInput.text.trim()
                 onClicked:{
-                    if(canvas.createNotebook(notebookNameInput.text)){newNotebook.close();fileMenu.close()}
+                    if(canvas.createNotebook(notebookNameInput.text)){newNotebook.close();notebookExplorerPanel.close();fileMenu.close()}
                     else newNotebook.problem=canvas.error
                 }
             }
@@ -2559,12 +2655,16 @@ ApplicationWindow {
         property real dragOriginY:0
         property real dragPitch:1
         property string dragId:""
+        property var dragOwner:null
         readonly property bool reordering:dragSource>=0
-        function beginReorder(row,pointerY){
+        function beginReorder(row,pointerY,owner){
+            if(reordering||!presenting||!pagePicker.canManage||pagePicker.onlyBookmarks)return false
+            dragOwner=owner
             dragSource=row.index;dragTarget=row.index;dragId=row.modelData.id
             dragPointerY=pointerY;dragOriginY=row.y
             dragOffset=pointerY+contentY-row.y
             dragPitch=row.height+spacing
+            return true
         }
         function updateReorder(pointerY){
             if(!reordering)return
@@ -2577,13 +2677,16 @@ ApplicationWindow {
         }
         function endReorder(commit){
             const source=dragId, target=dragTarget, changed=target!==dragSource
-            dragSource=-1;dragTarget=-1;dragId=""
+            dragSource=-1;dragTarget=-1;dragId="";dragOwner=null
             if(commit&&changed)pagePicker.reorder(source,target)
         }
         interactive:!reordering
         // Keep the grabbed delegate alive during edge scrolling, even if its original slot leaves the viewport.
         cacheBuffer:reordering?Math.max(height,Math.abs(contentY-dragOriginY)+height):height
         onPresentingChanged:if(!presenting&&reordering)endReorder(false)
+        // Model replacements (bookmark filter, notebook change) cannot
+        // carry a pointer preview across to an unrelated page at that index.
+        onModelChanged:if(reordering)endReorder(false)
         Timer {
             interval:16;repeat:true;running:pageList.reordering
             onTriggered:{
@@ -2622,7 +2725,7 @@ ApplicationWindow {
             z:lifted?10:0
             transform:Translate {
                 y:pageRow.previewShift
-                Behavior on y {enabled:!pageRow.lifted;NumberAnimation{duration:100;easing.type:Easing.OutCubic}}
+                Behavior on y {enabled:pageList.reordering&&!pageRow.lifted;NumberAnimation{duration:100;easing.type:Easing.OutCubic}}
             }
             Rectangle {
                 anchors.fill:parent;anchors.margins:3
@@ -2733,15 +2836,15 @@ ApplicationWindow {
                     label:qsTr("Reorder page %1").arg(pageRow.index+1)
                     Accessible.description:qsTr("Drag to reorder, or press Up and Down.")
                     focusPolicy:Qt.StrongFocus
-                    Keys.onUpPressed:pagePicker.reorder(pageRow.modelData.id,pageRow.index-1)
-                    Keys.onDownPressed:pagePicker.reorder(pageRow.modelData.id,pageRow.index+1)
+                    Keys.onUpPressed:if(!pageList.reordering)pagePicker.reorder(pageRow.modelData.id,pageRow.index-1)
+                    Keys.onDownPressed:if(!pageList.reordering)pagePicker.reorder(pageRow.modelData.id,pageRow.index+1)
                     HoverHandler{cursorShape:pageDrag.active?Qt.ClosedHandCursor:Qt.OpenHandCursor}
                     DragHandler {
                         id:pageDrag
                         target:null
                         xAxis.enabled:false
                         grabPermissions:PointerHandler.CanTakeOverFromItems|PointerHandler.CanTakeOverFromHandlersOfDifferentType
-                        onCentroidChanged:if(active&&pageList.reordering){
+                        onCentroidChanged:if(active&&pageList.dragOwner===pageDrag){
                             const p=pageList.mapFromItem(null,centroid.scenePosition.x,centroid.scenePosition.y)
                             pageList.updateReorder(p.y)
                         }
@@ -2749,10 +2852,12 @@ ApplicationWindow {
                             if(transition===PointerDevice.GrabExclusive){
                                 const p=pageList.mapFromItem(null,centroid.scenePosition.x,centroid.scenePosition.y)
                                 const press=pageList.mapFromItem(null,centroid.scenePressPosition.x,centroid.scenePressPosition.y)
-                                pageList.beginReorder(pageRow,press.y)
-                                pageList.updateReorder(p.y)
-                            }else if(transition===PointerDevice.CancelGrabExclusive)pageList.endReorder(false)
-                            else if(transition===PointerDevice.UngrabExclusive&&pageList.reordering)pageList.endReorder(true)
+                                if(pageList.beginReorder(pageRow,press.y,pageDrag))
+                                    pageList.updateReorder(p.y)
+                            }else if(pageList.dragOwner===pageDrag){
+                                if(transition===PointerDevice.CancelGrabExclusive)pageList.endReorder(false)
+                                else if(transition===PointerDevice.UngrabExclusive)pageList.endReorder(true)
+                            }
                         }
                     }
                 }
@@ -2763,27 +2868,66 @@ ApplicationWindow {
     }
 
     DockUtilityPanel {
+        id:notebookExplorerPanel
+        objectName:"notebookExplorer"
+        onClosed:explorerContent.reset()
+        function showExplorer() {
+            if(opened){close();return}
+            toolLibrary.close()
+            open()
+        }
+        contentItem:ColumnLayout {
+            RowLayout {
+                Layout.fillWidth:true
+                IconButton {
+                    glyph:glyphs.arrowRight
+                    rotation:180
+                    label:qsTr("Back to pages")
+                    onClicked:fileMenu.openSection("notebook")
+                }
+                Label {
+                    text:qsTr("Notebooks")
+                    Layout.fillWidth:true
+                    font.pixelSize:23
+                    font.weight:Font.Medium
+                }
+                IconButton{glyph:glyphs.close;label:qsTr("Close panel");onClicked:notebookExplorerPanel.close()}
+            }
+            NotebookExplorer {
+                id:explorerContent
+                Layout.fillWidth:true
+                Layout.fillHeight:true
+                currentName:canvas.notebookName
+                notebooks:visible&&notebookExplorerPanel.opened ? canvas.availableNotebooks : []
+                touchTarget:root.touchTarget
+                canOpen:!canvas.diagnosticRecording&&!canvas.pageExportBusy&&!canvas.fileImportBusy
+                onOpenBook:book=>{
+                    if(canvas.openRecentNotebook(book.path))notebookExplorerPanel.close()
+                    else problem=canvas.error
+                }
+                onReturnToPages:fileMenu.openSection("notebook")
+                onCreateBook:newNotebook.open()
+                onBrowseFiles:{notebookExplorerPanel.close();openDialog.open()}
+                onShowFolder:book=>{
+                    if(!Qt.openUrlExternally(book.folder))problem=qsTr("Could not open this folder.")
+                }
+                onForgetBook:book=>canvas.forgetRecentNotebook(book.path)
+            }
+        }
+    }
+
+    DockUtilityPanel {
         id:fileMenu
         objectName:"notebookSidebar"
         property string section:"notebook"
         readonly property bool notebookHome:section==="notebook"&&notebookTabs.currentIndex===0
         readonly property bool notebookTransfer:section==="notebook"&&notebookTabs.currentIndex===1
-        readonly property bool notebookMedia:section==="notebook"&&notebookTabs.currentIndex===2
-        readonly property bool browsing:section==="open"
+        readonly property bool notebookResources:section==="notebook"&&notebookTabs.currentIndex===2
         readonly property bool notebookMore:section==="notebookMore"
         readonly property bool appSettings:section==="settings"
         readonly property bool drawingTips:section==="tips"
         readonly property bool diagnostics:section==="diagnostics"
-        readonly property bool notebookSection:section==="notebook"||browsing||notebookMore
-        readonly property string query:notebookSearch.text.trim().toLocaleLowerCase()
-        readonly property var matches:browsing ? canvas.availableNotebooks.filter(
-            book=>!query || book.name.toLocaleLowerCase().includes(query)) : []
-        readonly property var lastNotebook:notebookMore ? (canvas.recentNotebooks[0] ?? null) : null
-        readonly property bool canOpenNotebook:!canvas.diagnosticRecording&&!canvas.pageExportBusy&&!canvas.fileImportBusy
-        onClosed:notebookSearch.clear()
-        function reopen(path){
-            if(canvas.openRecentNotebook(path))close()
-        }
+        readonly property bool notebookSection:section==="notebook"||notebookMore
         function openSection(target) {
             if(opened&&section===target){close();return}
             if(settings.opened)settings.close()
@@ -2794,11 +2938,10 @@ ApplicationWindow {
             open()
         }
         function showNotebookTab(){
-            if(browsing||notebookMore)section="notebook"
+            if(notebookMore)section="notebook"
             if(utilityScroll.contentItem)utilityScroll.contentItem.contentY=0
         }
         onSectionChanged:{
-            notebookSearch.clear()
             if(utilityScroll.contentItem)utilityScroll.contentItem.contentY=0
         }
         contentItem:ColumnLayout {
@@ -2806,7 +2949,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth:true
                 IconButton {
-                    visible:fileMenu.browsing||fileMenu.diagnostics||fileMenu.drawingTips||fileMenu.notebookMore
+                    visible:fileMenu.diagnostics||fileMenu.drawingTips||fileMenu.notebookMore
                     glyph:glyphs.arrowRight
                     rotation:180
                     label:fileMenu.diagnostics||fileMenu.drawingTips?"Back to app settings":"Back to notebook"
@@ -2828,6 +2971,13 @@ ApplicationWindow {
                     Layout.minimumWidth:root.touchTarget
                     onClicked:fileMenu.section="tips"
                 }
+                Button {
+                    objectName:"openNotebookSidebarButton"
+                    visible:fileMenu.notebookSection
+                    text:qsTr("Notebooks")
+                    implicitHeight:root.touchTarget
+                    onClicked:notebookExplorerPanel.showExplorer()
+                }
                 IconButton{glyph:glyphs.close;label:"Close panel";onClicked:fileMenu.close()}
             }
             TabBar {
@@ -2836,42 +2986,14 @@ ApplicationWindow {
                 visible:fileMenu.notebookSection
                 Layout.fillWidth:true
                 onCurrentIndexChanged:fileMenu.showNotebookTab()
-                TabButton{objectName:"notebookPagesTab";text:qsTr("Notebook");onClicked:fileMenu.showNotebookTab()}
+                TabButton{objectName:"notebookPagesTab";text:qsTr("Pages");onClicked:fileMenu.showNotebookTab()}
                 TabButton{objectName:"notebookTransferTab";text:qsTr("Import/Export");onClicked:fileMenu.showNotebookTab()}
-                TabButton{objectName:"notebookMediaTab";text:qsTr("Media");onClicked:fileMenu.showNotebookTab()}
-            }
-            RowLayout {
-                visible:fileMenu.browsing
-                Layout.fillWidth:true
-                TextField {
-                    id:notebookSearch
-                    objectName:"notebookSearchField"
-                    Layout.fillWidth:true
-                    Layout.minimumWidth:0
-                    implicitHeight:root.touchTarget
-                    placeholderText:qsTr("Find a notebook by title")
-                    Accessible.name:placeholderText
-                    onAccepted:{
-                        if(fileMenu.canOpenNotebook&&fileMenu.matches.length===1&&canvas.openRecentNotebook(fileMenu.matches[0].path))
-                            fileMenu.close()
-                    }
-                }
-                IconButton{
-                    objectName:"clearNotebookSearch"
-                    glyph:glyphs.close
-                    label:qsTr("Clear notebook search")
-                    visible:notebookSearch.text.length>0
-                    onClicked:{notebookSearch.clear();notebookSearch.forceActiveFocus()}
-                }
+                TabButton{objectName:"notebookResourcesTab";text:qsTr("Resources");onClicked:fileMenu.showNotebookTab()}
             }
             RowLayout {
                 visible:fileMenu.notebookHome
                 Layout.fillWidth:true
                 spacing:0
-                IconButton{
-                    objectName:"openNotebookSidebarButton";glyph:glyphs.folder;label:qsTr("Open notebook")
-                    enabled:fileMenu.canOpenNotebook;onClicked:fileMenu.section="open"
-                }
                 IconButton{
                     objectName:"saveNotebookSidebarButton";glyph:glyphs.save;label:qsTr("Save notebook")
                     onClicked:canvas.saveWithInlineEdit()
@@ -3205,22 +3327,17 @@ ApplicationWindow {
                     }
                 }
             }
-            FramesIndex {
-                objectName:"notebookMediaFrames"
-                visible:fileMenu.notebookMedia
+            Loader {
+                objectName:"notebookResourceLibrary"
+                visible:fileMenu.notebookResources
                 Layout.fillWidth:true
                 Layout.fillHeight:true
-                services:canvas
-                host:framePresenters
-                chrome:framePresenters.chrome
-                captureArea:root.visibleViewArea()
-                mediaOnly:true
-                embedded:true
-                closePanel:()=>fileMenu.close()
+                active:fileMenu.opened&&visible
+                sourceComponent:framePresenters.notebookResources
             }
             SidebarScrollView {
                 id:utilityScroll
-                visible:!fileMenu.notebookHome&&!fileMenu.notebookMedia
+                visible:!fileMenu.notebookHome&&!fileMenu.notebookResources
                 Layout.fillWidth:true;Layout.fillHeight:true
                 clip:true
                 contentWidth:availableWidth
@@ -3239,60 +3356,6 @@ ApplicationWindow {
                         pageSwipe:canvas.threeFingerPageSwipe
                         toolPopup:!!toolPopupHost.capability
                     }
-                    UtilitySection{
-                        text:fileMenu.query?qsTr("MATCHES"):qsTr("NOTEBOOKS")
-                        visible:fileMenu.browsing&&fileMenu.matches.length>0
-                    }
-                    Label{
-                        objectName:"emptyNotebookSearch"
-                        visible:fileMenu.browsing&&!fileMenu.matches.length
-                        text:fileMenu.query?qsTr("No matching notebooks. Clear your search or browse files."):
-                            qsTr("No other notebooks yet. Browse files to open one.")
-                        color:root.uiOnSurfaceVariant
-                        wrapMode:Text.WordWrap
-                        Layout.fillWidth:true
-                        Accessible.role:Accessible.StaticText
-                    }
-                    Repeater{
-                        model:fileMenu.matches
-                        UtilityRow{
-                            required property var modelData
-                            objectName:"notebookSearchResult-"+modelData.name
-                            text:modelData.name
-                            enabled:fileMenu.canOpenNotebook
-                            Accessible.description:modelData.location
-                            ToolTip.text:modelData.location
-                            ToolTip.visible:hovered
-                            onClicked:fileMenu.reopen(modelData.path)
-                            contentItem:ColumnLayout{
-                                spacing:0
-                                Label{
-                                    text:modelData.name;font.pixelSize:15
-                                    Layout.fillWidth:true;elide:Text.ElideRight
-                                }
-                                Label{
-                                    text:modelData.location;color:root.uiOnSurfaceVariant;font.pixelSize:11
-                                    Layout.fillWidth:true;elide:Text.ElideMiddle
-                                }
-                            }
-                        }
-                    }
-                    UtilityRow {
-                        objectName:"browseNotebookButton"
-                        visible:fileMenu.browsing
-                        text:qsTr("Browse files…")
-                        enabled:fileMenu.canOpenNotebook
-                        onClicked:{fileMenu.close();openDialog.open()}
-                    }
-                    UtilitySection{text:"NOTEBOOK";visible:fileMenu.notebookMore}
-                    UtilityRow{
-                        objectName:"reopenLastNotebook"
-                        visible:!!fileMenu.lastNotebook
-                        text:fileMenu.lastNotebook?qsTr("Reopen %1").arg(fileMenu.lastNotebook.name):""
-                        enabled:fileMenu.canOpenNotebook
-                        onClicked:fileMenu.reopen(fileMenu.lastNotebook.path)
-                    }
-                    UtilityRow{objectName:"newNotebookSidebarButton";visible:fileMenu.notebookMore;text:qsTr("New notebook…");enabled:!canvas.diagnosticRecording;onClicked:newNotebook.open()}
                     UtilitySection{text:qsTr("IMPORT");visible:fileMenu.notebookTransfer}
                     Repeater {
                         model:canvas.tools.filter(t=>t.file_input && t.file_input.length)
@@ -3539,6 +3602,28 @@ ApplicationWindow {
                     }
                 }
             }
+            RowLayout {
+                id:libraryModeBar
+                objectName:"libraryGeometryModes"
+                readonly property var modes:ToolLabels.geometryModes(canvas.tools)
+                visible:root.toolGroup==="Geometry"&&!toolLibrary.query.trim()&&modes.length>1
+                Layout.fillWidth:true
+                spacing:4
+                ButtonGroup{id:libraryGeometryGroup}
+                Repeater {
+                    model:libraryModeBar.modes
+                    delegate:Button {
+                        required property string modelData
+                        objectName:"libraryGeometryMode-"+modelData
+                        Layout.fillWidth:true
+                        text:root.geometryModeLabel(modelData)
+                        checkable:true
+                        checked:root.geometryMode===modelData
+                        ButtonGroup.group:libraryGeometryGroup
+                        onClicked:root.selectGeometryMode(modelData)
+                    }
+                }
+            }
             Label {
                 visible:toolLibrary.query.trim().length>0
                 text:toolLibrary.results.length+" matching tools"
@@ -3583,7 +3668,8 @@ ApplicationWindow {
                             readonly property var target:searching?modelData:root.preferredVariant(modelData)
                             property bool selected:canvas.tool===target.id
                             readonly property string caption:searching?ToolLabels.name(modelData):ToolLabels.family(modelData)
-                            readonly property string groupCaption:ToolLabels.group(modelData)
+                            readonly property string groupCaption:ToolLabels.geometry(modelData)
+                                ? root.geometryModeLabel(ToolLabels.geometry(modelData)) : ToolLabels.group(modelData)
                             readonly property bool showGroup:(searching||root.toolGroup==="All")&&
                                 !!groupCaption&&groupCaption.toLowerCase()!==caption.toLowerCase()
                             color:selected?root.uiSelected:root.uiContainer
@@ -4478,7 +4564,7 @@ ApplicationWindow {
                             model:section.modelData.menu.choices
                             delegate:UtilityRow {
                                 id:actionRow
-                                objectName:"canvasContextAction"
+                                objectName:modelData.pagePaper?"canvasPagePaperAction":"canvasContextAction"
                                 required property var modelData
                                 text:modelData.label
                                 Accessible.role:Accessible.Button
@@ -4500,9 +4586,8 @@ ApplicationWindow {
                                     const at=contextBubble.at
                                     contextBubble.close()
                                     if(choice.pagePaper){paperSettings.begin();return}
-                                    if(slot){
-                                        const result=framePresenters.invokeClipboard(slot,input,at)
-                                        if(result?.error) {root.exportNotice=result.error;exportNoticeTimer.restart()}
+                                    if(slot||choice.clipboardTool){
+                                        root.applyPasteChoice(choice,at)
                                         return
                                     }
                                     if(choice.frameAction){

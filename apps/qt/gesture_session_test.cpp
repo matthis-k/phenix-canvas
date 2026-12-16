@@ -2,6 +2,7 @@
 #include "zoom_landmarks.h"
 
 #include <cstdio>
+#include <vector>
 
 int main() {
     bool ok = true;
@@ -59,11 +60,45 @@ int main() {
     check(close(pan.apply(104.,100.,true,5.,panTuning),100.)&&pan.latched(),"reversal reacquires");
     check(close(pan.apply(104.,100.,false,5.,panTuning),104.)&&!pan.latched(),"toggle clears correction");
     AdaptiveMagnet rotate;
-    check(close(rotate.apply(82.*degree,90.*degree,true,2.*degree,rotationTuning),90.*degree),"slow rotation captures");
-    rotate.apply(83.*degree,90.*degree,true,80.*degree,rotationTuning);
+    check(close(rotationSnap(rotate,86.*degree,true,2.*degree),90.*degree),"slow cardinal rotation captures inside a tight band");
+    rotationSnap(rotate,87.*degree,true,80.*degree);
     check(!rotate.latched(),"fast rotation releases");
-    rotate.apply(84.*degree,90.*degree,true,1.*degree,rotationTuning);
+    rotationSnap(rotate,88.*degree,true,1.*degree);
     check(rotate.latched(),"reversal toward target permits reacquisition");
+    AdaptiveMagnet diagonal;
+    check(close(rotationSnap(diagonal,132.*degree,true,2.*degree),132.*degree)&&!diagonal.latched(),
+          "the diagonal band is narrower than the cardinal one");
+    check(close(rotationSnap(diagonal,134.*degree,true,2.*degree),135.*degree)&&diagonal.latched(),
+          "close slow diagonal captures");
+    rotationSnap(diagonal,139.*degree,true,2.*degree);
+    check(!diagonal.latched(),"slow motion passes through a diagonal stop");
+    for(bool reverse:{false,true})for(double velocity:{17.,210.}){
+        AdaptiveMagnet magnet;
+        std::vector<int> stops;
+        double result=0.;
+        for(int i=0;i<=2300;++i){
+            const auto raw=(reverse?295.-i/10.:65.+i/10.)*degree;
+            const auto was=magnet.latched();
+            result=rotationSnap(magnet,raw,true,velocity*degree);
+            if(!was&&magnet.latched())stops.push_back(int(std::lround(*magnet.target()/degree)));
+            if(velocity>100.)check(close(result,raw),"fast rotation does not alter any sample");
+        }
+        check(stops==(velocity>100.?std::vector<int>{}:reverse?std::vector<int>{270,225,180,135,90}
+                                                              :std::vector<int>{90,135,180,225,270}),
+              "passes catch the five landmarks in travel order only at slow speed");
+        check(!magnet.latched()&&close(result,(reverse?65.:295.)*degree),"both directions recover exactly");
+    }
+    AdaptiveMagnet wrap;
+    bool heldAcrossZero=true;
+    for(double deg:{357.,358.,359.,360.,361.,362.})
+        heldAcrossZero=heldAcrossZero&&close(rotationSnap(wrap,deg*degree,true,10.*degree),360.*degree);
+    check(heldAcrossZero&&wrap.latched(),"horizontal rotation holds seamlessly across zero");
+    AdaptiveMagnet turnFromUpright;
+    double settled=0.;
+    for(double deg:{5.,10.,15.,20.,25.,30.})
+        settled=turnFromUpright.apply(deg*degree,0.,true,10.*degree,rotationTuning);
+    check(!turnFromUpright.latched()&&close(settled,30.*degree),
+          "leaving an upright detent does not trail the gesture into the free-rotation region");
     Magnet zoom;
     check(close(zoom.apply(1.324,true,.9),1.324)&&!zoom.latched(),"fast zoom passes through landmark");
     check(close(zoom.apply(1.325,true,.04),4./3.)&&zoom.latched(),"slow zoom acquires landmark");

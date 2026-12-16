@@ -54,9 +54,38 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        id:contrastFixture
+        visible:false
+        z:5;width:280;height:280;color:"#fe5700"
+        Canvas {
+            anchors.fill:parent
+            renderTarget:Canvas.Image;antialiasing:true
+            onVisibleChanged:if(visible)requestPaint()
+            onPaint:{
+                const p=getContext("2d");p.reset();p.clearRect(0,0,width,height)
+                Radial.backplate(p,140,0,360,0,95,"#181925","#56aaff",Qt.rgba(0,0,0,.53),"transparent")
+                Radial.backplate(p,140,65,112,94,105,"#181925","#56aaff",Qt.rgba(0,0,0,.53),"transparent")
+            }
+        }
+    }
     TestCase {
         name: "RadialSeparators"
         when: windowShown
+        function test_backplate_blocks_background_and_halo_is_local() {
+            contrastFixture.visible=true
+            try {
+                tryVerify(() => Qt.colorEqual(grabImage(view).pixel(140,90),"#181925"))
+                const img=grabImage(view)
+                compare(img.pixel(140,90),"#181925") // opaque, no page ink
+                verify(img.pixel(140,29).r<img.pixel(140,7).r)
+                compare(img.pixel(140,7),contrastFixture.color)
+                compare(img.pixel(240,140),"#181925") // backing follows an open fan
+                compare(img.pixel(140,246).b,0) // no second band on opposite side
+                const span=Radial.bandSpan([{start:80,end:100,inner:4,outer:8},{start:20,end:40,inner:4,outer:8}])
+                compare(span.start,20);compare(span.end,100)
+            } finally { contrastFixture.visible=false }
+        }
         function test_child_sectors_align_when_close() {
             compare(Radial.childSpan(90, 3, 32), 90)
             compare(Radial.childSpan(96, 3, 30), 96)

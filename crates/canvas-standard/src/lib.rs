@@ -55,8 +55,8 @@ pub const ACTIVE_TOOLS:&[&str]=&[
     canvas_geometry::SEGMENT_TOOL,canvas_geometry::AREA_TOOL,canvas_geometry::SYMMETRY_TOOL,
     // Artwork shapes and the operations that reuse them.
     "phenix.geometry.line-tool",ELLIPSE,CIRCLE,"phenix.geometry.oval-tool",
-    "phenix.geometry.rectangle-tool",canvas_geometry::BEZIER_TOOL,canvas_geometry::OUTLINE_TOOL,canvas_geometry::FILL_TOOL,
-    canvas_layers::TOOL,canvas_layers::FRAME_TOOL,canvas_media::IMPORT,canvas_media::PDF_IMPORT,
+    "phenix.geometry.rectangle-tool",canvas_geometry::BEZIER_TOOL,"phenix.paths.fit-bezier",canvas_geometry::OUTLINE_TOOL,canvas_geometry::FILL_TOOL,
+    canvas_layers::TOOL,canvas_layers::FRAME_TOOL,canvas_media::RESOURCE_TOOL,canvas_media::IMPORT,canvas_media::PDF_IMPORT,
 ];
 
 /// A named preset selects a registered implementation without rewriting
@@ -254,14 +254,16 @@ pub const DEFAULT_SHORTCUTS:&[&str]=&[
     canvas_selection::SELECT,canvas_layers::TOOL,canvas_diagram::TOOL,canvas_text::TOOL,
 ];
 
-/// Compact product captions are optional; custom profiles may use the
-/// full group label or their own presentation.
-pub fn compact_group_label(group:&str)->Option<&'static str>{
+/// Project registered tools into the standard UI taxonomy without changing
+/// the contributors' original grouping or their persisted tool identities.
+pub fn geometry_mode(group:&str)->Option<&'static str>{
     match group{
-        "canvas.construction.references"=>Some("Guides"),
+        "canvas.construction.references"=>Some("construct"),
+        "phenix.geometry.shapes"=>Some("draw"),
         _=>None,
     }
 }
+pub const GEOMETRY_GROUP:&str="phenix.geometry.tools";
 
 /// Input profile values are ordinary configuration. The platform resolves
 /// them against contributed tools using the same routing as user bindings.
@@ -323,7 +325,12 @@ pub fn desktop_input_profile()->Vec<canvas_input::Binding> {
             b.exact_modifiers=true;
             bindings.push(b);
         }
-        for (key,operation) in [("key.a","all"),("key.c","copy"),("key.x","cut"),("key.v","paste"),("key.d","duplicate")] {
+        let mut paste=Binding::new(&[modifier,"key.v"],&[],Mode::Action,"app.paste",40);
+        paste.exact_modifiers=true;
+        paste.input=format!(r#"{{"target":"{}","input":{{"context":"paste"}}}}"#,canvas_selection::SELECT)
+            .parse().expect("static clipboard command");
+        bindings.push(paste);
+        for (key,operation) in [("key.a","all"),("key.c","copy"),("key.x","cut"),("key.d","duplicate")] {
             let mut b=Binding::new(&[modifier,key],&[],Mode::Action,canvas_selection::SELECT,40);
             b.exact_modifiers=true;b.input=format!(r#"{{"context":"{}"}}"#,operation).parse().expect("static command");bindings.push(b);
         }

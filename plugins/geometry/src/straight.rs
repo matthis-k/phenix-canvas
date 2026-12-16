@@ -218,6 +218,15 @@ fn rectangle_axis_origin(s:&Value)->canvas_core::AxisCaptureOrigin{
     use canvas_core::AxisCaptureOrigin::*;
     match s["axis_origin"].as_str(){Some("center")=>Center,Some("diameter")=>Diameter,_=>Base}
 }
+fn equal_sides<S:Shape>(settings:&Value)->bool{
+    S::oriented()&&settings["equal_sides"]==true
+}
+fn square_diagonal(points:&[Point])->Option<[Point;2]>{
+    let [a,b]=crate::boundaries::square(points)?;
+    let (x0,x1)=if points[0].x<=points[1].x{(a.x,b.x)}else{(b.x,a.x)};
+    let (y0,y1)=if points[0].y<=points[1].y{(a.y,b.y)}else{(b.y,a.y)};
+    Some([Point::new(x0,y0),Point::new(x1,y1)])
+}
 impl<S:Shape> Construction for Provider<S>{
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn scenario_position_only(&self)->bool{true}
@@ -225,14 +234,32 @@ impl<S:Shape> Construction for Provider<S>{
     fn linked_reference_type(&self)->Option<&'static str>{S::LINKED_REFERENCE}
     fn object(&self)->&dyn ObjectType{self}
     fn confirm_required(&self,s:&Value)->bool{S::oriented()&&crate::boundaries::enabled(s)}
-    fn draft_rotation_bounds(&self,p:&[Point],s:&Value)->Option<[f64;4]>{if self.confirm_required(s){crate::boundaries::bounds(p)}else{None}}
-    fn draft_controls(&self,p:&[Point],s:&Value,v:canvas_core::Viewport)->Vec<canvas_core::CanvasControl>{if self.confirm_required(s){crate::boundaries::controls(p,v)}else{vec![]}}
-    fn edit_draft(&self,p:&[Point],key:&str,d:Point,_s:&Value)->Result<Vec<Point>>{crate::boundaries::edit(p,key,d)}
+    fn draft_rotation_bounds(&self,p:&[Point],s:&Value)->Option<[f64;4]>{if self.confirm_required(s){
+        if equal_sides::<S>(s){crate::boundaries::square(p).map(|[a,b]|[a.x,a.y,b.x,b.y])}else{crate::boundaries::bounds(p)}
+    }else{None}}
+    fn draft_controls(&self,p:&[Point],s:&Value,v:canvas_core::Viewport)->Vec<canvas_core::CanvasControl>{if self.confirm_required(s){
+        if equal_sides::<S>(s){crate::boundaries::square_controls(p,v)}else{crate::boundaries::controls(p,v)}
+    }else{vec![]}}
+    fn edit_draft(&self,p:&[Point],key:&str,d:Point,s:&Value)->Result<Vec<Point>>{
+        if equal_sides::<S>(s){
+            let next=crate::boundaries::edit_square(p,key,d)?;
+            let [a,b]=square_diagonal(&[p[0],p[1]]).ok_or("invalid square diagonal")?;
+            let x_order=a.x<=b.x;let y_order=a.y<=b.y;
+            return Ok(vec![
+                Point::new(next[usize::from(!x_order)].x,next[usize::from(!y_order)].y),
+                Point::new(next[usize::from(x_order)].x,next[usize::from(y_order)].y),
+            ]);
+        }
+        crate::boundaries::edit(p,key,d)
+    }
 
     fn capture_guides(&self,p:&[Point],s:&Value,v:canvas_core::Viewport)->Option<Vec<Primitive>>{
         if !S::oriented()||self.capture_flow(s).steps().len()!=2||p.len()<2{return None;}
         let axis=canvas_core::CapturedAxis::new(p[0],p[1],rectangle_axis_origin(s)).ok()?;
-        Some(axis.guides(p[0],p[1],p.get(2).copied(),v))
+        let perpendicular=p.get(2).copied().map(|q|if equal_sides::<S>(s){
+            axis.frame.apply(Point::new(0.,axis.extent.copysign(axis.signed_extent(q))))
+        }else{q});
+        Some(axis.guides(p[0],p[1],perpendicular,v))
     }
     fn representations(&self)->Vec<(&'static str,Value)>{if S::oriented(){vec![("Quick diagonal",serde_json::json!({"free_orientation":false,"boundaries":false})),("Boundaries",serde_json::json!({"free_orientation":false,"boundaries":true})),("Base and height",serde_json::json!({"free_orientation":true,"boundaries":true,"axis_origin":"base"})),("Center + extent",serde_json::json!({"free_orientation":true,"boundaries":true,"axis_origin":"center"})),("End to end + width",serde_json::json!({"free_orientation":true,"boundaries":true,"axis_origin":"diameter"}))]}else{vec![]}}
     fn representation_icons(&self)->Vec<canvas_core::ChoiceIcon>{
@@ -264,6 +291,12 @@ impl<S:Shape> Construction for Provider<S>{
         let mut properties=vec![canvas_core::SnapProperty::angle()];
         if S::domain()==canvas_core::CurveDomain::UNIT{properties.push(canvas_core::SnapProperty::length());}
         let mut parameters=canvas_core::property_snap_parameters(properties,if S::closed(){"off"}else{"angle"});
+        if S::oriented(){
+            parameters.insert(0,canvas_core::Parameter::toggle("equal_sides","Equal sides",false)
+                .compact_caption("Equal sides","")
+                .quick("M 5 5 H 19 V 19 H 5 Z M 9 10 H 15 M 9 14 H 15")
+                .describe("Keep width and height equal while drawing or adjusting the draft."));
+        }
         if !S::closed(){
             use canvas_core::Parameter;
             let arrow=|key,label,icon|Parameter::toggle(key,label,false).quick(icon)
@@ -314,6 +347,9 @@ impl<S:Shape> Construction for Provider<S>{
                 _=>{}
             }
         }
+        // A projected diagonal cannot lock both original corners without
+        // allowing geometry refresh to break the equal-side constraint.
+        if equal_sides::<S>(s){return CaptureFlow::new(&[Capture::Endpoints]);}
         let flow=CaptureFlow::new(&[Capture::Endpoints])
             .bind(&[(0,"start"),(1,"end")]).crossing_point("phenix.geometry.guide.point");
         if let Some(point)=GeometryProvider::defining_point_type(self){flow.defining_points(point)}else{flow}
@@ -323,12 +359,16 @@ impl<S:Shape> Construction for Provider<S>{
         else{Some(S::HINT)}}
     fn scenario_points(&self,s:&Value)->Option<Vec<Point>>{let mut p=vec![Point::new(30.,35.),Point::new(110.,if S::closed()&&self.capture_flow(s).steps().len()==1{65.}else{35.})];if self.capture_flow(s).steps().len()>1{p.push(Point::new(65.,115.));}Some(p)}
     fn build(&self,p:&[Point],s:&Value)->Result<ObjectDraft>{if self.capture_flow(s).steps().len()==1{
-        let mut ends=Ends::new(p[0],p[1]);
+        let [a,b]=if equal_sides::<S>(s){
+            square_diagonal(p).ok_or("invalid square diagonal")?
+        }else{[p[0],p[1]]};
+        let mut ends=Ends::new(a,b);
         ends.arrowheads=Arrowheads::new(s["arrow_start"].as_bool().unwrap_or(false),s["arrow_end"].as_bool().unwrap_or(false));
         return Ok(ObjectDraft::local(serde_json::to_value(ends)?));
     }
         let axis=canvas_core::CapturedAxis::new(p[0],p[1],rectangle_axis_origin(s))?;
-        let h=axis.signed_extent(p[2]);
+        let signed_height=axis.signed_extent(p[2]);
+        let h=if equal_sides::<S>(s){axis.extent.copysign(signed_height)}else{signed_height};
         let ends=if axis.origin==canvas_core::AxisCaptureOrigin::Base{
             Ends::new(Point::new(0.,0.),Point::new(axis.extent,h))
         }else{
@@ -609,6 +649,45 @@ mod shared_capture_tests{
                     if (key=="view-top")== (start.y<end.y){assert_eq!(e.end.y,end.y);}else{assert_eq!(e.start.y,start.y);}
                     assert_eq!(e.start.y<e.end.y,start.y<end.y);
                 }
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn equal_sides_follow_diagonal_in_four_quadrants_and_keep_draft_square()->Result<()>{
+        let shape=Provider::<Rectangle>(PhantomData);
+        let settings=serde_json::json!({"equal_sides":true,"boundaries":true});
+        let a=Point::new(100.,100.);
+        for (x,y) in [(70.,22.),(-70.,22.),(70.,-22.),(-70.,-22.)]{
+            let points=[a,Point::new(a.x+x,a.y+y)];
+            let e=decode::<Rectangle>(1,&shape.build(&points,&settings)?.payload)?;
+            assert_eq!(e.start,a);
+            assert_eq!((e.end.x-a.x,e.end.y-a.y),(46_f64.copysign(x),46_f64.copysign(y)));
+            for key in ["left","right","top","bottom","top_left","top_right","bottom_left","bottom_right"]{
+                let next=shape.edit_draft(&points,key,Point::new(17.,8.),&settings)?;
+                let delta=next[1]-next[0];
+                assert!((delta.x.abs()-delta.y.abs()).abs()<1e-8);
+                assert_eq!((delta.x.signum(),delta.y.signum()),(x.signum(),y.signum()));
+            }
+        }
+        assert!(shape.build(&[a,a],&settings).is_err());
+        let points=[a,Point::new(170.,122.)];
+        assert_eq!(decode::<Rectangle>(1,&shape.build(&points,&Value::Null)?.payload)?.end,points[1]);
+        Ok(())
+    }
+    #[test]
+    fn equal_sides_work_in_all_oriented_capture_modes()->Result<()>{
+        let shape=Provider::<Rectangle>(PhantomData);
+        let a=Point::new(0.,0.);let b=Point::new(30.,40.);
+        for mode in ["base","center","diameter"]{
+            for side in [Point::new(-20.,10.),Point::new(20.,-10.)]{
+                let draft=shape.build(&[a,b,side],&serde_json::json!({
+                    "equal_sides":true,"free_orientation":true,"axis_origin":mode
+                }))?;
+                let e=decode::<Rectangle>(1,&draft.payload)?;
+                let delta=e.end-e.start;
+                assert!((delta.x.abs()-delta.y.abs()).abs()<1e-8);
+                assert_eq!(delta.x.abs(),if mode=="center"{100.}else{50.});
             }
         }
         Ok(())

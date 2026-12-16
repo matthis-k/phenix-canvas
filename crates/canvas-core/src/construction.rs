@@ -1239,6 +1239,9 @@ impl<S:Construction> Tool for ConstructionTool<S>{
     fn parameter_panel(&self,ctx:&ToolRead<'_>)->Result<Option<ParameterPanel>>{
         let (parameters,style)=self.panel_spec(ctx);
         let Some(mut panel)=ParameterPanel::new(parameters,&style)?else{return Ok(None);};
+        // A draw method may project its inputs rather than retaining
+        // their exact feature positions. Do not promise attachment there.
+        if !self.can_attach(&panel.values){panel.parameters.retain(|p|p.key!="lock_snaps");}
         let representations=self.0.representations();
         let icons=self.0.representation_icons();
         if !icons.is_empty()&&icons.len()==representations.len(){

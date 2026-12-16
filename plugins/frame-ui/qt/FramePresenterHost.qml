@@ -29,6 +29,21 @@ Item {
     readonly property var actions: presenters.reduce((all,p) =>
         all.concat((p.item.actions || []).map(action => Object.assign({},action,{slot:p.slot}))), [])
         .sort((a,b)=>(a.order??100)-(b.order??100))
+    readonly property Component notebookResources:presenters.find(p=>p.item.notebookResources)?.item.notebookResources ?? null
+    Connections {
+        target:host.services
+        ignoreUnknownSignals:true
+        function onFrontendPointTapped(tool,point){
+            for(const p of host.presenters)
+                if(typeof p.item.pointTapped==="function"&&p.item.pointTapped(tool,point))break
+        }
+    }
+    function insertionSections(slot) {
+        const choices=actions.filter(a=>a.slot===slot&&a.contextLabel).map(a=>({
+            label:a.contextLabel,frameAction:"create",slot:a.slot,action:a.id
+        }))
+        return clipboardSections().concat(choices.length ? [{menu:{title:qsTr("Insert here"),choices}}] : [])
+    }
     readonly property var indexTypes:presenters.reduce((all,p)=>all.concat(p.item.indexTypes||[]),[])
     readonly property bool dialogVisible: presenters.some(p => p.item.dialogVisible)
     readonly property bool hasContextActions: indexTypes.length>0 || actions.some(a=>a.contextLabel) || presenters.some(p => typeof p.item.contextSections === "function" || typeof p.item.clipboardChoices === "function" || typeof p.item.plainTextChoice === "function")
@@ -83,10 +98,12 @@ Item {
     }
     function releaseClipboardSnapshot() { ClipboardSnapshot.clearImage() }
     function clipboardSections() {
-        const snapshot = ClipboardSnapshot.read()
-        if (!snapshot.text && !snapshot.hasUrls && !snapshot.hasImage) return []
+        const choices=clipboardChoices(ClipboardSnapshot.read())
+        return choices.length ? [{menu:{title:qsTr("Clipboard"), choices}}] : []
+    }
+    function clipboardChoices(snapshot) {
         const choices = []
-        let plainText = snapshot.text || ""
+        let plainText = snapshot.fileText || snapshot.text || (snapshot.hasUrls&&/^https?:\/\//i.test(snapshot.url.toString()) ? snapshot.url.toString() : "")
         for (const p of presenters) {
             if (typeof p.item.clipboardChoices !== "function") continue
             const result = p.item.clipboardChoices(snapshot) || {}
@@ -101,7 +118,35 @@ Item {
                 if (row) choices.push(Object.assign({},row,{clipboardSlot:p.slot}))
             }
         }
-        return choices.length ? [{menu:{title:qsTr("Clipboard"), choices}}] : []
+        return choices
+    }
+    // Consumers choose a destination independently of the detected formats.
+    // Providers can declare saveable sources without making their commands
+    // serializable or introducing another detector.
+    function resourceChoices(snapshot) {
+        const detected=snapshot ?? ClipboardSnapshot.read()
+        const entries=clipboardChoices(detected).reduce((out,row)=>row.resource ? out.concat([row.resource]) : out,[])
+        for(const p of presenters)
+            if(typeof p.item.additionalResources==="function")
+                entries.push(...p.item.additionalResources(detected))
+        return entries
+    }
+    function resourceTextType(text) {
+        return resourceChoices({text,hasUrls:false,hasImage:false,fileMime:"",fileText:""})
+            .find(row=>row.kind==="text")
+    }
+    function resourceFormat(mime) {
+        for(const p of presenters) {
+            const format=(p.item.resourceFormats||[]).find(entry=>entry.mime===mime)
+            if(format)return {format,slot:p.slot}
+        }
+        return null
+    }
+    function invokeResourceText(mime,source,at) {
+        const owner=resourceFormat(mime)
+        if(!owner)return false
+        const input=owner.format.input(source)
+        return !!input&&invokeClipboard(owner.slot,input,at).ok
     }
     function invokeClipboard(slot,input,point) {
         const target = presenters.find(p => p.slot === slot)
@@ -146,6 +191,7 @@ Item {
         onItemRemoved: host.contributorRevision++
         delegate: Loader {
             id: contributor
+            anchors.fill: host
             required property var modelData
             Component.onCompleted: setSource(modelData.component, {services: host.services, chrome: host.chrome})
             onItemChanged: host.contributorRevision++

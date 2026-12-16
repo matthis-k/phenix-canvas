@@ -6,13 +6,16 @@ canvas-qt-mixed-notebook|-|--notebook-test
 canvas-qt-pdf-import|-|--pdf-import-test
 canvas-qt-construction-variants|-|--construction-variants-test
 canvas-qt-menus|-|--menus-test
+canvas-qt-resources|-|--resources-test
 canvas-qt-shape-accept|-|--shape-accept-test
 canvas-qt-pen-context|-|--pen-context-test
+canvas-qt-bezier-chain|-|--chain-review-test
 canvas-qt-appearance|-|--appearance-test
 canvas-qt-palette-drawing|-|--palette-drawing-test
 canvas-qt-sidebar|-|--sidebar-test
 canvas-qt-tablet-ux|-|--tablet-ux-test
 canvas-qt-page-swipe|-|--page-swipe-test
+canvas-qt-rotation-sweeps|-|--rotation-sweep-test
 canvas-qt-presenters|-|--presenters-test
 canvas-qt-shell|-|--shell-test
 canvas-qt-icons-hidpi|QT_SCALE_FACTOR=2|--icon-test

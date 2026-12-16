@@ -38,7 +38,8 @@ inline bool slowEnough(double velocity,bool latched,double acquire,double releas
 struct Tuning { double acquire, release, fullSpeed, acquireSpeed, releaseSpeed; };
 inline constexpr Tuning zoomTuning{.020,.035,.03,.25,.45};
 inline constexpr double degree=3.14159265358979323846/180.;
-inline constexpr Tuning rotationTuning{12.*degree,18.*degree,5.*degree,40.*degree,60.*degree};
+inline constexpr Tuning rotationTuning{4.5*degree,7.*degree,5.*degree,45.*degree,70.*degree};
+inline constexpr Tuning diagonalRotationTuning{2.*degree,3.5*degree,5.*degree,45.*degree,70.*degree};
 inline constexpr Tuning panTuning{6.,10.,10.,100.,180.};
 inline double smoothstep(double t){t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);}
 inline double tolerance(double maximum,double velocity,double full,double cutoff){
@@ -62,7 +63,9 @@ public:
             }
             m_blocked=m_target;m_target.reset();justReleased=true;
             m_residual=m_correction;m_travel=0.;
-            m_decay=std::max(std::abs(m_residual)*1.5,tuning.acquire*.25);
+            // Recover from the detent smoothly, but never let correction
+            // chase live input beyond one acquisition band.
+            m_decay=std::clamp(std::abs(m_residual)*1.5,tuning.acquire*.25,tuning.acquire);
         }
         if(m_blocked&&!justReleased){
             const double error=raw-*m_blocked;
@@ -90,6 +93,15 @@ private:
     std::optional<double> m_target,m_blocked,m_previous;
     double m_residual=0.,m_travel=0.,m_decay=0.,m_correction=0.;
 };
+// Keep the raw angle unwrapped so crossing ±180° or completing a
+// full turn is no different from crossing any other landmark.
+inline double rotationSnap(AdaptiveMagnet &magnet,double raw,bool enabled,double velocity){
+    constexpr double step=45.*degree;
+    const auto candidate=std::round(raw/step)*step;
+    const auto reference=magnet.target().value_or(candidate);
+    const bool cardinal=std::abs(std::remainder(reference,2.*step))<1.e-8;
+    return magnet.apply(raw,candidate,enabled,velocity,cardinal?rotationTuning:diagonalRotationTuning);
+}
 class Magnet{
 public:
     double apply(double raw,bool enabled,double velocity=0.){

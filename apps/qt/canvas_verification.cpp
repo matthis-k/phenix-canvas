@@ -1024,10 +1024,10 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         int turnTimestamp=1140;
         struct MagnetFrame {double angle,expected;bool latched;int dt;};
         for(const auto &[angle,expected,latched,dt]:{
-            MagnetFrame{33.,33.,false,25},MagnetFrame{82.,82.,false,25},MagnetFrame{83.,90.,true,100},
-            MagnetFrame{77.,90.,true,1200},MagnetFrame{70.,999.,false,1400},MagnetFrame{178.,178.,false,25},
+            MagnetFrame{33.,33.,false,25},MagnetFrame{86.,86.,false,25},MagnetFrame{87.,90.,true,100},
+            MagnetFrame{85.,90.,true,400},MagnetFrame{80.,999.,false,1000},MagnetFrame{178.,178.,false,25},
             MagnetFrame{179.,180.,true,100},MagnetFrame{-94.,-94.,false,25},MagnetFrame{-93.,-90.,true,100},
-            MagnetFrame{-6.,-6.,false,25},MagnetFrame{-5.,0.,true,100}}){
+            MagnetFrame{-6.,-6.,false,25},MagnetFrame{-4.,0.,true,250}}){
             const auto [a,b]=makeTouchPair(angle);
             handleTouch(QEvent::TouchUpdate,{a,b},{},turnTimestamp+=dt,Qt::NoModifier,pair(a,b,false));
             const auto wanted=expected*3.14159265358979323846/180.;
@@ -1126,7 +1126,16 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
             "native rotation preserves anchor and document");
         setRotationEnabled(false);const auto locked=m_view;
         ok &= check(handleNativeGesture(Qt::RotateNativeGesture,{50,50},30,{})&&m_view==locked,"rotation lock consumes twist without changing view");
-        ok &= check(resetViewRotation()&&viewRotation()==0.&&viewScale()==locked.value("scale").toDouble(),"reset preserves zoom");
+        const auto lockedAngle=viewRotation();
+        ok &= check(handleNativeGesture(Qt::PanNativeGesture,{50,50},0,{8,3})&&
+            viewRotation()==lockedAngle&&m_view.value("offset")!=locked.value("offset"),
+            "rotation lock permits pan without changing angle");
+        ok &= check(handleNativeGesture(Qt::ZoomNativeGesture,{50,50},0.1,{})&&
+            viewRotation()==lockedAngle&&viewScale()>locked.value("scale").toDouble(),
+            "rotation lock permits zoom without changing angle");
+        const auto lockedScale=viewScale();
+        ok &= check(resetViewRotation()&&viewRotation()==0.&&viewScale()==lockedScale&&!rotationEnabled(),
+            "explicit reset preserves zoom and leaves the rotation lock on");
         setRotationEnabled(true);
         setSnapViewRotation(true);
         const auto beforeSnap=m_view;
@@ -1136,18 +1145,18 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         constexpr double degrees=3.14159265358979323846/180.;
         ok &= check(std::abs(viewRotation()-30.*degrees)<1.e-8&&viewRotationGestureActive()&&!viewRotationSnapLatched(),
             "trackpad rotates freely between the magnets");
-        for(int i=0;i<6;i++)handleNativeGesture(Qt::RotateNativeGesture,{50,50},8.5,{},turnTime+=1000);
+        for(int i=0;i<6;i++)handleNativeGesture(Qt::RotateNativeGesture,{50,50},9.5,{},turnTime+=1000);
         const auto snappedAt=canvas_detail::viewTransform(beforeSnap).inverted().map(QPointF(50,50));
         ok &= check(std::abs(viewRotation()-90.*degrees)<1.e-8&&viewRotationSnapLatched()&&
             QLineF(canvas_detail::viewTransform(m_view).map(snappedAt),QPointF(50,50)).length()<1.e-6,
             "trackpad acquires the quadrant at the gesture anchor");
-        handleNativeGesture(Qt::RotateNativeGesture,{50,50},-4,{},turnTime+=200);
+        handleNativeGesture(Qt::RotateNativeGesture,{50,50},-2,{},turnTime+=200);
         ok &= check(std::abs(viewRotation()-90.*degrees)<1.e-8&&viewRotationSnapLatched(),
             "trackpad holds the snap until leaving the wider release range");
         handleNativeGesture(Qt::RotateNativeGesture,{50,50},-3,{},turnTime+=10);
-        ok &= check(!viewRotationSnapLatched()&&viewRotation()<90.*degrees&&viewRotation()>74.*degrees,
+        ok &= check(!viewRotationSnapLatched()&&viewRotation()<90.*degrees&&viewRotation()>82.*degrees,
             "trackpad releases smoothly toward the accumulated angle");
-        handleNativeGesture(Qt::RotateNativeGesture,{50,50},-24,{},turnTime+=10);
+        handleNativeGesture(Qt::RotateNativeGesture,{50,50},-32,{},turnTime+=10);
         ok &= check(std::abs(viewRotation()-50.*degrees)<1.e-8,"trackpad recovery finishes after movement");
         handleNativeGesture(Qt::EndNativeGesture,{50,50},0,{});
         ok &= check(!viewRotationGestureActive()&&resetViewRotation()&&viewRotation()==0.,"trackpad snap resets to upright");

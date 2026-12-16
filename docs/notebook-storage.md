@@ -172,3 +172,25 @@ page navigation and fits the saved extent to the drawable window. The
 rotation and world center stay the same even on a different aspect ratio.
 References are notebook-local unless a provider explicitly defines a broader
 identity contract; the notebook file path is not a permanent identity.
+
+## Resources
+
+Resources belong to the notebook rather than to a particular page or frame.
+**Notebook → Resources → +** opens a source chooser. File import checks
+the contents and chooses the most specific supported format; Clipboard
+shows the available interpretations instead. The chooser and Canvas paste
+share format detectors. Resources store bytes or an address, not editing
+commands, and can be added without changing any page.
+Adding a file stores its bytes, display
+name and MIME type; a standalone notebook copy contains them. Search filters
+names and types without loading the bytes. A saved web address is a separate
+resource and does not download or track the remote file. Playback of remote
+content still requires a connection.
+
+Choose **Resources** from the tool selector or long-press an empty canvas to
+choose what to place at that point. Selecting a source from the notebook
+instead closes the library and lets you tap where it should go. Insertion
+captures the document point (not the pixel position after the picker closes)
+and the active page/layer. Removing an entry does not remove placements. A
+source can be up to 64 MiB and the resource library up to 256 MiB. The existing
+placement-specific limits still apply (for example 32 MiB for a live PDF).

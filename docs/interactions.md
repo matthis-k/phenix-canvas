@@ -108,3 +108,11 @@ A rectangle's geometry owns its dimensions and derives its corners and edges. In
 **Erase target** defaults to **Whole shape**. Choose **Individual parts** to remove only touched edges of a rectangle without first opening the selection menu. Untouched edges retain shared corner identities; the rectangle constraint is released in the same undoable operation. Named corner followers are remapped as weak bindings: they still follow the point but cannot move or delete their source. A generated line endpoint is removed with its last owner, but an explicitly placed point or one used elsewhere stays. A composite with a dependency on an exact edge interior or area is protected from individual-part erasing rather than being erased whole.
 
 **Parallel** and **Perpendicular** are separate two-step choices under Line method. Pick a segment, ray, infinite line or straight edge, then tap the new through point. Drag instead on the placement step to choose the finite length or ray side. Unlike From curve, the new point is independent of the source location. With Stay attached, the source supplies direction only: rotating it rotates the result without moving the chosen point.
+
+When the canvas owns keyboard focus, the Paste shortcut uses the same
+contributed actions as a context hold, without unrelated menu rows. It
+inserts a single match at the cursor (or visible canvas center), or asks
+which interpretation to use. The normal system shortcut stays with text
+input controls when they own focus. Type detection inspects a bounded
+local file prefix, does not contact web hosts, and leaves actual validation
+to the selected importer.

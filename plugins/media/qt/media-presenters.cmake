@@ -7,11 +7,11 @@ find_package(Qt6 6.8 QUIET COMPONENTS Multimedia)
 set(PHENIX_MEDIA_QT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 list(APPEND PHENIX_ANDROID_PLUGIN_OVERLAYS "${PHENIX_MEDIA_QT_DIR}/android")
 set(PHENIX_MEDIA_SOURCES)
-foreach(_name canvas_live_views.cpp canvas_multimedia.cpp canvas_web_media.cpp canvas_youtube.cpp
+foreach(_name canvas_resources.cpp canvas_live_views.cpp canvas_multimedia.cpp canvas_web_media.cpp canvas_youtube.cpp
               canvas_youtube_preview.cpp youtube_android.cpp pdf_frame_runtime.cpp)
     list(APPEND PHENIX_MEDIA_SOURCES "${PHENIX_MEDIA_QT_DIR}/${_name}")
 endforeach()
-set(_media_qml PdfFrameView.qml MultimediaFrameView.qml MediaFramePresenter.qml)
+set(_media_qml PdfFrameView.qml MultimediaFrameView.qml MediaFramePresenter.qml ResourceLibrary.qml ResourceSourcePicker.qml)
 if(TARGET Qt6::WebEngineQuick AND NOT ANDROID)
     list(APPEND _media_qml YouTubeDesktopPlayer.qml)
     list(APPEND PHENIX_MEDIA_SOURCES "${PHENIX_MEDIA_QT_DIR}/media_desktop_init.cpp")
