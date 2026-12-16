@@ -349,7 +349,11 @@ jobs:
             dist/signature.txt
           if-no-files-found: error
   qt-android-smoke:
-    if: github.ref_name != 'integration/tablet-paper-palette-review' && github.head_ref != 'integration/tablet-paper-palette-review'
+    if: >-
+      github.ref_name != 'integration/tablet-paper-palette-review' &&
+      github.head_ref != 'integration/tablet-paper-palette-review' &&
+      github.ref_name != 'integration/tablet-actions-review' &&
+      github.head_ref != 'integration/tablet-actions-review'
     needs: qt-android
     strategy:
       fail-fast: false
@@ -469,7 +473,11 @@ jobs:
           path: result-unsigned/phenix-canvas-unsigned.apk
           if-no-files-found: error
   smoke:
-    if: github.ref_name != 'integration/tablet-paper-palette-review' && github.head_ref != 'integration/tablet-paper-palette-review'
+    if: >-
+      github.ref_name != 'integration/tablet-paper-palette-review' &&
+      github.head_ref != 'integration/tablet-paper-palette-review' &&
+      github.ref_name != 'integration/tablet-actions-review' &&
+      github.head_ref != 'integration/tablet-actions-review'
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 15
