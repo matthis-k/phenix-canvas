@@ -15,7 +15,7 @@
     nixpkgs.follows = "phenix-pins/nixpkgs";
     rust-overlay.follows = "phenix-pins/rust-overlay";
     phenix-qt-lib = {
-      url = "github:matthis-k/phenix-qt-lib/517e22ac8093aa0acef253a4cc5f0f6c23a4643c";
+      url = "github:matthis-k/phenix-qt-lib/0d24dc2cf47edc8179e291d86f51efdf5e2f5920";
       inputs = {
         flake-parts.follows = "flake-parts";
         nixpkgs.follows = "nixpkgs";
@@ -93,6 +93,7 @@
         pkgs.dbus
         pkgs.stdenv.cc.cc.lib
       ];
+      qtHostRuntimeLibPath = pkgs.lib.makeLibraryPath qtHostRuntimeLibs;
       qtAndroidEnv = {
         ANDROID_HOME = qtSdk;
         ANDROID_SDK_ROOT = qtSdk;
@@ -101,7 +102,6 @@
         ANDROID_COMPILE_SDK = qtCompileSdk;
         ANDROID_MIN_SDK = "26";
         JAVA_HOME = "${pkgs.jdk17}";
-        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath qtHostRuntimeLibs;
       };
       # Phenix.Ui is shared source, not a copied component or a desktop runtime
       # dependency. The pinned input supplies the QML API for desktop and Android.
@@ -334,6 +334,11 @@
             PHENIX_CARGO_VENDOR = cargoDeps;
             PHENIX_UI_QML_DIR = phenixUiQmlDir;
             CARGO_NET_OFFLINE = "true";
+            shellHook = ''
+              if [ -e /etc/NIXOS ]; then
+                export LD_LIBRARY_PATH="${qtHostRuntimeLibPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              fi
+            '';
           }
         );
         qt = pkgs.mkShell {
