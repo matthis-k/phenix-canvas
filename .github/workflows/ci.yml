@@ -10,6 +10,10 @@ permissions:
 concurrency:
   group: canvas-ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # The private review branch builds and smokes APKs without publishing them.
+  CANVAS_PRIVATE_TABLET_BUILD: ${{ github.ref_name == 'integration/tablet-paper-palette-review' || github.head_ref == 'integration/tablet-paper-palette-review' || github.ref_name == 'integration/tablet-actions-review' || github.head_ref == 'integration/tablet-actions-review' }}
+
 jobs:
   runner-check:
     runs-on: ubuntu-latest
@@ -44,6 +48,15 @@ jobs:
           name: plugin-scenario-matrix
           path: scenario-results/
           if-no-files-found: warn
+  dependency-advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned RustSec auditor
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit the shipped lockfile
+        run: cargo audit --file Cargo.lock
   performance:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -93,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      - run: nix build .#qt --print-build-logs
+      - run: nix build .#qt-verification --print-build-logs
       - name: Test installed Qt app
         run: nix develop .#qt --command bash nix/test-qt.sh result/bin/phenix-canvas qt-results
       - name: Compare prior Qt performance reference
@@ -112,6 +125,23 @@ jobs:
           path: qt-results/
           retention-days: 90
           if-no-files-found: warn
+  qt-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Install and exercise the shipping Linux package
+        run: |
+          nix build .#qt --out-link result-product --print-build-logs
+          mkdir -p qt-package
+          nix path-info -r --json ./result-product > qt-package/closure.json
+          python3 nix/verify-qt-package.py ./result-product/bin/phenix-canvas qt-package/runtime.json "$GITHUB_SHA" --closure qt-package/closure.json
+          nix develop .#qt --command cargo tree --locked -p canvas-app --target x86_64-unknown-linux-gnu -e normal,build > qt-package/rust-dependencies.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qt-linux-package-inventory
+          path: qt-package/
+          if-no-files-found: error
   contact-render:
     # This job runs the actual Qt shader scene graph using Mesa llvmpipe
     # on a hosted runner. The timing is a CPU-backed RHI reference, not
@@ -131,7 +161,7 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: qtpdf qtshadertools
+          modules: qtpdf qtshadertools qtmultimedia qtwebchannel qtpositioning qtwebengine
           cache: true
       - name: Build Qt contact scene
         run: |
@@ -207,7 +237,7 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: qtpdf qtshadertools
+          modules: qtpdf qtshadertools qtmultimedia qtwebchannel qtpositioning qtwebengine
           cache: true
       - name: Build Qt contact scene
         run: |
@@ -235,7 +265,9 @@ jobs:
             qt: android_x86_64
             artifact: phenix-canvas-qt-emulator-apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      QT_ANDROID_VERSION: '6.10.3'
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
@@ -246,27 +278,27 @@ jobs:
           path: |
             ${{ runner.temp }}/phenix-gradle/caches
             ${{ runner.temp }}/phenix-gradle/wrapper/dists
-          key: gradle-qt-6.8.3-nix-v1-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('flake.lock', 'apps/qt/CMakeLists.txt', 'apps/qt/android/**', 'nix/build-qt-android.sh') }}
+          key: gradle-qt-${{ env.QT_ANDROID_VERSION }}-nix-v2-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('flake.lock', 'apps/qt/CMakeLists.txt', 'apps/qt/android/**', 'nix/build-qt-android.sh') }}
           restore-keys: |
-            gradle-qt-6.8.3-nix-v1-${{ runner.os }}-${{ matrix.abi }}-
-            gradle-qt-6.8.3-nix-v1-${{ runner.os }}-
+            gradle-qt-${{ env.QT_ANDROID_VERSION }}-nix-v2-${{ runner.os }}-${{ matrix.abi }}-
+            gradle-qt-${{ env.QT_ANDROID_VERSION }}-nix-v2-${{ runner.os }}-
       - uses: jurplel/install-qt-action@v4
         id: qt-host
         with:
-          version: '6.8.3'
+          version: ${{ env.QT_ANDROID_VERSION }}
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: qtpdf qtshadertools
+          modules: qtpdf qtshadertools qtmultimedia
           cache: true
           set-env: false
       - uses: jurplel/install-qt-action@v4
         id: qt-target
         with:
-          version: '6.8.3'
+          version: ${{ env.QT_ANDROID_VERSION }}
           target: android
           arch: ${{ matrix.qt }}
-          modules: qtshadertools
+          modules: qtshadertools qtimageformats qtmultimedia
           cache: true
           set-env: false
       - name: Build Qt Android preview APK with pinned Nix toolchain
@@ -276,15 +308,60 @@ jobs:
           PHENIX_GRADLE_HOME: ${{ runner.temp }}/phenix-gradle
           PHENIX_GRADLE_OFFLINE: ${{ steps.gradle-cache.outputs.cache-hit == 'true' && '1' || '0' }}
         run: nix develop .#qt-android --command bash nix/build-qt-android.sh "${{ matrix.abi }}"
+      - name: Enable KVM for local Qt emulator smoke
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true' && matrix.abi == 'x86_64'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          /usr/bin/python3 -c 'import PIL' || sudo apt-get install -y python3-pil
+      - name: Smoke test local Qt APK without uploading it
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true' && matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: CANVAS_ANDROID_EXPECT_PAGE_SIZE=4096 bash nix/smoke-qt-android.sh dist/phenix-canvas-qt-preview.apk
+      - name: Smoke test 16 KiB private APK without uploading it
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true' && matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis_ps16k
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: CANVAS_ANDROID_EXPECT_PAGE_SIZE=16384 bash nix/smoke-qt-android.sh dist/phenix-canvas-qt-preview.apk
       - uses: actions/upload-artifact@v4
+        if: env.CANVAS_PRIVATE_TABLET_BUILD != 'true'
         with:
           name: ${{ matrix.artifact }}
           path: |
             dist/phenix-canvas-qt-preview.apk
             dist/build-reference.txt
+            dist/package.json
+            dist/rust-dependencies.txt
+            dist/signature.txt
           if-no-files-found: error
   qt-android-smoke:
+    if: >-
+      github.ref_name != 'integration/tablet-paper-palette-review' &&
+      github.head_ref != 'integration/tablet-paper-palette-review' &&
+      github.ref_name != 'integration/tablet-actions-review' &&
+      github.head_ref != 'integration/tablet-actions-review'
     needs: qt-android
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: default
+            page_size: 4096
+          - target: google_apis_ps16k
+            page_size: 16384
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -304,14 +381,17 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          target: default
+          target: ${{ matrix.target }}
+          # Google Play services on the 16 KiB image can exhaust the default
+          # 2560 MiB during boot. Exercise process death in the picker explicitly.
+          ram-size: 4096M
           emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: bash nix/smoke-qt-android.sh smoke-qt/phenix-canvas-qt-preview.apk
+          script: CANVAS_ANDROID_EXPECT_PAGE_SIZE=${{ matrix.page_size }} bash nix/smoke-qt-android.sh smoke-qt/phenix-canvas-qt-preview.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: qt-android-screenshot
+          name: qt-android-screenshot-${{ matrix.page_size }}
           path: qt-android-*.png
           if-no-files-found: ignore
   android:
@@ -357,7 +437,28 @@ jobs:
             cp result/phenix-canvas.apk dist/phenix-canvas.apk
             printf '%s\n' development > dist/signing.txt
           fi
+      - name: Enable KVM for local emulator smoke
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Smoke test local APK without uploading it
+        if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        # The build removed the system SDK to reclaim disk. Install the
+        # temporary emulator SDK under the runner's writable directory.
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/canvas-private-emulator-sdk
+          ANDROID_SDK_ROOT: ${{ runner.temp }}/canvas-private-emulator-sdk
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: bash nix/smoke-android.sh dist/phenix-canvas.apk
       - uses: actions/upload-artifact@v4
+        if: env.CANVAS_PRIVATE_TABLET_BUILD != 'true'
         with:
           name: phenix-canvas-apk
           path: |
@@ -365,11 +466,17 @@ jobs:
             dist/signing.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: env.CANVAS_PRIVATE_TABLET_BUILD != 'true'
         with:
           name: phenix-canvas-unsigned-apk
           path: result-unsigned/phenix-canvas-unsigned.apk
           if-no-files-found: error
   smoke:
+    if: >-
+      github.ref_name != 'integration/tablet-paper-palette-review' &&
+      github.head_ref != 'integration/tablet-paper-palette-review' &&
+      github.ref_name != 'integration/tablet-actions-review' &&
+      github.head_ref != 'integration/tablet-actions-review'
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 15

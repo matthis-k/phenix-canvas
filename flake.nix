@@ -60,13 +60,14 @@
         ANDROID_MIN_SDK = "26";
         JAVA_HOME = "${pkgs.jdk17}";
       };
-      # Qt 6.8's official Android kit uses NDK r27c. Keep this explicit
-      # until the older non-Qt APK is removed; do not silently substitute
-      # a different NDK for prebuilt Qt libraries.
+      # Qt 6.10 Android kits use NDK r27c and SDK build tools 36.
+      # Keep the host/target kit and SDK pins consistent with CI.
       qtNdkVersion = "27.2.12479018";
+      qtCompileSdk = "36";
+      qtBuildTools = "36.0.0";
       qtAndroid = pkgs.androidenv.composeAndroidPackages {
-        platformVersions = [ compileSdk ];
-        buildToolsVersions = [ buildTools ];
+        platformVersions = [ compileSdk qtCompileSdk ];
+        buildToolsVersions = [ qtBuildTools ];
         includeNDK = true;
         ndkVersions = [ qtNdkVersion ];
         includeEmulator = false;
@@ -77,6 +78,8 @@
         ANDROID_HOME = qtSdk;
         ANDROID_SDK_ROOT = qtSdk;
         ANDROID_NDK_HOME = "${qtSdk}/ndk/${qtNdkVersion}";
+        ANDROID_BUILD_TOOLS_VERSION = qtBuildTools;
+        ANDROID_COMPILE_SDK = qtCompileSdk;
       };
       # Phenix.Ui is shared source, not a copied component or a desktop runtime
       # dependency. The pinned input supplies the QML API for desktop and Android.
@@ -107,26 +110,28 @@
           cp apk-output/phenix-canvas-unsigned.apk "$out/"
         '';
       });
-      qtApp = pkgs.stdenv.mkDerivation {
-        pname = "phenix-canvas-qt";
+      makeQtApp = verification: pkgs.stdenv.mkDerivation {
+        pname = if verification then "phenix-canvas-qt-verification" else "phenix-canvas-qt";
         version = "0.1.0";
         inherit src cargoDeps;
         nativeBuildInputs = [ rust pkgs.cmake pkgs.ninja pkgs.pkg-config
           pkgs.rustPlatform.cargoSetupHook pkgs.qt6.wrapQtAppsHook pkgs.qt6.qtshadertools ];
-        buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtdeclarative pkgs.qt6.qtsvg pkgs.qt6.qtwebengine pkgs.qt6.qtshadertools ];
+        buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtdeclarative pkgs.qt6.qtsvg pkgs.qt6.qtimageformats pkgs.qt6.qtmultimedia pkgs.qt6.qtwebchannel pkgs.qt6.qtpositioning pkgs.qt6.qtwebengine pkgs.qt6.qtshadertools ];
         cmakeDir = "../apps/qt";
-        cmakeFlags = [ "-DCANVAS_BUILD_REVISION=${self.rev or self.dirtyRev or "local"}" "-DPHENIX_UI_QML_DIR=${phenixUiQmlDir}" ];
+        cmakeFlags = [ (if verification then "-DCANVAS_BUILD_VERIFICATION=ON" else "-DCANVAS_BUILD_VERIFICATION=OFF") "-DCANVAS_BUILD_REVISION=${self.rev or self.dirtyRev or "local"}" "-DPHENIX_UI_QML_DIR=${phenixUiQmlDir}" ];
         CARGO_NET_OFFLINE = "true";
         # Exercise the installed wrapper in a separate flake check. Do not
         # prevent installation of a diagnostic build when a scenario fails.
         doCheck = false;
         meta.mainProgram = "phenix-canvas";
       };
+      qtApp = makeQtApp false;
+      qtVerification = makeQtApp true;
       qtChecks = pkgs.runCommand "phenix-canvas-qt-checks" {
         nativeBuildInputs = [ pkgs.bash pkgs.coreutils ];
       } ''
         export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
-        bash ${./nix/test-qt.sh} "${qtApp}/bin/phenix-canvas" "$out"
+        bash ${./nix/test-qt.sh} "${qtVerification}/bin/phenix-canvas" "$out" ${./apps/qt/executable-checks.tsv}
       '';
       # Production signing must happen outside the Nix store with a private key.
       apk = pkgs.runCommand "phenix-canvas-android-debug-0.1.0" {
@@ -203,10 +208,20 @@
         '';
       };
     in {
-      packages.${system} = { inherit apk; apk-unsigned = apkUnsigned; qt = qtApp; default = apk; };
-      apps.${system}.sign = {
-        type = "app";
-        program = "${signLocal}/bin/phenix-canvas-sign";
+      packages.${system} = { inherit apk; apk-unsigned = apkUnsigned; qt = qtApp; qt-verification = qtVerification; default = qtApp; };
+      apps.${system} = {
+        default = {
+          type = "app";
+          program = "${qtApp}/bin/phenix-canvas";
+        };
+        qt = {
+          type = "app";
+          program = "${qtApp}/bin/phenix-canvas";
+        };
+        sign = {
+          type = "app";
+          program = "${signLocal}/bin/phenix-canvas-sign";
+        };
       };
       checks.${system} = {
         inherit tests scenarios apk;
@@ -229,7 +244,7 @@
         # No host compiler is injected: qt-cmake selects the NDK compiler.
         # The official Qt host/target kits are provided as explicit inputs.
         qt-android = pkgs.mkShellNoCC (qtAndroidEnv // {
-          packages = tools ++ [ pkgs.cmake pkgs.ninja pkgs.pkg-config pkgs.git ];
+          packages = tools ++ [ pkgs.cmake pkgs.ninja pkgs.pkg-config pkgs.git pkgs.python3 ];
           PHENIX_CARGO_VENDOR = cargoDeps;
           PHENIX_UI_QML_DIR = phenixUiQmlDir;
           CARGO_NET_OFFLINE = "true";
