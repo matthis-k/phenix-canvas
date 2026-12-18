@@ -4,7 +4,7 @@ set -x
 apk="${1:?APK path required}"
 python3 nix/android-package-manifest.py verify "$apk" "$(dirname "$apk")/package.json" \
     "${GITHUB_SHA:-$(git rev-parse HEAD)}" x86_64
-pkg=dev.phenix.canvas.qtpreview
+pkg=dev.phenix.canvas
 if [[ -n "${CANVAS_ANDROID_EXPECT_PAGE_SIZE:-}" ]]; then
     actual_page_size="$(adb shell getconf PAGE_SIZE | tr -d '\r')"
     if [[ "$actual_page_size" != "$CANVAS_ANDROID_EXPECT_PAGE_SIZE" ]]; then

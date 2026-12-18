@@ -39,25 +39,32 @@ checks the kernel page size before launch. Each preview artifact includes the si
 APK hash, signer details, native-library hashes and the resolved Rust dependency
 tree. The Linux package check cold-launches the installed application twice and
 checks its mapped native files against the Nix runtime closure.
-The standalone Android experiment below
-uses a different toolchain.
 
-## Android APK experiment
+## Desktop and Android application
 
-On an x86_64 Linux Nix host:
+The desktop and Android builds share the same Qt Quick application in
+`apps/qt` and the same Rust composition. On Linux:
 
-    nix build .#apk
-    adb install result/phenix-canvas.apk
+    nix run .
 
-The APK targets arm64-v8a and x86_64, Android 8.0/API 26 or newer. SDK 35, NDK r28c, Rust 1.89.0. Nix fetches SDK, NDK and Cargo dependencies; APK compilation itself is offline and does not require Gradle.
+launches the desktop application (`nix build .#qt` builds the packaged
+application). The default package and app are the desktop application.
 
-    nix flake check
-    nix build .#apk-unsigned
-    nix develop
+Android uses the same application implementation and visual components; there
+is no separate legacy Java shell or APK path. Keep an explicit Android build
+output by supplying matching Qt host and Android kits:
 
-The development signing key is generated inside the derivation; rebuilding on another builder can produce a different key. Sign unsigned builds outside Nix with a persistent private development key to preserve install identity. Uninstalling deletes the private notebook.
+    QT_HOST_PATH=/path/to/qt/6.10.3/gcc_64 \
+    QT_ANDROID_PATH=/path/to/qt/6.10.3/android_arm64_v8a \
+    nix run .#apk -- arm64-v8a
 
-The Android shell forwards gestures to Rust tools and renders their paths. Full-screen canvas, movable collapsible dock and composable workspace presets, pen with local smoothing, guide pen, circles, cubic Béziers with endpoint snapping, pan/zoom (choose tool, drag), select/move, undo/redo and one private SQLite notebook are the first experiments.
+The APK targets Android 8.0/API 26 or newer. Build inputs use the Nix Android
+SDK, NDK r27c, build tools 36.0.0, Rust 1.89.0 and the runtime-pinned Cargo
+closure. `nix run .#apk -- x86_64` builds the emulator ABI. `nix run .#sign --
+dist/phenix-canvas.apk` signs an APK with a local development key; the
+generated key is not a release credential and development builds may require
+uninstalling an older signature. Export notebooks before changing signing
+identity.
 
 ## Architecture
 
@@ -67,15 +74,14 @@ The Android shell forwards gestures to Rust tools and renders their paths. Full-
 - crates/canvas-standard: default plugin composition using the same catalog as external extensions.
 - apps/demo: headless composition root and cross-plugin tests.
 - crates/canvas-app: shared application composition root and C ABI.
-- apps/android: native Android shell and JNI platform adapter.
-- apps/qt: Qt Quick cross-platform frontend (migration in progress). See [Qt migration](apps/qt/README.md).
-- flake.nix and nix/build-apk.sh: build and packaging.
+- apps/qt: the shared desktop and Android Qt Quick application. See [Qt application](apps/qt/README.md).
+- flake.nix and nix/build-qt-android.sh: desktop packaging and the explicit Qt Android APK build.
 
 Core contains no standard tool or semantic object implementations. Built-in and external contributions use the same contracts. Workspaces are configuration data. The standard composition uses the standalone phenix-plugin crate from the phenix-plugins repository. Canvas Contributions is a resolved typed view retaining exact plugin revision leases, not a competing plugin manager. No FBP or agent dependencies. Semantic payloads must remain intact even when a provider is absent.
 
 ## Next experiments
 
-1. Verify host tests and APK build in CI.
+1. Verify host tests and the explicit Qt Android APK build in CI.
 2. Exercise runtime recomposition using Phenix plugin lifecycle; currently editors pin their resolved composition.
 3. Compare Vello and Skia against the Android platform renderer.
 4. Improve generic selection accuracy, curve projection and snapping; add exact intersections and editable control points.
@@ -85,7 +91,7 @@ Core contains no standard tool or semantic object implementations. Built-in and 
 
 The current renderer is a path experiment, not a production GPU backend. Preview serialization and autosaving on the UI thread need profiling. No dynamic plugin loading yet; the document format is experimental. Device testing is pending.
 
-MVP pass: ink eraser, translucent highlighter, selection delete, two-finger navigation, optional finger drawing, multiple local notebooks and native container import/export. PDF/image import embeds original bytes and raster previews in the SQLite file, with pages on background layers and editable ink above. Layer controls are provided by the layers plugin. PDF export prints imported page regions with annotations, or the viewport if there are no pages. Original PDF bytes survive in the notebook; exported PDF backgrounds are rasterized and not text-selectable. The CI smoke workflow installs the APK in an Android emulator, performs a real pen gesture and reopens the saved notebook. Development builds are debuggable for that check. Development signing identity is not stable across builds; CI also publishes an unsigned artifact for persistent local signing.
+MVP pass: ink eraser, translucent highlighter, selection delete, two-finger navigation, optional finger drawing, multiple local notebooks and native container import/export. PDF/image import embeds original bytes and raster previews in the SQLite file, with pages on background layers and editable ink above. Layer controls are provided by the layers plugin. PDF export prints imported page regions with annotations, or the viewport if there are no pages. Original PDF bytes survive in the notebook; exported PDF backgrounds are rasterized and not text-selectable. The CI Qt Android smoke workflow installs the shared application APK in an Android emulator, performs a real pen gesture and reopens the saved notebook. Development builds are debuggable for that check. Development signing identity is not stable across builds.
 
 MIT licensed.
 
@@ -94,12 +100,12 @@ Tap the already-active Pen tool for width, color and smoothing. Technical worksp
 ### Install development updates without changing signing identity
 
 ```sh
-nix run .#sign -- --install
-# Or generate a signed APK for manual installation:
-nix run .#sign -- ./phenix-canvas.apk
+nix run .#sign -- --install dist/phenix-canvas.apk
+# Or sign an APK for manual installation:
+nix run .#sign -- dist/phenix-canvas.apk dist/phenix-canvas-local.apk
 ```
 
-The first invocation creates a local development key under `$XDG_DATA_HOME/phenix-canvas/signing` (default: `~/.local/share/phenix-canvas/signing`). Keep that key to update the same app with `adb install -r`. It is never copied into the Nix store. The key uses the conventional development password and is not appropriate for release distribution. If you previously installed a CI-signed APK, export your notebooks before switching signing identities; Android may require uninstalling the earlier APK. The CI artifacts remain suitable for fresh installations or manual signing of the unsigned artifact.
+The first invocation creates a local development key under `$XDG_DATA_HOME/phenix-canvas/signing` (default: `~/.local/share/phenix-canvas/signing`). Keep that key to update the same app with `adb install -r`. It is never copied into the Nix store. The key uses the conventional development password and is not appropriate for release distribution. If you previously installed a release-signed APK, export your notebooks before switching signing identities; Android may require uninstalling the earlier APK.
 
 MVP resource bounds: 64 undo snapshots, 128 MiB per asset and 256 MiB total embedded assets; PDF backgrounds start locked. Live previews are coalesced to the display frame; committed strokes still retain all accepted input samples. Incremental transactions and GPU profiling are later work.
 

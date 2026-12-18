@@ -1,8 +1,9 @@
 # Qt frontend migration
 
-The Qt Quick shell consumes the same application ABI as the existing Android
-shell. It does not implement tools or semantic object types. The first stage
-retains both frontends and keeps the Java APK build path intact.
+The Qt Quick application is the single desktop and Android frontend. It
+consumes the shared Rust application ABI and does not implement tools or
+semantic object types; both platforms use the same QML implementation and
+shared `Phenix.Ui` visual components.
 Qt Quick Controls use the Material style on desktop and Android, following the
 system light/dark appearance. The document canvas retains its own paper color.
 
@@ -46,8 +47,9 @@ With Qt 6.8+, CMake, a Rust toolchain, and the repository dependencies available
     ctest --test-dir build/qt --output-on-failure
     ./build/qt/phenix-canvas
 
-On the existing x86_64 Linux Nix setup, use `nix build .#qt` or
-`nix run .#qt`. For verification commands use `nix build .#qt-verification`. The Qt smoke test loads the QML shell, creates a temporary
+On the existing x86_64 Linux Nix setup, `nix run .` launches the desktop
+application and `nix build .#qt` builds the package. For verification commands
+use `nix build .#qt-verification`. The Qt smoke test loads the QML shell, creates a temporary
 document, previews and commits a pressure stroke, undoes/redoes, and reopens it.
 The test also paints the committed ink and a synthetic primitive scene into
 images, checking fill winding, transforms, opacity, point batches and ribbons.
@@ -57,20 +59,22 @@ pixel-identical Android output or device performance.
 
 ## Android
 
-The Qt Android preview job installs Qt 6.8.3 and its supported NDK r27c,
-builds an arm64 APK and x86_64 emulator APK as separate CI artifacts.
-The emulator smoke job launches the Qt app, checks that it persists a valid
-notebook and captures a screenshot. It uses the
-package ID `dev.phenix.canvas.qtpreview` so it does not overwrite the current
-Android installation or access its private notebooks. The build is experimental;
-the existing Nix APK pipeline and signing remain unchanged.
+The Qt Android job installs Qt 6.10.3 with the pinned Nix Android SDK, NDK r27c,
+JDK and Rust toolchain, then builds arm64-v8a and x86_64 APKs from this same
+`apps/qt` implementation. The emulator smoke job launches the application,
+checks that it persists a valid notebook and captures a screenshot. The APK
+uses package ID `dev.phenix.canvas`; the private review override can still use
+a separate package ID for side-by-side installation.
 
-To build locally with an Android Qt kit, use its `qt-cmake` with
-`ANDROID_SDK_ROOT`, `ANDROID_NDK_ROOT`, `ANDROID_ABI=arm64-v8a`,
-`ANDROID_PLATFORM=android-26` and then build the CMake target `apk`.
-The Rust target must be installed. Before replacement, integrate Qt Android
-packaging into the reproducible Nix pipeline, check signing compatibility and
-verify notebook import/export. Distribution requires Qt license compliance.
+To build locally with matching Qt host and Android kits, use
+`nix develop .#qt-android --command bash nix/build-qt-android.sh arm64-v8a`
+(with `QT_HOST_PATH` and `QT_ANDROID_PATH` set), or the explicit flake output:
+
+    nix run .#apk -- arm64-v8a
+
+The script stages the signed APK only after every bundled native library passes
+the 16 KiB ELF check and `zipalign` verifies the package. Distribution requires
+Qt license compliance and a persistent release signing key.
 
 ## Everyday notebook workflows
 
@@ -102,7 +106,7 @@ raster output, not editable notebook interchange. See
 - Verify Android file-provider selection, import, export/Share, system appearance,
   sidebar controls and page gestures with large fonts and TalkBack.
 - Verify safe in-place updates with one retained private review signing key
-  and a notebook migration/recovery check before removing the Java frontend.
+  and a notebook migration/recovery check before replacing older installations.
 - Keep new tools in the ordinary plugin composition rather than QML branches.
 
 ## Rust bridge direction
@@ -133,8 +137,8 @@ Ctrl/Meta toggles and Alt subtracts by click or drag. Tool scopes keep these
 modifiers free for other tools. Clipboard commands currently use the document
 editor clipboard, not the operating-system clipboard. Pen barrel and
 inverted pen bindings override keyboard holds. Touch remains navigation by
-default with opt-in finger drawing. The old Java frontend still uses its
-existing router until removal; the Qt app uses the new common Rust router.
+default with opt-in finger drawing. The Qt app uses the new common Rust router
+for desktop and Android.
 
 ### Input scenarios
 

@@ -58,7 +58,7 @@ Settings density is independent of dock placement and remembered per stable tool
 
 Full settings are content-sized from the contributed descriptor, not stretched across the canvas. The preferred width accounts for labels, choices, numeric controls, and row panels. It is capped at 340 logical pixels and on wide screens at roughly 28% of the viewport (with a 240-pixel usability floor for that viewport cap); smaller windows cap it to available width. Scroll vertically rather than horizontally. Automated shell scenarios assert the resolved dimensions and capture wide desktop, landscape and portrait tablets, and independent tool states using the actual renderer.
 
-The UI verification targets desktop and tablet only. Android uses a 1920×1200 landscape framebuffer at 240 dpi (1280×800 logical pixels), with actual accessibility-driven compact/full settings captures and a framebuffer size assertion. The desktop shell also covers portrait tablet dimensions. No separate phone UI preview is required. The legacy Java smoke job remains a compatibility check, not a target for new UI design.
+The UI verification targets desktop and tablet only. Android uses a 1920×1200 landscape framebuffer at 240 dpi (1280×800 logical pixels), with actual accessibility-driven compact/full settings captures and a framebuffer size assertion. The desktop shell also covers portrait tablet dimensions. No separate phone UI preview is required.
 
 ### Material design baseline
 

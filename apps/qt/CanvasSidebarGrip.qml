@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Phenix.Ui 1.0 as Ui
 import "SidebarLayout.js" as SidebarLayout
 
 // Navigation taps do not own resize gestures. The dedicated grip owns
@@ -149,40 +150,17 @@ MouseArea {
             grip.advance(lastPosition.x,lastPosition.y)
         }
     }
-    Rectangle {
-        objectName:grip.objectName+"Marker"
+    Ui.EdgeDragHandle {
+        objectName:grip.objectName+"Indicator"
         visible:grip.cue!=="none"
-        anchors.verticalCenter:parent.verticalCenter
-        x:(grip.width-width)/2+grip.markerOffset
-        width:12;height:36;radius:width/2;color:grip.adaptive.uiFocus
-        Canvas {
-            id:directionArt
-            objectName:"sidebarStepArrow"
-            anchors.centerIn:parent;width:8;height:12
-            onPaint:{
-                const p=getContext("2d");p.reset()
-                const pill=parent
-                const c=pill.color
-                const l=.2126*c.r+.7152*c.g+.0722*c.b
-                p.fillStyle=l>.55?"#111827":"#ffffff"
-                p.beginPath()
-                if(grip.cue==="both"){
-                    p.moveTo(0,6);p.lineTo(4,2);p.lineTo(8,6);p.lineTo(4,10)
-                }else{
-                    const right=grip.cue==="right"
-                    const x=v=>right?v:8-v
-                    for(const [i,point] of [[1,1],[7,6],[1,11],[1,8],[4,6],[1,4]].entries()){
-                        if(i===0)p.moveTo(x(point[0]),point[1]);else p.lineTo(x(point[0]),point[1])
-                    }
-                }
-                p.closePath();p.fill()
-            }
-            Connections {
-                target:grip
-                function onCueChanged(){directionArt.requestPaint()}
-                function onTintChanged(){directionArt.requestPaint()}
-            }
-
-        }
+        anchors.fill:parent
+        cue:grip.cue
+        visualObjectName:grip.objectName+"Marker"
+        indicatorObjectName:"sidebarStepArrow"
+        surfaceColor:grip.tint
+        markerWidth:12
+        markerHeight:36
+        markerRadius:6
+        markerOffset:grip.markerOffset
     }
 }

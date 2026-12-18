@@ -97,7 +97,6 @@ unfinished gestures and snapping state reset on a page switch. Recently visited
 pages retain their own undo and redo history within the session's cache limits.
 Restarting opens the saved artwork on the last active page with fresh history.
 See [Share and export](share-export.md).
-The legacy Android frontend does not implement this Qt page workflow.
 
 ### Finding a notebook
 

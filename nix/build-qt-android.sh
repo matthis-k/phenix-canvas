@@ -19,7 +19,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 build_dir="${PHENIX_QT_ANDROID_BUILD_DIR:-build/qt-android-$abi}"
 dist_dir="${PHENIX_QT_ANDROID_DIST_DIR:-dist}"
-revision="${GITHUB_SHA:-$(git rev-parse HEAD)}"
+revision="${PHENIX_CANVAS_REVISION:-${GITHUB_SHA:-$(git rev-parse HEAD)}}"
 version_code="${PHENIX_ANDROID_VERSION_CODE:-${GITHUB_RUN_NUMBER:-1}}"
 [[ "$version_code" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid Android versionCode" >&2; exit 2; }
 # Use the exact Nix Cargo closure, including git dependencies, without
@@ -121,8 +121,8 @@ python3 nix/check-android-elf-alignment.py "${apks[0]}" "$abi"
 "$bt/zipalign" -c -P 16 4 "${apks[0]}"
 mkdir -p "$dist_dir"
 "$bt/apksigner" verify --verbose --print-certs "${apks[0]}" | tee "$dist_dir/signature.txt"
-cp "${apks[0]}" "$dist_dir/phenix-canvas-qt-preview.apk"
-python3 nix/android-package-manifest.py record "$dist_dir/phenix-canvas-qt-preview.apk" \
+cp "${apks[0]}" "$dist_dir/phenix-canvas.apk"
+python3 nix/android-package-manifest.py record "$dist_dir/phenix-canvas.apk" \
     "$dist_dir/package.json" "$revision" "$abi" "$QT_ANDROID_PATH/lib/libavformat.so"
 case "$abi" in
     arm64-v8a) rust_target=aarch64-linux-android ;;

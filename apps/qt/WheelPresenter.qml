@@ -850,7 +850,7 @@ Popup {
                 readonly property var entry:modelData.node
                 readonly property var toolDescriptor:services.tools.find(t=>t.id===entry.id)||({})
                 visible:labelBox.glyphSize>0
-                width:Math.max(labelBox.glyphSize,2*labelBox.halfWidth-2)*factor
+                width:Math.max(labelBox.glyphSize,2*labelBox.halfWidth+(modelData.depth===0?2:-2))*factor
                 height:(modelData.depth===0?34:46)*factor
                 x:labelBox.x*factor-width/2
                 y:labelBox.y*factor-height/2

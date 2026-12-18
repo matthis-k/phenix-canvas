@@ -21,7 +21,7 @@ if(NOT PHENIX_UI_QML_DIR)
     include(FetchContent)
     FetchContent_Declare(phenix_ui_source
         GIT_REPOSITORY https://github.com/matthis-k/phenix-qt-lib.git
-        GIT_TAG c788d5ceb5fdfee61d8b71258b3a3ae3f5efaffe
+        GIT_TAG 517e22ac8093aa0acef253a4cc5f0f6c23a4643c
         GIT_SHALLOW FALSE
         SOURCE_SUBDIR Phenix/Ui
     )
@@ -131,7 +131,7 @@ set_property(SOURCE canvas_build_revision.cpp PROPERTY COMPILE_DEFINITIONS CANVA
 if(ANDROID)
     set(CANVAS_ANDROID_VERSION_CODE 1 CACHE STRING "Monotonic Android build number")
     option(CANVAS_ANDROID_ISOLATED_REVIEW "Build a side-by-side Android tablet review app" OFF)
-    set(canvas_android_package "dev.phenix.canvas.qtpreview")
+    set(canvas_android_package "dev.phenix.canvas")
     include(android_overlay.cmake)
     set(canvas_android_source "${CMAKE_CURRENT_BINARY_DIR}/android-plugin-source")
     phenix_stage_android_overlay("${CMAKE_CURRENT_SOURCE_DIR}/android" "${canvas_android_source}")
@@ -155,7 +155,7 @@ if(ANDROID)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/android/AndroidManifest.xml")
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/AndroidManifest.xml" review_manifest)
-        string(REPLACE "package=\"dev.phenix.canvas.qtpreview\"" "package=\"${canvas_android_package}\"" review_manifest "${review_manifest}")
+        string(REPLACE "package=\"dev.phenix.canvas\"" "package=\"${canvas_android_package}\"" review_manifest "${review_manifest}")
         string(REPLACE "-- %%INSERT_APP_NAME%% --" "${CANVAS_ANDROID_REVIEW_LABEL}" review_manifest "${review_manifest}")
         file(CONFIGURE OUTPUT "${canvas_android_source}/AndroidManifest.xml" CONTENT "${review_manifest}" @ONLY)
     endif()
