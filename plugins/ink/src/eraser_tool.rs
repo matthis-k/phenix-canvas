@@ -2,7 +2,7 @@
 //! contact rendering. Whole-stroke erasure also honors any object's
 //! existing erasable capability.
 use super::{analytic_contact_material,contacts_for_ink,decode,erase,render_ink,Ink,INK_TYPE,TOOL,TYPE};
-use canvas_core::{Color,ObjectType,Parameter,PathCommand,Point,PointerSample,Primitive,Result,Stroke,Tool,ToolRead};
+use canvas_core::{Color,EraseRules,ExtensionTarget,ObjectType,Parameter,PathCommand,Point,PointerSample,Primitive,Result,Stroke,Tool,ToolRead};
 use serde_json::Value;
 
 pub const ERASE:&str="phenix.ink.eraser";
@@ -15,31 +15,27 @@ fn eraser_parameters()->Vec<Parameter>{
             ("Whole stroke",serde_json::json!("stroke"),ChoiceIcon{path:"M 3.5 17 C 8 6 15.5 6 20.5 15",accent:Some("M 9 8 L 15 16 M 15 8 L 9 16")}),
             ("Partial stroke",serde_json::json!("partial"),ChoiceIcon{path:"M 3.5 17 Q 6 10 9 10 M 15.5 10 Q 18 11 20.5 15",accent:Some("M 9.5 7.5 H 15 M 9.5 12.5 H 15 M 12.25 6 V 14")}),
         ]),
-        Parameter::icon_choices("target","Erase target",serde_json::json!("whole"),vec![
-            ("Whole shape",serde_json::json!("whole"),ChoiceIcon{path:"M 5 5 H 19 V 19 H 5 Z",accent:None}),
-            ("Individual parts",serde_json::json!("parts"),ChoiceIcon{path:"M 5 5 V 19 H 19 V 5",accent:Some("M 7 3 H 17")}),
-        ]).quick("M 5 5 H 19 V 19 H 5 Z M 8 8 L 16 16")
-            .describe("Erase the full shape or only the edges you touch. Individual parts releases the shape constraint as needed."),
-        canvas_core::scope_parameter("Erase scope"),
-        Parameter::icon_choices("selection_only","Erase from",serde_json::json!(false),vec![
-            ("All",serde_json::json!(false),ChoiceIcon{path:"M 4 4 H 10 V 10 H 4 Z M 14 4 H 20 V 10 H 14 Z M 4 14 H 10 V 20 H 4 Z M 14 14 H 20 V 20 H 14 Z",accent:None}),
-            ("Selected",serde_json::json!(true),ChoiceIcon{path:"M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16",accent:Some("M 9 9 H 15 V 15 H 9 Z")}),
-        ]).quick("M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16").describe("Do not erase objects outside the current selection. An empty selection erases nothing."),
     ]
 }
 use canvas_core::SelectionScope as Scope;
-fn scope(ctx:&ToolRead<'_>,settings:&Value)->Scope{Scope::from_setting(&settings["scope"],ctx.authoring_context)}
-fn selected(ctx:&ToolRead<'_>,id:u64,settings:&Value)->bool{
-    !settings["selection_only"].as_bool().unwrap_or(false)||ctx.selection.contains(&id)
+/// The eraser's own options and the rules that extensions made of theirs.
+struct Settings{radius:f64,partial:bool,rules:EraseRules}
+fn parameters(ctx:&ToolRead<'_>)->Vec<Parameter>{ctx.extended_parameters(ExtensionTarget::Eraser,eraser_parameters())}
+fn erase_settings(ctx:&ToolRead<'_>)->Result<Settings>{
+    let parameters=parameters(ctx);
+    let values=canvas_core::resolve_parameters(&parameters,&canvas_core::known_settings(&parameters,ctx.settings))?;
+    let mut rules=EraseRules::default();
+    for extension in ctx.extensions(){extension.erase(ctx,&values,&mut rules);}
+    Ok(Settings{radius:values["radius"].as_f64().ok_or("invalid eraser size")?,partial:values["mode"]=="partial",rules})
 }
-fn may_erase_guide(ctx:&ToolRead<'_>,id:u64,settings:&Value)->bool{
-    scope(ctx,settings)!=Scope::Artwork&&ctx.is_reference_only(id)&&ctx.document.editable_object(id).is_some()&&selected(ctx,id,settings)
+fn selected(ctx:&ToolRead<'_>,id:u64,settings:&Settings)->bool{!settings.rules.selected_only||ctx.selection.contains(&id)}
+fn may_erase_guide(ctx:&ToolRead<'_>,id:u64,settings:&Settings)->bool{
+    settings.rules.scope!=Scope::Artwork&&ctx.is_reference_only(id)&&ctx.document.editable_object(id).is_some()&&selected(ctx,id,settings)
 }
-fn erase_settings(ctx:&ToolRead<'_>)->Result<Value>{canvas_core::resolve_parameters(&eraser_parameters(),ctx.settings)}
-fn may_erase(ctx:&ToolRead<'_>,id:u64,settings:&Value)->bool{
+fn may_erase(ctx:&ToolRead<'_>,id:u64,settings:&Settings)->bool{
     ctx.document.editable_object(id).is_some()&&ctx.erasable(id)&&
-        ((scope(ctx,settings)!=Scope::Construction&&selected(ctx,id,settings))||
-            (settings["mode"]=="partial"&&ctx.paired_outline_guide(id).is_some_and(|guide|may_erase_guide(ctx,guide,settings))))
+        ((settings.rules.scope!=Scope::Construction&&selected(ctx,id,settings))||
+            (settings.partial&&ctx.paired_outline_guide(id).is_some_and(|guide|may_erase_guide(ctx,guide,settings))))
 }
 // Immutable individual fragments allow repeated eraser sweeps to share
 // unaffected pieces, including their potentially large sample arrays.
@@ -86,9 +82,11 @@ struct EraseState{fragments:Fragments,outlines:OutlineEdits,whole_targets:BTreeS
 pub(super) struct Eraser;
 impl Tool for Eraser {
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
-    fn radial_layout(&self,_:&ToolRead<'_>)->canvas_core::RadialLayout{
+    fn radial_layout(&self,ctx:&ToolRead<'_>)->canvas_core::RadialLayout{
         use canvas_core::{RadialControl,RadialLayout};
-        RadialLayout::Custom{controls:[("radius",72.),("mode",72.),("target",72.),("selection_only",72.),("scope",72.)].into_iter().map(|(key,angle)|RadialControl::new(key,angle)).collect(),palette:None}
+        let keys:Vec<_>=parameters(ctx).iter().map(|p|p.key).collect();
+        let degrees=(360./keys.len() as f64).min(90.);
+        RadialLayout::Custom{controls:keys.into_iter().map(|key|RadialControl::new(key,degrees)).collect(),palette:None}
     }
     fn id(&self)-> &'static str { ERASE }
     fn scenario_methods(&self)->Result<Vec<canvas_core::ScenarioMethod>>{
@@ -163,28 +161,33 @@ impl Tool for Eraser {
     fn gesture(&self)->Option<&dyn canvas_core::GestureTool> { Some(self) }
     fn requires_finger_ink(&self)->bool{true}
     fn selection_reference_overlay(&self)->bool{true}
-    fn selection_scope(&self,ctx:&ToolRead<'_>)->Option<Scope>{Some(scope(ctx,ctx.settings))}
+    fn selection_scope(&self,ctx:&ToolRead<'_>)->Option<Scope>{erase_settings(ctx).ok().map(|s|s.rules.scope)}
     fn has_menu(&self)->bool{true}
     fn parameter_panel(&self,ctx:&ToolRead<'_>)->Result<Option<canvas_core::ParameterPanel>>{
-        canvas_core::ParameterPanel::new(eraser_parameters(),ctx.settings)
+        let parameters=parameters(ctx);
+        let settings=canvas_core::known_settings(&parameters,ctx.settings);
+        canvas_core::ParameterPanel::new(parameters,&settings)
     }
     fn menu(&self,ctx:&ToolRead<'_>)->Result<Option<canvas_core::ToolMenu>>{
-        Ok(Some(canvas_core::ToolMenu{title:"Eraser settings".into(),choices:canvas_core::parameter_choices(&eraser_parameters(),ctx.settings)?}))
+        Ok(Some(canvas_core::ToolMenu{title:"Eraser settings".into(),choices:{
+            let parameters=parameters(ctx);
+            canvas_core::parameter_choices(&parameters,&canvas_core::known_settings(&parameters,ctx.settings))?
+        }}))
     }
     fn apply(&self,ctx:&mut canvas_core::ToolContext<'_>,input:Value)->Result<()>{
-        if let Some(settings)=input.get("settings"){*ctx.settings=canvas_core::update_parameters(&eraser_parameters(),ctx.settings,settings)?;return Ok(());}
+        if let Some(settings)=input.get("settings"){let parameters=parameters(&ctx.read());*ctx.settings=canvas_core::update_parameters(&parameters,ctx.settings,settings)?;return Ok(());}
         let settings=erase_settings(&ctx.read())?;
         let ids:BTreeSet<u64>=serde_json::from_value(input["ids"].clone())?;
-        if ids.iter().any(|id|!may_erase(&ctx.read(),*id,&settings)&&!(settings["mode"]!="partial"&&may_erase_guide(&ctx.read(),*id,&settings))){return Err("object not erasable".into());}
+        if ids.iter().any(|id|!may_erase(&ctx.read(),*id,&settings)&&!(!settings.partial&&may_erase_guide(&ctx.read(),*id,&settings))){return Err("object not erasable".into());}
         let parts:BTreeMap<u64,PartErase>=input.get("parts").map(|v|serde_json::from_value(v.clone())).transpose()?.unwrap_or_default();
-        if settings["target"]!="parts"&&!parts.is_empty(){return Err("individual part erasing is off".into());}
-        if settings["target"]=="parts"{
+        if !settings.rules.parts&&!parts.is_empty(){return Err("individual part erasing is off".into());}
+        if settings.rules.parts{
             for id in &ids{
                 if ctx.read().composite_boundary_guide(*id)?.is_some(){return Err("composite needs individual edge targets".into());}
             }
         }
         let whole_geometry:BTreeSet<u64>=input.get("whole_geometry").map(|v|serde_json::from_value(v.clone())).transpose()?.unwrap_or_default();
-        if !whole_geometry.is_empty()&&(settings["mode"]!="partial"||settings["target"]!="parts"){
+        if !whole_geometry.is_empty()&&(!settings.partial||!settings.rules.parts){
             return Err("invalid whole-geometry erase in partial mode".into());
         }
         for &id in &whole_geometry{
@@ -204,7 +207,7 @@ impl Tool for Eraser {
         for part in parts.into_values(){
             canvas_core::erase_boundary_edges(ctx,part.target,&part.removed)?;
         }
-        if settings["mode"]=="partial"{
+        if settings.partial{
             let fragments:BTreeMap<u64,Vec<Value>>=serde_json::from_value(input["fragments"].clone())?;
             let outlines:BTreeMap<u64,canvas_core::OutlineStyle>=input.get("outlines").map(|v|serde_json::from_value(v.clone())).transpose()?.unwrap_or_default();
             if !fragments.keys().all(|id|!outlines.contains_key(id))||
@@ -236,8 +239,8 @@ impl Tool for Eraser {
 }
 fn eraser_hits(ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&canvas_core::PreviewHistory>)->Result<(Option<Point>,BTreeSet<u64>,EraseState)>{
     let settings=erase_settings(ctx)?;
-    let partial=settings["mode"]=="partial";
-    let radius=settings["radius"].as_f64().ok_or("invalid eraser size")?/ctx.view.scale;
+    let partial=settings.partial;
+    let radius=settings.radius/ctx.view.scale;
     let previous=previous.filter(|p|p.sample_count>0&&p.sample_count<=samples.len());
     let start=previous.map_or(0,|p|p.sample_count-1);
     let points:Vec<_>=samples[start..].iter().map(|s|ctx.view.to_document(s.position)).collect();
@@ -246,7 +249,7 @@ fn eraser_hits(ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&canva
     if previous.is_none_or(|p|p.sample_count<samples.len()){
         let sweep=points.iter().fold([f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY],|b,p|
             [b[0].min(p.x),b[1].min(p.y),b[2].max(p.x),b[3].max(p.y)]);
-        let mut hits:BTreeSet<_>=if scope(ctx,&settings)==Scope::Construction{BTreeSet::new()}else{ctx.hits_along_where(&points,radius,|object|{
+        let mut hits:BTreeSet<_>=if settings.rules.scope==Scope::Construction{BTreeSet::new()}else{ctx.hits_along_where(&points,radius,|object|{
             // A whole-stroke hit is terminal. In partial mode only a
             // completely removed source is terminal; surviving fragments
             // may still be cut by a subsequent sweep.
@@ -259,16 +262,16 @@ fn eraser_hits(ctx:&ToolRead<'_>,samples:&[PointerSample],previous:Option<&canva
             }else if hidden.contains(&object.id){return false;}
             may_erase(ctx,object.id,&settings)
         })?.into_iter().collect()};
-        if scope(ctx,&settings)!=Scope::Artwork{
+        if settings.rules.scope!=Scope::Artwork{
             for id in ctx.reference_hits_along_where(&points,radius,|o|
                 !hidden.contains(&o.id)&&!state.whole_targets.contains(&o.id)&&may_erase_guide(ctx,o.id,&settings)&&
-                    (!partial||settings["target"]=="parts"||ctx.paired_outline_paints(o.id).any(|p|ctx.erasable_outline(p))))?{
-                if !partial||settings["target"]=="parts"{hits.insert(id);}
+                    (!partial||settings.rules.parts||ctx.paired_outline_paints(o.id).any(|p|ctx.erasable_outline(p))))?{
+                if !partial||settings.rules.parts{hits.insert(id);}
                 else{hits.extend(ctx.paired_outline_paints(id).filter(|p|may_erase(ctx,*p,&settings)));}
             }
         }
         for id in hits{
-            if settings["target"]=="parts"{
+            if settings.rules.parts{
                 if let Some(guide)=ctx.composite_boundary_guide(id)?{
                     let edges=ctx.boundary_part_hits(id,&points,radius)?;
                     if !edges.is_empty(){
@@ -325,7 +328,7 @@ impl canvas_core::GestureTool for Eraser {
         if ids.is_empty()&&state.parts.is_empty()&&state.whole_targets.is_empty(){return Ok(None);}
         let mut input=serde_json::json!({"ids":ids,"last":last});
         if !state.parts.is_empty(){input["parts"]=serde_json::to_value(&state.parts)?;}
-        if erase_settings(ctx)?["mode"]=="partial"{
+        if erase_settings(ctx)?.partial{
             if !state.whole_targets.is_empty(){input["whole_geometry"]=serde_json::to_value(&state.whole_targets)?;}
             input["fragments"]=serde_json::to_value(fragment_values(&state)?)?;
             let outlines:BTreeMap<_,_>=state.outlines.iter().map(|(id,edit)|(*id,&edit.0)).collect();
@@ -360,21 +363,21 @@ impl canvas_core::GestureTool for Eraser {
         if let Some(value)=input.get("parts"){state.parts=serde_json::from_value(value.clone())?;}
         if let Some(value)=input.get("whole_geometry"){state.whole_targets=serde_json::from_value(value.clone())?;}
         let ids:BTreeSet<u64>=serde_json::from_value(input["ids"].clone())?;
-        if erase_settings(ctx)?["mode"]!="partial"{state.whole_targets=ids.clone();}
+        if !erase_settings(ctx)?.partial{state.whole_targets=ids.clone();}
         eraser_preview(ctx,serde_json::from_value(input["last"].clone())?,ids,state,false)
     }
 }
 fn eraser_preview(ctx:&ToolRead<'_>,last:Option<Point>,hidden:BTreeSet<u64>,mut state:EraseState,accelerated:bool)->Result<canvas_core::GesturePreview>{
     let settings=erase_settings(ctx)?;
-    let show_guides=scope(ctx,&settings)!=Scope::Artwork;
+    let show_guides=settings.rules.scope!=Scope::Artwork;
     let mut p=canvas_core::GesturePreview::new(ctx.view);
     p.replace_overlay=show_guides;
-    let whole=if settings["mode"]=="partial"{
+    let whole=if settings.partial{
         let complete: BTreeSet<_>=state.outlines.iter().filter(|(_,edit)|edit.1.is_empty()).map(|(id,_)|*id)
             .chain(state.whole_targets.iter().copied()).collect();
         ctx.coupled_erase_ids(&complete)
     }else{ctx.coupled_erase_ids(&hidden)};
-    p.hidden_objects=if settings["mode"]=="partial"{hidden.union(&whole).copied().collect()}else{whole.clone()};
+    p.hidden_objects=if settings.partial{hidden.union(&whole).copied().collect()}else{whole.clone()};
     p.reference_overrides.extend(whole.into_iter().filter(|id|ctx.is_reference_only(*id)));
     for (id,pieces) in &state.fragments{
         let Some(o)=ctx.document.object(*id)else{continue;};
@@ -427,7 +430,7 @@ fn eraser_preview(ctx:&ToolRead<'_>,last:Option<Point>,hidden:BTreeSet<u64>,mut 
     }
     p.state=Some(canvas_core::PreviewState::new(state));
     if let Some(last)=last {
-        let radius=erase_settings(ctx)?["radius"].as_f64().ok_or("invalid eraser size")?/ctx.view.scale;
+        let radius=settings.radius/ctx.view.scale;
         let commands=(0..=24).map(|n| {
             let theta=n as f64/24.*std::f64::consts::TAU;
             let q=Point::new(last.x+radius*theta.cos(),last.y+radius*theta.sin());

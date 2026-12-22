@@ -545,9 +545,25 @@ mod combination_tests{
     }
 }
 
+/// Limits the eraser to the current selection.
+struct EraseSelected;
+impl canvas_core::ToolExtension for EraseSelected{
+    fn id(&self)->&'static str{"phenix.selection.erase-selected"}
+    fn offered_with(&self,tool:&dyn Tool)->bool{tool.id()==SELECT}
+    fn parameters(&self,target:canvas_core::ExtensionTarget,_:canvas_core::InteractionProfile)->Vec<canvas_core::Parameter>{
+        if target!=canvas_core::ExtensionTarget::Eraser{return vec![];}
+        vec![canvas_core::Parameter::icon_choices("selection_only","Erase from",json!(false),vec![
+            ("All",json!(false),canvas_core::ChoiceIcon{path:"M 4 4 H 10 V 10 H 4 Z M 14 4 H 20 V 10 H 14 Z M 4 14 H 10 V 20 H 4 Z M 14 14 H 20 V 20 H 14 Z",accent:None}),
+            ("Selected",json!(true),canvas_core::ChoiceIcon{path:"M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16",accent:Some("M 9 9 H 15 V 15 H 9 Z")}),
+        ]).quick("M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16")
+            .describe("Do not erase objects outside the current selection. An empty selection erases nothing.")]
+    }
+    fn erase(&self,_:&ToolRead<'_>,settings:&Value,rules:&mut canvas_core::EraseRules){rules.selected_only=settings["selection_only"]==true;}
+}
 pub struct SelectionPlugin;
 impl phenix_plugin::PluginInstance for SelectionPlugin {
     fn contribute(&self,r:&mut phenix_plugin::Registrar)->std::result::Result<(),phenix_plugin::Failure> {
+        r.add(canvas_core::ToolExtensionContribution(Box::new(EraseSelected)))?;
         r.add(ToolContribution(Box::new(Select)))?;
         r.add(ToolContribution(Box::new(Delete)))?;
         r.add(canvas_core::Workspace::new("phenix.selection.workspace", "Selection", &[SELECT,DELETE]))

@@ -14,6 +14,7 @@ mod bezier;
 mod bezier_chain;
 mod calibration;
 mod point;
+mod aids;
 mod angle;
 mod regions;
 mod symmetry;
@@ -462,6 +463,8 @@ impl phenix_plugin::PluginInstance for GeometryPlugin {
         into.add(IntersectionContribution::typed::<RationalArc,ConicEquation,_>("phenix.math.rational-arc-conic",100,RationalArcConicSolver))?;
         into.add(IntersectionContribution::typed::<LineEquation,LineEquation,_>("phenix.math.line-line",100,LineLineSolver))?;
         into.add(IntersectionContribution::typed::<AffineParametric,ConicEquation,_>("phenix.math.affine-conic",100,AffineConicSolver))?;
+        into.add(canvas_core::ToolExtensionContribution(Box::new(aids::GuideAids)))?;
+        into.add(canvas_core::ToolExtensionContribution(Box::new(aids::ShapeParts)))?;
         into.add(canvas_core::ObjectContribution(Box::new(CircleType)))?;
         into.add(canvas_core::ToolContribution(Box::new(ConstructionTool(CircleType))))?;
         canvas_core::register_reference(into,||CircleType,"phenix.geometry.guide.circle","phenix.geometry.construct.circle","Construct circle")?;

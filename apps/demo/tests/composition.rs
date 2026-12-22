@@ -651,7 +651,7 @@ impl phenix_plugin::PluginInstance for ExternalBrushPlugin{
 #[test] fn procedural_grain_uses_distance_not_event_count(){
     let mut e=Editor::new(Document::default(),standard()).unwrap();
     let tool="phenix.ink.pencil";
-    e.apply(tool,0,json!({"settings":{"smoothing":0.,"pressure_opacity":0.,"base":0.,"texture_strength":1.}})).unwrap();
+    e.apply(tool,0,json!({"settings":{"smoothing":0.,"pressure_opacity":0.,"texture_strength":1.}})).unwrap();
     let sample=|x|canvas_core::PointerSample::new(Point::new(x,20.),1.);
     let sparse=[sample(0.),sample(100.)];
     let dense=[sample(0.),sample(25.),sample(50.),sample(75.),sample(100.)];

@@ -967,8 +967,11 @@ ApplicationWindow {
                         if (action.enabled !== false && action.text) result.push(action)
         return result
     }
-    function parameterVisible(p,values) {
+    // An option disappears together with the option that it depends on.
+    function parameterVisible(p,values,all) {
         if(!p.visible_when)return true
+        const owner=(all||[]).find(q=>q.key===p.visible_when[0])
+        if(owner&&owner.key!==p.key&&!parameterVisible(owner,values,all))return false
         const current=values[p.visible_when[0]],expected=p.visible_when[1]
         return current===expected||(expected&&typeof expected==="object"&&
             typeof expected.length==="number"&&Array.from(expected).includes(current))
@@ -979,7 +982,7 @@ ApplicationWindow {
         // in full settings and in the radial wheel.
         const panel=quickMenu.panel
         let descriptors=panel?panel.parameters.filter(p=>p.quick && p.kind.type!=="range"
-            && parameterVisible(p,panel.values)
+            && parameterVisible(p,panel.values,panel.parameters)
             && (!activeColorParameter || p.key!==activeColorParameter.key)):[]
         if(JSON.stringify(descriptors)!==JSON.stringify(quickParameters))quickParameters=descriptors
         followInspectorSelection()
@@ -5795,7 +5798,7 @@ ApplicationWindow {
                         readonly property bool marked:(modelData.marks||[]).length>0
                         readonly property bool angle:modelData.slider_style==="angle"
                         readonly property bool valueInHeader:angle||marked
-                        visible:root.parameterVisible(parameter.modelData,settings.values)
+                        visible:root.parameterVisible(parameter.modelData,settings.values,settings.menuData.panel?.parameters)
                         RowLayout {
                             visible:!root.isToggle(parameter.modelData)
                             Layout.fillWidth:true

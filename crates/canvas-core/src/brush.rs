@@ -2,8 +2,6 @@
 use super::*;
 
 const INTERACTION_INPUT_BUDGET:usize=20_000;
-const GUIDED_INPUT_BUDGET:usize=20_000;
-const GUIDED_OUTPUT_BUDGET:usize=20_000;
 // Bound freehand work without imposing the lasso and guide subdivision
 // budget on a stroke that stores and renders its full input.
 const FREEHAND_SAMPLE_BUDGET:usize=64*1024;
@@ -44,11 +42,11 @@ pub trait Brush:Send+Sync{
     fn surfaces(&self)->&'static [&'static str]{&[]}
     fn group(&self)->Option<ToolGroup>{None}
     fn uniform_coverage(&self,_settings:&Value)->bool{false}
-    /// Default guide-following preference, independently selected by each brush.
-    fn follow_guides_by_default(&self)->bool{false}
-    /// Open property catalog; the selected guide supplies the matching
-    /// traversal mapping. An unsupported property leaves tracing unchanged.
-    fn guide_snap_properties(&self)->Vec<SnapProperty>{vec![SnapProperty::length(),SnapProperty::angle()]}
+    /// An instrument for precise lines rather than free writing.
+    fn drafting(&self)->bool{false}
+    /// Adapt the settings of one stroke whose samples already follow an exact
+    /// path. A brush that filters its input must leave these samples alone.
+    fn exact_path(&self,_settings:&mut Value){}
     fn object_type(&self)->&dyn ObjectType;
     fn hover_footprint(&self,_sample:PointerSample,_settings:&Value,_ctx:&ToolRead<'_>,_out:&mut Vec<Primitive>)->Result<()>{Ok(())}
     fn parameters(&self)->Vec<Parameter>{vec![]}
@@ -83,13 +81,11 @@ pub trait Brush:Send+Sync{
 }
 pub struct BrushTool<B:Brush>(pub B);
 impl<B:Brush> BrushTool<B>{
-    fn parameters(&self,profile:InteractionProfile)->Vec<Parameter>{
-        let mut p=self.0.parameters();
-        p.push(Parameter::toggle("follow_guides","Follow construction guides",(profile.is_construction()&&self.0.follow_guides_by_default())).describe("Snap the stroke to nearby construction guides instead of freely drawing."));
-        p.push(Parameter::toggle("reversible_guides","Retrace to shorten guided strokes",true).advanced().describe("Dragging backward along the same guide shortens the current guided stroke."));
-        p.push(Parameter::toggle("angle_radians","Angles in radians",false).advanced().describe("Display guided angles in radians rather than degrees."));
-        p.extend(property_snap_parameters(self.0.guide_snap_properties(),"off"));
-        p
+    fn target(&self)->ExtensionTarget{ExtensionTarget::Brush{drafting:self.0.drafting()}}
+    fn parameters(&self,ctx:&ToolRead<'_>)->Vec<Parameter>{ctx.extended_parameters(self.target(),self.0.parameters())}
+    fn settings(&self,ctx:&ToolRead<'_>)->Result<Value>{
+        let parameters=self.parameters(ctx);
+        resolve_parameters(&parameters,&known_settings(&parameters,ctx.settings))
     }
 }
 fn brush_settings_patch(parameters:&[Parameter],patch:&Value)->Value{
@@ -113,19 +109,21 @@ impl<B:Brush> Tool for BrushTool<B>{
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}
     fn requires_finger_ink(&self)->bool{true}
     fn uniform_preview_coverage(&self,ctx:&ToolRead<'_>)->usize{
-        let Ok(settings)=resolve_parameters(&self.parameters(ctx.profile),ctx.settings)else{return 0;};
+        let Ok(settings)=self.settings(ctx)else{return 0;};
         usize::from(self.0.uniform_coverage(&settings))
     }
     fn scenario_methods(&self)->Result<Vec<ScenarioMethod>>{Ok(self.0.scenario_methods())}
     fn scenarios(&self)->Result<Vec<ToolScenario>>{Ok(self.0.scenarios())}
     fn has_menu(&self)->bool{true}
     fn parameter_panel(&self,ctx:&ToolRead<'_>)->Result<Option<ParameterPanel>>{
-        ParameterPanel::new(self.parameters(ctx.profile),ctx.settings)
+        let parameters=self.parameters(ctx);
+        let settings=known_settings(&parameters,ctx.settings);
+        ParameterPanel::new(parameters,&settings)
     }
     fn parameter_sweep(&self,ctx:&ToolRead<'_>,key:&str,values:&Value,viewport:SweepViewport)->Result<Option<ParameterSweep>>{
         viewport.validate()?;
-        let parameters=self.parameters(ctx.profile);
-        let settings=resolve_parameters(&parameters,if values.is_null(){ctx.settings}else{values})?;
+        let parameters=self.parameters(ctx);
+        let settings=if values.is_null(){self.settings(ctx)?}else{resolve_parameters(&parameters,values)?};
         // The preview transport uses an empty property key for a reference
         // sample; real parameter keys select the independent help sweep.
         if key.is_empty(){return self.0.settings_preview(&settings,viewport,ctx);}
@@ -134,28 +132,31 @@ impl<B:Brush> Tool for BrushTool<B>{
         self.0.parameter_sweep(parameter,&settings,viewport,ctx)
     }
     fn menu(&self,ctx:&ToolRead<'_>)->Result<Option<ToolMenu>>{
-        Ok(Some(ToolMenu{title:format!("{} settings",self.0.label()),choices:parameter_choices(&self.parameters(ctx.profile),ctx.settings)?}))
+        Ok(Some(ToolMenu{title:format!("{} settings",self.0.label()),choices:parameter_choices(&self.parameters(ctx),&self.settings(ctx)?)?}))
     }
     fn pointer_hover(&self,ctx:&ToolRead<'_>,sample:PointerSample,out:&mut Vec<Primitive>)->Result<()>{
-        self.0.hover_footprint(sample,&resolve_parameters(&self.parameters(ctx.profile),ctx.settings)?,ctx,out)
+        self.0.hover_footprint(sample,&self.settings(ctx)?,ctx,out)
     }
     fn overlay(&self,ctx:&ToolRead<'_>,out:&mut Vec<Primitive>)->Result<()>{
-        if ctx.settings["follow_guides"].as_bool().unwrap_or_else(||ctx.profile.is_construction()&&self.0.follow_guides_by_default()){ctx.reference_overlay(out)?;}
+        let settings=self.settings(ctx)?;
+        for extension in ctx.extensions(){extension.overlay(self.target(),ctx,&settings,out)?;}
         ctx.brush_replication_overlay(out)?;
         Ok(())
     }
     fn parameter_settings_edit(&self,ctx:&ToolRead<'_>,patch:&Value)->Result<Option<ParameterSettingsEdit>>{
-        let parameters=self.parameters(ctx.profile);
-        let before=resolve_parameters(&parameters,ctx.settings)?;
+        let parameters=self.parameters(ctx);
+        let before=self.settings(ctx)?;
         let settings=update_parameter_overrides(&parameters,ctx.settings,&brush_settings_patch(&parameters,patch))?;
-        let after=resolve_parameters(&parameters,&settings)?;
-        // The adapter's committed overlay depends only on guide visibility;
-        // the transient hover footprint is invalidated by the host.
-        Ok(Some(ParameterSettingsEdit{settings,refresh_scene:before["follow_guides"]!=after["follow_guides"]}))
+        let after=resolve_parameters(&parameters,&known_settings(&parameters,&settings))?;
+        // Only extensions draw a committed overlay. The transient hover
+        // footprint is invalidated by the host.
+        let own=self.0.parameters();
+        let refresh_scene=parameters.iter().any(|p|before[p.key]!=after[p.key]&&own.iter().all(|o|o.key!=p.key));
+        Ok(Some(ParameterSettingsEdit{settings,refresh_scene}))
     }
     fn apply(&self,ctx:&mut ToolContext<'_>,input:Value)->Result<()>{
         if let Some(settings)=input.get("settings"){
-            let parameters=self.parameters(ctx.profile);
+            let parameters=self.parameters(&ctx.read());
             *ctx.settings=update_parameter_overrides(&parameters,ctx.settings,&brush_settings_patch(&parameters,settings))?;return Ok(());
         }
         let provider=self.0.object_type();
@@ -169,133 +170,17 @@ impl<B:Brush> Tool for BrushTool<B>{
         Ok(())
     }
 }
-/// Geometry-driven subdivision of a retained parameter interval. Evaluate
-/// the contributed curve, never interpolate the straight pointer chord.
-/// Pressure, tilt and time interpolate independently of the centerline.
-fn append_curve_interval(guide:&CurveGuide<'_>,a:(f64,PointerSample),b:(f64,PointerSample),spacing:f64,error:f64,depth:usize,out:&mut Vec<PointerSample>)->Result<()>{
-    let distance=|p:Point,q:Point|(p.x-q.x).hypot(p.y-q.y);
-    let at=|f:f64|guide.point_at(a.0+(b.0-a.0)*f);
-    let p=a.1.position;let q=b.1.position;
-    let dx=q.x-p.x;let dy=q.y-p.y;let len=dx.hypot(dy);
-    let chord_error=|r:Point|{
-        if len==0.{return distance(r,p);}
-        let u=(((r.x-p.x)*(dx/len)+(r.y-p.y)*(dy/len))/len).clamp(0.,1.);
-        distance(r,Point::new(p.x+u*dx,p.y+u*dy))
-    };
-    let mid=at(0.5);
-    let deviation=[at(0.25),mid,at(0.75)].into_iter().map(chord_error).fold(0.,f64::max);
-    if !len.is_finite()||!deviation.is_finite(){return Err("invalid guide interval".into());}
-    // Prevent periodic aliasing even when the interval covers whole turns.
-    let split=guide.closed()&&(b.0-a.0).abs()>0.125||len>spacing||deviation>error;
-    if split{
-        if depth>=24{return Err("guide interval exceeds subdivision limit".into());}
-        let mut sample=a.1.interpolate(b.1,0.5);sample.position=mid;
-        let m=(a.0+(b.0-a.0)*0.5,sample);
-        append_curve_interval(guide,a,m,spacing,error,depth+1,out)?;
-        append_curve_interval(guide,m,b,spacing,error,depth+1,out)?;
-    }else{
-        // Never silently omit the remainder or join distant points when
-        // the bounded stroke budget is exceeded.
-        if out.len()>=GUIDED_OUTPUT_BUDGET{return Err("guided stroke exceeds sample budget".into());}
-        out.push(b.1);
-    }
-    Ok(())
-}
-/// Parameter-domain tracking, independent of brush payloads or rendering.
-/// The stack contains only the retained path, not the discarded retrace.
-fn trace(guide:&CurveGuide<'_>,samples:&[PointerSample],view:Viewport,reversible:bool,settings:&Value,properties:&[SnapProperty],format:MeasurementFormat)->Result<(Vec<PointerSample>,f64,f64)>{
-    let first=guide.project(samples[0].position).ok_or("curve projection failed")?;
-    let mut last_t=first.parameter;let origin=last_t;let mut direction=0.;let mut motion=0_f64;
-    let mut stack=vec![(origin,PointerSample{position:guide.point_at(origin),..samples[0]})];
-    // Project actual observations only. A pointer chord can pass through
-    // the interior of a closed curve and project onto a different branch.
-    for &raw in &samples[1..]{
-        let p=guide.project(raw.position).ok_or("curve projection failed")?;
-        let t=if guide.closed(){
-            let mut delta=(p.parameter-last_t+0.5).rem_euclid(1.)-0.5;
-            if (delta.abs()-0.5).abs()<1e-8&&motion!=0.{delta=0.5*motion.signum();}
-            last_t+delta
-        }else{p.parameter};
-        if !t.is_finite(){return Err("invalid guide parameter".into());}
-        if (t-last_t).abs()>1e-9{motion=t-last_t;}
-        last_t=t;
-        let s=PointerSample{position:guide.point_at(t),..raw};
-        if !reversible{stack.push((t,s));continue;}
-        if (t-origin).abs()<1e-9{stack.truncate(1);continue;}
-        let sign=(t-origin).signum();
-        if direction==0.||direction!=sign{stack.truncate(1);direction=sign;}
-        let progress=|u:f64|(u-origin)*direction;
-        let target=progress(t);
-        if target>progress(stack.last().unwrap().0)+1e-9{
-            stack.push((t,s));
-        }else{
-            let mut removed=None;
-            while stack.len()>1&&progress(stack.last().unwrap().0)>target+1e-9{removed=stack.pop();}
-            if let Some((u,old))=removed{
-                let (v,base)=*stack.last().unwrap();
-                if (t-v).abs()>1e-9&&(u-v).abs()>1e-9{
-                    let mut tip=base.interpolate(old,((t-v)/(u-v)).clamp(0.,1.));tip.position=guide.point_at(t);stack.push((t,tip));
-                }
-            }
-        }
-    }
-    let end=stack.last().unwrap().0;
-    // In reversible tracing the retained stack represents one directed
-    // interval. Quantize its length, not its curve parameter or chord.
-    let property=settings["snap_property"].as_str().unwrap_or("off");
-    let snap=properties.iter().find_map(|p|p.selected(settings));
-    if let Some((snap,value))=snap.zip(guide.traversal_property(property,origin,end,format)).filter(|_|reversible&&(end-origin).abs()>1e-9){
-        let target=snap.snap(value);
-        let t=guide.parameter_at_property(property,origin,end,target,format);
-        let sign=(end-origin).signum();
-        let progress=|u:f64|(u-origin)*sign;
-        if progress(t)<progress(end)-1e-9{
-            let mut removed=None;
-            while stack.len()>1&&progress(stack.last().unwrap().0)>progress(t){removed=stack.pop();}
-            if let Some((u,old))=removed{
-                let (v,base)=*stack.last().unwrap();
-                if (t-v).abs()>1e-9&&(u-v).abs()>1e-9{
-                    let mut tip=base.interpolate(old,((t-v)/(u-v)).clamp(0.,1.));
-                    tip.position=guide.point_at(t);stack.push((t,tip));
-                }
-            }
-        }else if progress(t)>progress(end)+1e-9{
-            let base=stack.last().unwrap().1;
-            stack.push((t,PointerSample{position:guide.point_at(t),..base}));
-        }
-    }
-    let end=stack.last().unwrap().0;
-    // Geometry determines density, not time or pointer velocity. Limit
-    // document-space approximation error even when zoomed far out.
-    let spacing=(2./view.scale).min(2.);
-    let error=(0.1/view.scale).min(0.05);
-    let mut out=vec![stack[0].1];
-    for pair in stack.windows(2){
-        append_curve_interval(guide,pair[0],pair[1],spacing,error,0,&mut out)?;
-    }
-    Ok((out,origin,end))
-}
 impl<B:Brush> BrushTool<B>{
     fn prepare(&self,raw:&[PointerSample],ctx:&ToolRead<'_>)->Result<(Option<(Vec<PointerSample>,Value)>,Presentation,MeasurementFormat)>{
-        let mut settings=resolve_parameters(&self.parameters(ctx.profile),ctx.settings)?;
-        let mut samples=normalize_samples(raw,ctx.view,FREEHAND_SAMPLE_BUDGET,"freehand stroke exceeds sample budget")?;
-        let mut details=Presentation::default();
-        let radians=settings["angle_radians"].as_bool().unwrap_or(false);
-        let mut format=ctx.document.measurement().format(ctx.document.measurement().units_per_mm,radians);
-        if settings["follow_guides"].as_bool().unwrap_or(false){
-            if let Some(guide)=ctx.nearest_curve(samples[0].position,20./ctx.view.scale)?{
-                if raw.len()>GUIDED_INPUT_BUDGET{return Err("guided stroke exceeds input sample budget".into());}
-                let reversible=settings["reversible_guides"].as_bool().unwrap_or(true);
-                let moved=samples.len()>1;
-                let origin=guide.project(samples[0].position).ok_or("curve projection failed")?.point;
-                format=ctx.measurement_format_at(origin,radians)?;
-                let (projected,start,end)=trace(&guide,&samples,ctx.view,reversible,&settings,&self.0.guide_snap_properties(),format)?;
-                samples=projected;
-                if reversible&&(end-start).abs()<=1e-8&&moved{return Ok((None,details,format));}
-                if reversible&&(end-start).abs()>1e-8{guide.traversal_details(start,end,ctx.view,&mut details);}
-            }else{settings["follow_guides"]=serde_json::json!(false);}
-        }
-        Ok((Some((samples,settings)),details,format))
+        let mut settings=self.settings(ctx)?;
+        let measurement=ctx.document.measurement();
+        let mut stroke=StrokeInput{
+            samples:normalize_samples(raw,ctx.view,FREEHAND_SAMPLE_BUDGET,"freehand stroke exceeds sample budget")?,
+            details:Presentation::default(),format:measurement.format(measurement.units_per_mm,false),exact:false,empty:false,
+        };
+        for extension in ctx.extensions(){extension.stroke(ctx,&settings,&mut stroke)?;}
+        if stroke.exact{self.0.exact_path(&mut settings);}
+        Ok(((!stroke.empty).then_some((stroke.samples,settings)),stroke.details,stroke.format))
     }
 }
 impl<B:Brush> GestureTool for BrushTool<B>{
@@ -332,7 +217,7 @@ impl<B:Brush> GestureTool for BrushTool<B>{
     fn preview(&self,ctx:&ToolRead<'_>,input:&Value)->Result<GesturePreview>{
         let mut p=GesturePreview::new(ctx.view);
         self.0.render_preview(ctx,input,&mut p.paths)?;
-        let settings=resolve_parameters(&self.parameters(ctx.profile),ctx.settings)?;
+        let settings=self.settings(ctx)?;
         place_preview(&mut p,ctx,None,self.0.uniform_coverage(&settings))?;
         Ok(p)
     }

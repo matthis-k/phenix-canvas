@@ -3707,6 +3707,10 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     if(!check(!isQuick()&&!palette()&&image("qt-radial-explicit-tools"),
                               "a deliberate center tap switches to Tools"))return 8;
                     const auto wheelTool=canvas->tool();
+                    // Snapping is offered only while the pen follows guides.
+                    if(!check(canvas->setParameter(wheelTool,"follow_guides",true)&&
+                              QMetaObject::invokeMethod(wheel,"refreshControls",Q_ARG(QVariant,wheelTool))&&(settle(),true),
+                              "pen follows guides"))return 8;
                     const auto compactScale=wheel->property("wheelScale").toDouble();
                     const auto tapGeometry=[&](const QString &nodeId,int depth){
                         const auto entry=QStringLiteral("rings[%1].find(e=>e.node.id==='%2')").arg(depth).arg(nodeId);
@@ -5583,6 +5587,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 colorPress(applyPoint);colorRelease(applyPoint);
                 if(visible("radialQuickSettings")||!checkValue("color",QVariantList{36,142,116}))return 8;
                 if(!canvas->setParameter("phenix.ink.pen","color",colorBeforeArc)||
+                   !canvas->setParameter("phenix.ink.pen","follow_guides",true)||
                    !canvas->requestToolPopup(wheelOrigin))return 8;
                 settle();
 
@@ -5602,6 +5607,7 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                 if(!checkValue("snap_property",expectedMode)||!expandedPalette()||
                    !invoke("radialQuickSettings","close")||
                    !canvas->setParameter("phenix.ink.pen","snap_property",choiceBefore)||
+                   !canvas->setParameter("phenix.ink.pen","follow_guides",false)||
                    !canvas->requestToolPopup(wheelOrigin))return 8;
                 settle();
                 QQmlExpression wheelGroups(qmlContext(radialPopup),radialPopup,QStringLiteral("JSON.stringify(groups)"));

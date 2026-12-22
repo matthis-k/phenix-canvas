@@ -210,26 +210,40 @@ pub fn resolve_parameters(spec:&[Parameter],input:&Value)->Result<Value>{
     }
     Ok(Value::Object(result))
 }
+/// Stored settings without the options that nobody offers at the moment.
+pub fn known_settings(spec:&[Parameter],stored:&Value)->Value{split_settings(spec,stored).0}
+fn split_settings(spec:&[Parameter],stored:&Value)->(Value,serde_json::Map<String,Value>){
+    let Some(fields)=stored.as_object()else{return (stored.clone(),Default::default());};
+    let (known,dormant)=fields.clone().into_iter().partition(|(key,_)|spec.iter().any(|p|p.key==key));
+    (Value::Object(known),dormant)
+}
 /// Update selected fields without resetting inactive property profiles.
+/// Options of an extension that is not offered now keep their stored value.
 pub fn update_parameters(spec:&[Parameter],current:&Value,patch:&Value)->Result<Value>{
     if patch.is_null(){return resolve_parameters(spec,patch);}
     let edits=patch.as_object().ok_or("invalid parameter object")?;
-    let mut merged=resolve_parameters(spec,current)?;
+    let (current,dormant)=split_settings(spec,current);
+    let mut merged=resolve_parameters(spec,&current)?;
     let fields=merged.as_object_mut().ok_or("invalid resolved parameters")?;
     for (key,value) in edits{fields.insert(key.clone(),value.clone());}
-    resolve_parameters(spec,&merged)
+    let mut resolved=resolve_parameters(spec,&merged)?;
+    if let Some(fields)=resolved.as_object_mut(){fields.extend(dormant);}
+    Ok(resolved)
 }
 /// Store only explicitly edited values so switching profile changes defaults
 /// without resetting unrelated user preferences. Validate the entire merge.
 pub fn update_parameter_overrides(spec:&[Parameter],current:&Value,patch:&Value)->Result<Value>{
     if patch.is_null(){return Ok(json!({}));}
     let edits=patch.as_object().ok_or("invalid parameter object")?;
-    resolve_parameters(spec,current)?;
+    let (current,dormant)=split_settings(spec,current);
+    resolve_parameters(spec,&current)?;
     let mut merged=current.as_object().cloned().unwrap_or_default();
     for (key,value) in edits{merged.insert(key.clone(),value.clone());}
     let merged=Value::Object(merged);
     resolve_parameters(spec,&merged)?;
-    Ok(merged)
+    let Value::Object(mut merged)=merged else{unreachable!()};
+    merged.extend(dormant);
+    Ok(Value::Object(merged))
 }
 #[derive(Serialize)]
 pub struct ParameterPanel{
@@ -245,6 +259,16 @@ pub struct ConstructionMode{
     pub label:&'static str,pub settings:Value,pub icon:ChoiceIcon,pub selected:bool,
 }
 impl ParameterPanel{
+    /// An option disappears together with the option that it depends on.
+    pub fn shows(&self,parameter:&Parameter)->bool{
+        let mut next=Some(parameter);
+        for _ in 0..=self.parameters.len(){
+            let Some(p)=next else{return true;};
+            if !p.visible(&self.values){return false;}
+            next=p.visible_when.as_ref().and_then(|(key,_)|self.parameters.iter().find(|q|q.key==*key));
+        }
+        false
+    }
     pub fn new(mut parameters:Vec<Parameter>,current:&Value)->Result<Option<Self>>{
         if parameters.is_empty(){return Ok(None);}
         let values=resolve_parameters(&parameters,current)?;
@@ -277,7 +301,7 @@ pub struct RadialPanel{
 }
 impl RadialLayout{
     pub fn resolve(self,panel:&ParameterPanel)->Result<Option<RadialPanel>>{
-        let visible=|p:&Parameter|p.visible(&panel.values);
+        let visible=|p:&Parameter|panel.shows(p);
         let supported=|p:&Parameter|match &p.kind{
             ParameterKind::Number{min,max,..}|ParameterKind::Range{min,max}=>max>min,
             ParameterKind::Choice{choices}|ParameterKind::IconChoice{choices,..}=>choices.len()>1,
@@ -290,7 +314,7 @@ impl RadialLayout{
                 let basic:Vec<_>=panel.parameters.iter().filter(|p|!p.advanced&&visible(p)&&supported(p)
                     &&(p.quick||!matches!(p.kind,ParameterKind::Range{..}))).collect();
                 let quick=basic.iter().any(|p|p.quick);
-                let controls=basic.into_iter().filter(|p|!quick||p.quick).take(5).map(|p|RadialControl::new(p.key,30.)).collect();
+                let controls=basic.into_iter().filter(|p|!quick||p.quick).take(6).map(|p|RadialControl::new(p.key,30.)).collect();
                 let mut palettes:Vec<_>=panel.parameters.iter().filter(|p|!p.advanced&&visible(p)&&color(p))
                     .map(|p|p.key).collect();
                 // Keep the conventional primary channel first; otherwise preserve descriptor order.

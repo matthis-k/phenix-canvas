@@ -75,3 +75,22 @@ Start here for an ordinary tool. Add snapping features through
 `GeometryProvider` or representation editing through `PayloadEditing` only
 when the object needs them. These are native Rust composition examples, not a
 runtime installation mechanism.
+
+## Options that a plugin adds to other tools
+
+A tool declares only the options it can honor by itself. Everything else comes
+from a `ToolExtension` (`crates/canvas-core/src/extension.rs`):
+
+- It adds parameters to a kind of tool (`Brush` or `Eraser`), never to a tool ID
+  of another plugin. A tool's own parameters come first and win over duplicates.
+- For a brush it changes the samples before the brush draws them. The brush keeps
+  its rendering and stores the changed samples, so a stroke opens without the
+  plugin. For the eraser it narrows or widens what may be erased.
+- `offered_with` ties it to the tools that give it a purpose. Without them its
+  options are absent; stored values stay and return with them.
+- `order` decides the sequence. A stroke marked `exact` already follows a guide,
+  so later extensions and the brush's own smoothing leave it alone.
+- The result may depend only on the samples so far. Otherwise the beginning of a
+  stroke would move while drawing, and incremental drawing would be lost.
+
+`crates/canvas-standard/tests/stroke_extension.rs` contains a complete example.

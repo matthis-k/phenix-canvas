@@ -759,6 +759,8 @@ mod parameters;
 pub use parameters::*;
 mod brush;
 pub use brush::*;
+mod extension;
+pub use extension::*;
 mod sequence;
 pub use sequence::*;
 mod layout;
@@ -825,6 +827,7 @@ pub struct Contributions {
     mathematical_conversions:Vec<ContributionHandle<ConversionContribution>>,
     objects: BTreeMap<String, ContributionHandle<ObjectContribution>>,
     tools: BTreeMap<String, ContributionHandle<ToolContribution>>,
+    extensions:Vec<ContributionHandle<ToolExtensionContribution>>,
     workspaces: BTreeMap<String, ContributionHandle<Workspace>>,
     hit_bounds:std::sync::Mutex<BTreeMap<u64,(Object,Option<[f64;4]>)>>,
     geometry_cache:std::sync::Mutex<GeometryCache>,
@@ -860,7 +863,7 @@ impl Contributions {
         Self{
             intersection_solvers:self.intersection_solvers.clone(),
             mathematical_conversions:self.mathematical_conversions.clone(),
-            objects:self.objects.clone(),tools:self.tools.clone(),
+            objects:self.objects.clone(),tools:self.tools.clone(),extensions:self.extensions.clone(),
             workspaces:self.workspaces.clone(),
             ..Self::default()
         }
@@ -877,6 +880,11 @@ impl Contributions {
                     ToolContribution::KIND => {
                         let handle = snapshot.get::<ToolContribution>(id).ok_or("invalid tool contribution")?;
                         if result.tools.insert(id.into(), handle).is_some() { return Err(format!("ambiguous tool {id}").into()); }
+                    }
+                    ToolExtensionContribution::KIND => {
+                        let handle=snapshot.get::<ToolExtensionContribution>(id).ok_or("invalid tool extension")?;
+                        if result.extensions.iter().any(|e|e.id()==id){return Err(format!("ambiguous tool extension {id}").into());}
+                        result.extensions.push(handle);
                     }
                     ConversionContribution::KIND => {
                         let handle=snapshot.get::<ConversionContribution>(id).ok_or("invalid mathematical conversion")?;
@@ -898,6 +906,8 @@ impl Contributions {
         }
         result.mathematical_conversions.sort_by(|a,b|b.priority().cmp(&a.priority()).then_with(||a.id().cmp(b.id())));
         result.intersection_solvers.sort_by(|a,b|b.priority().cmp(&a.priority()).then_with(||a.id().cmp(b.id())));
+        result.extensions.sort_by(|a,b|a.0.order().cmp(&b.0.order()).then_with(||a.id().cmp(b.id())));
+        result.drop_unused_extensions();
         Ok(result)
     }
     fn mathematical_views(&self,object:&Object,index:usize,curve:&dyn Curve)->Arc<RepresentationSet>{
@@ -913,8 +923,13 @@ impl Contributions {
     pub fn restrict_tools(mut self, enabled:impl Fn(&str)->bool)->Self{
         self.tools.retain(|id,_|enabled(id));
         self.workspaces.retain(|_,w|w.tools.iter().any(|id|self.tools.contains_key(id)));
+        self.drop_unused_extensions();
         self
     }
+    fn drop_unused_extensions(&mut self){
+        self.extensions.retain(|e|self.tools.values().any(|t|e.0.offered_with(t.0.as_ref())));
+    }
+    pub fn extensions(&self)->impl Iterator<Item=&dyn ToolExtension>{self.extensions.iter().map(|e|e.0.as_ref())}
     pub fn tool_ids(&self) -> impl Iterator<Item = &str> { self.tools.keys().map(String::as_str) }
     pub fn object_ids(&self) -> impl Iterator<Item = &str> { self.objects.keys().map(String::as_str) }
     pub fn workspaces(&self) -> impl Iterator<Item = &Workspace> { self.workspaces.values().map(|w| &**w) }
