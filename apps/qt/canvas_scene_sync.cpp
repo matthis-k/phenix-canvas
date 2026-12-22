@@ -150,7 +150,11 @@ void CanvasItem::reload(bool reset) {
     if(appendPacket){
         for(const auto &id:suffix){m_order.append(id);m_liveIds.append(id);}
     }else m_order=nextOrder;
-    if(scene.contains("layer_order"))m_layerOrder=scene.value("layer_order").toArray();
+    bool cameraOnly=!sceneChanged;
+    if(scene.contains("layer_order")){
+        const auto layers=scene.value("layer_order").toArray();
+        cameraOnly=cameraOnly&&layers==m_layerOrder;m_layerOrder=layers;
+    }
     const auto liveIds=!appendPacket&&scene.contains("live_ids")?scene.value("live_ids").toArray():m_liveIds;
     if(!appendPacket&&(reset||liveIds!=m_liveIds)){
         QSet<QString> live;
@@ -160,6 +164,11 @@ void CanvasItem::reload(bool reset) {
         }
         m_liveIds=liveIds;
     }
+    // The core always sends an overlay; often it draws nothing.
+    const auto extras=[&]{
+        return std::any_of(m_preparedOverlay.begin(),m_preparedOverlay.end(),[](const PreparedGroup &g){return !g.primitives.empty()||g.contact;});
+    };
+    const bool hadExtras=extras()||!m_hover.isEmpty();
     m_overlay={};m_preparedOverlay.clear();
     for(qsizetype i=0;i<groups.size();++i){
         const auto group=groups.at(i).toObject();
@@ -230,6 +239,7 @@ void CanvasItem::reload(bool reset) {
     // An implicit full QQuickPaintedItem update can be narrowed by
     // subsequent cursor damage before Qt syncs. Commit a real rectangle
     // for scene/view changes; hover-only updates still stay local.
-    if(sceneChanged||viewChanged)repaintDocumentPaint();
+    if(cameraOnly&&!hadExtras&&!extras()&&m_hybrid)QQuickPaintedItem::update();
+    else if(sceneChanged||viewChanged)repaintDocumentPaint();
     else update();
 }

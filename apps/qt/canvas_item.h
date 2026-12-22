@@ -358,13 +358,11 @@ public:
         connect(&m_zoomSettle,&QTimer::timeout,this,[this]{
             m_rasterInteractive=false;
             update(); // exact raster resolution after interaction settles
-            if(!m_prefetchDelta.isNull()&&!m_drawing)m_prefetchIdle.start();
         });
-        m_prefetchIdle.setSingleShot(true);
-        m_prefetchIdle.setInterval(80);
-        connect(&m_prefetchIdle,&QTimer::timeout,this,[this]{
-            if(!m_open||m_drawing||m_rasterInteractive||m_navigating||m_prefetchDelta.isNull())return;
-            m_prefetchRequested=true;update();
+        m_preloadIdle.setSingleShot(true);
+        m_preloadIdle.setInterval(16);
+        connect(&m_preloadIdle,&QTimer::timeout,this,[this]{
+            if(*m_preloadPending&&m_open&&!m_drawing&&!m_rasterInteractive)QQuickPaintedItem::update();
         });
         m_save.setSingleShot(true);
         m_save.setInterval(350);
@@ -1489,21 +1487,13 @@ protected:
                      quint64 timestamp,Qt::KeyboardModifiers modifiers,const QJsonArray &nativeContacts={});
     void touchUngrabEvent() override;
     bool navigate(const QJsonObject &base,QPointF from,QPointF to,double factor,bool interactive=false,double rotation=0.){
-        const auto previousView=viewTransform(m_view);
-        m_prefetchIdle.stop();m_prefetchRequested=false;
         if(!canvas_navigate(json(base).constData(),from.x(),from.y(),to.x(),to.y(),factor,rotation))return false;
         reload();
         if(interactive&&m_hybrid){
             m_rasterInteractive=true;
-            const auto nextView=viewTransform(m_view);
-            const bool linearChanged=!canvas_detail::sameCameraLinear(previousView,nextView);
-            if(!linearChanged){
-                const QPointF delta(nextView.dx()-previousView.dx(),nextView.dy()-previousView.dy());
-                if(!delta.isNull())m_prefetchDelta=delta;
-            }else m_prefetchDelta={};
             m_zoomSettle.start();
         }else{
-            m_rasterInteractive=false;m_zoomSettle.stop();m_prefetchDelta={};
+            m_rasterInteractive=false;m_zoomSettle.stop();
         }
         // Coalesce pan/zoom updates rather than writing on every input event.
         if(!m_viewPreference.isEmpty())m_save.start();
@@ -1801,8 +1791,8 @@ private:
     }
     void resetPageScene(){
         ++m_pageEpoch;
-        m_zoomSettle.stop();m_prefetchIdle.stop();
-        m_rasterInteractive=false;m_prefetchRequested=false;m_prefetchDelta={};
+        m_zoomSettle.stop();m_preloadIdle.stop();
+        m_rasterInteractive=false;
         m_groups.clear();m_preparedGroups.clear();
         m_cache = {};
         m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
@@ -1989,6 +1979,7 @@ private:
     }
     // Request a complete item paint after the new background and scene
     // arrive together; the retained Rust delta and geometry remain exact.
+    void update(const QRect &area={}){m_sceneTouched=true;QQuickPaintedItem::update(area);}
     void repaintDocumentPaint(){
         update(boundingRect().toAlignedRect());
         if(window())window()->update();
@@ -2058,7 +2049,7 @@ private:
             fail("Invalid gesture invocation");return;
         }
         m_rasterInteractive=false;m_zoomSettle.stop();
-        m_prefetchIdle.stop();m_prefetchRequested=false;m_prefetchDelta={};
+        m_preloadIdle.stop();
         m_gesture.begin(tool,invocation);
         m_drawing = true;
         m_preview = {};m_preparedPreview.clear();
@@ -3479,7 +3470,8 @@ private:
     // repaints only its own area. Positions are lattice pixels.
     struct TileBase { QImage image; canvas_detail::TileMembers members; };
     struct HybridRoot : QSGClipNode {
-        HybridRoot(){
+        // Keeps several screens, so returning to a place needs no painting.
+        explicit HybridRoot(size_t screenBytes):tiles(std::clamp<size_t>(6*screenBytes,64u<<20,128u<<20),CANVAS_RASTER_TILE_SIDE){
             appendChildNode(desk);
             appendChildNode(sheet);
             sheet->setGeometry(new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(),4));
@@ -3493,14 +3485,18 @@ private:
         // Charge estimated RGBA storage; native driver allocation and
         // currently visible pinned resources can exceed this LRU budget.
         // One demand pool for both native and raster tiles; no plugin cache.
-        canvas_tiles::Cache<SceneTileResource> tiles{64u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
-        // Separate probationary pool: speculative entries cannot evict
-        // demand entries. Same generic cache, keys and resource handles.
-        canvas_tiles::Cache<RasterTexture> prefetched{4u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
+        canvas_tiles::Cache<SceneTileResource> tiles;
         canvas_tiles::Cache<TileBase> bases{32u*1024u*1024u,CANVAS_RASTER_TILE_SIDE};
         CoveragePlanCache coveragePlans;
         CoverageUnionCache coverageUnions;
         std::optional<QTransform> frozen;
+        // Everything within ready is painted for the frozen camera. While
+        // the view stays inside, a frame only moves these nodes.
+        QRectF ready,bounds,seen,sheetRect;
+        canvas_paper::Style paper;
+        double dpr=0.;
+        std::vector<FrozenNode*> placed;
+        std::vector<std::function<void(const QTransform&)>> followers;
     };
     // A frozen raster stays useful until it looks soft or covers too much.
     static bool frozenUsable(const QTransform &frozen,const QTransform &view,const QRectF &area,double dpr){
@@ -3514,12 +3510,82 @@ private:
         auto *root=static_cast<HybridRoot*>(old);
         if(!root||root->pageEpoch!=m_pageEpoch){
             delete root;
-            root=new HybridRoot;
+            root=new HybridRoot(window()?size_t(std::max(0.,width()*height()*window()->devicePixelRatio()*window()->devicePixelRatio()*4.)):0);
             root->pageEpoch=m_pageEpoch;
         }
         auto *sheet=root->sheet;
         root->setIsRectangular(true);root->setClipRect(boundingRect());
         if(!window()||width()<=0.||height()<=0.)return root;
+        const auto previewView=m_preview.value("view").toObject();
+        const auto view=viewTransform(previewView.isEmpty()?m_view:previewView);
+        root->desk->setRect(m_sheet.isEmpty()?QRectF():boundingRect());
+        root->desk->setColor(pageDeskColor());
+        sheet->setIsRectangular(m_sheet.isEmpty());
+        sheet->setClipRect(boundingRect());
+        if(!m_sheet.isEmpty()){
+            auto *vertices=sheet->geometry()->vertexDataAsPoint2D();
+            const QPointF corners[]={m_sheet.topLeft(),m_sheet.bottomLeft(),m_sheet.topRight(),m_sheet.bottomRight()};
+            for(int i=0;i<4;++i){
+                const auto pt=view.map(corners[i]);
+                vertices[i].set(float(pt.x()),float(pt.y()));
+            }
+            sheet->markDirty(QSGNode::DirtyGeometry);
+        }
+        const double dpr=window()->devicePixelRatio();
+        const QSize pixels(qCeil(width()*dpr),qCeil(height()*dpr));
+        // While the camera moves, committed content keeps the pixels of one
+        // frozen camera and the GPU moves them. Settling, or drawing, returns
+        // to the exact camera.
+        const bool moving=m_rasterInteractive&&!m_drawing;
+        const bool reusable=root->frozen&&frozenUsable(*root->frozen,view,boundingRect(),dpr);
+        if(!moving||!reusable)root->frozen=view;
+        const QTransform frozen=*root->frozen;
+        const QTransform drift=frozen==view?QTransform{}:frozen.inverted()*view;
+        const QRectF frozenArea=drift.isIdentity()?boundingRect():drift.inverted().mapRect(boundingRect());
+        constexpr double tileSide=CANVAS_RASTER_TILE_SIDE;
+        const double reserve=tileSide/dpr/2.;
+        const bool cached=m_hybridTiles&&m_cull&&m_contactCull&&!m_measureContactCull;
+        if(moving&&reusable&&cached&&!m_sceneTouched&&!*m_preloadPending&&
+           root->bounds==boundingRect()&&root->dpr==dpr&&root->sheetRect==m_sheet&&root->paper==effectivePaper()&&
+           root->ready.contains(frozenArea.adjusted(-reserve,-reserve,reserve,reserve))){
+            for(auto *node:root->placed)node->place(drift);
+            for(const auto &follow:root->followers)follow(view);
+            root->seen=frozenArea;++m_hybridCameraFrames;
+            return root;
+        }
+        const QRect frozenViewport=drift.isIdentity()?QRect(QPoint(0,0),pixels):
+            QRectF(frozenArea.topLeft()*dpr,frozenArea.size()*dpr).toAlignedRect();
+        // Prepare one tile beyond every edge, aligned to the tiles so that
+        // small movements ask for the same content.
+        const QRect wide=[&]{
+            if(!cached)return frozenViewport;
+            const double gx=canvas_tiles::PixelPhase(frozen.dx()*dpr).grid,gy=canvas_tiles::PixelPhase(frozen.dy()*dpr).grid;
+            const auto low=[&](double v,double grid){return (std::floor((v-grid)/tileSide)-1.)*tileSide+grid;};
+            const auto high=[&](double v,double grid){return (std::ceil((v-grid)/tileSide)+1.)*tileSide+grid;};
+            const QRectF area(QPointF(low(frozenViewport.left(),gx),low(frozenViewport.top(),gy)),
+                QPointF(high(frozenViewport.x()+frozenViewport.width(),gx),high(frozenViewport.y()+frozenViewport.height(),gy)));
+            return area.width()*area.height()<=.9*CANVAS_RASTER_MAX_TILES*tileSide*tileSide?area.toRect():frozenViewport;
+        }();
+        const QRectF wideArea(QPointF(wide.topLeft())/dpr,QSizeF(wide.size())/dpr);
+        // Tiles in the direction of travel come first.
+        const QPointF travel=root->seen.isNull()?QPointF{}:frozenArea.center()-root->seen.center();
+        const double travelled=std::hypot(travel.x(),travel.y());
+        const QPointF ahead=frozenArea.center()+(travelled>.5&&travelled<frozenArea.width()?
+            QPointF(travel.x()/travelled*frozenArea.width()/2.,travel.y()/travelled*frozenArea.height()/2.):QPointF{});
+        QElapsedTimer preloadClock;size_t preloads=0;
+        bool missing=false;
+        // Optional work has its own small budget. It must not depend on how
+        // long the visible content took, or busy pages would never prepare.
+        const auto preload=[&]{
+            if(!preloadClock.isValid())preloadClock.start();
+            if(m_drawing||!canvas_render_preload_allowed(uint64_t(preloadClock.nsecsElapsed()),preloads,!moving)){missing=true;return false;}
+            ++preloads;++m_hybridPreloaded;return true;
+        };
+        root->placed.clear();root->followers.clear();
+        const auto place=[&](FrozenNode *node,const QTransform &shown,bool follows=true){
+            node->place(shown);
+            if(follows)root->placed.push_back(node);
+        };
         auto previous=std::exchange(root->nodes,{});
         // Reconcile the ordered scene in place. Detaching every retained
         // node dirties Qt's batching state even on a one-chunk pen update.
@@ -3538,35 +3604,10 @@ private:
             root->nodes.insert(key,node);
             return node;
         };
-        const auto previewView=m_preview.value("view").toObject();
-        const auto view=viewTransform(previewView.isEmpty()?m_view:previewView);
-        root->desk->setRect(m_sheet.isEmpty()?QRectF():boundingRect());
-        root->desk->setColor(pageDeskColor());
-        sheet->setIsRectangular(m_sheet.isEmpty());
-        sheet->setClipRect(boundingRect());
-        if(!m_sheet.isEmpty()){
-            auto *vertices=sheet->geometry()->vertexDataAsPoint2D();
-            const QPointF corners[]={m_sheet.topLeft(),m_sheet.bottomLeft(),m_sheet.topRight(),m_sheet.bottomRight()};
-            for(int i=0;i<4;++i){
-                const auto pt=view.map(corners[i]);
-                vertices[i].set(float(pt.x()),float(pt.y()));
-            }
-            sheet->markDirty(QSGNode::DirtyGeometry);
-        }
-        const double dpr=window()->devicePixelRatio();
-        const QSize pixels(qCeil(width()*dpr),qCeil(height()*dpr));
         const auto viewKey=QString::fromUtf8(json(previewView.isEmpty()?m_view:previewView))+"/"+QString::number(pixels.width())+"x"+QString::number(pixels.height());
         const QRect viewport(QPoint(0,0),pixels);
-        // While the camera moves, committed content keeps the pixels of one
-        // frozen camera and the GPU moves them. Only newly exposed tiles are
-        // painted. Settling, or drawing, returns to the exact camera.
-        const bool moving=m_rasterInteractive&&!m_drawing;
-        if(!moving||!root->frozen||!frozenUsable(*root->frozen,view,boundingRect(),dpr))root->frozen=view;
-        const QTransform frozen=*root->frozen;
-        const QTransform drift=frozen==view?QTransform{}:frozen.inverted()*view;
-        const QRectF frozenArea=drift.isIdentity()?boundingRect():drift.inverted().mapRect(boundingRect());
-        const QRect frozenViewport=drift.isIdentity()?viewport:
-            QRectF(frozenArea.topLeft()*dpr,frozenArea.size()*dpr).toAlignedRect();
+        // Content for the current camera alone needs a full pass per frame.
+        bool dynamic=false;
         QRect runBounds,frozenBounds;
         bool unbounded=false;
         auto extendBounds=[&](const PreparedGroup &g,const QTransform &transform)->QRectF{
@@ -3576,7 +3617,7 @@ private:
             runBounds=runBounds.united(b.intersected(QRectF(viewport)).toAlignedRect());
             const auto f=drift.isIdentity()?b:
                 (transform*frozen*QTransform::fromScale(dpr,dpr)).mapRect(g.bounds).adjusted(-4,-4,4,4);
-            frozenBounds=frozenBounds.united(f.intersected(QRectF(frozenViewport)).toAlignedRect());
+            frozenBounds=frozenBounds.united(f.intersected(QRectF(wide)).toAlignedRect());
             return f;
         };
         auto *paper=static_cast<QSGSimpleRectNode*>(retain("paper",[&]{return new QSGSimpleRectNode;}));
@@ -3584,6 +3625,7 @@ private:
         if(m_paper.pattern!=canvas_paper::Pattern::Plain) {
             auto *marks=static_cast<canvas_paper::SceneMarks*>(retain("paper-marks",[]{return new canvas_paper::SceneMarks;}));
             marks->sync(effectivePaper(),view,boundingRect());
+            root->followers.push_back([this,marks](const QTransform &v){marks->sync(effectivePaper(),v,boundingRect());});
         }
         using Paint=std::function<void(QPainter*)>;
         std::vector<Paint> run;
@@ -3592,12 +3634,6 @@ private:
         std::vector<std::pair<QRectF,QString>> stable;
         QString runKey;
         int runIndex=0;
-        const bool prefetch=m_prefetchRequested.exchange(false)&&!m_drawing&&!m_rasterInteractive&&!m_navigating;
-        const QPointF prefetchDelta=m_prefetchDelta*dpr;
-        // One idle pass, no self-rescheduling. Optional work never runs
-        // on the active stroke path or an interactive navigation frame.
-        QElapsedTimer prefetchClock;prefetchClock.start();
-        size_t prefetchCompleted=0;
         // Flushes may be nested by contact/coverage composition. Attribute
         // inclusive elapsed times separately, not as additive stage totals.
         struct StageTimer {
@@ -3623,7 +3659,8 @@ private:
             // Only identified, committed content may keep the frozen camera.
             const QTransform &camera=stableRun?frozen:view;
             const QTransform &shown=stableRun?drift:QTransform{};
-            const QRect area=stableRun?frozenViewport:viewport;
+            const QRect area=stableRun?wide:viewport;
+            dynamic=dynamic||!stableRun;
             const QRect extent=unbounded?area:(stableRun?frozenBounds:runBounds).intersected(area);
             const auto key=stableRun?"raster:stable:"+canvas_detail::rasterKey(frozen)+":"+QString::number(dpr,'g',17)+
                     QStringLiteral(":%1,%2,%3,%4:").arg(extent.x()).arg(extent.y()).arg(extent.width()).arg(extent.height())+exactSignature
@@ -3674,8 +3711,7 @@ private:
                 };
                 std::vector<TileIdentity> identities;identities.reserve(work.count);
                 const auto placed=[&](const CanvasRasterTile &tile){return QRectF(tile.screen_x/dpr,tile.screen_y/dpr,side/dpr,side/dpr);};
-                // A turned viewport covers corner tiles nobody can see.
-                const auto onScreen=[&](size_t i){return shown.isIdentity()||shown.mapRect(placed(work.work[i].tile)).intersects(boundingRect());};
+                const auto onScreen=[&](size_t i){return shown.mapRect(placed(work.work[i].tile)).intersects(boundingRect());};
                 const auto membersOf=[&](size_t i){
                     canvas_detail::TileMembers result;const auto &w=work.work[i];result.reserve(w.member_count);
                     for(size_t n=0;n<w.member_count;++n){
@@ -3723,9 +3759,9 @@ private:
                 for(size_t i=0;i<work.count;++i){
                     identities.push_back(identify(work.work[i],work.members));
                     const auto &identity=identities.back();
-                    bool missing=onScreen(i)&&!previous.contains(identity.node)&&!root->tiles.contains(identity.key,identity.scope)&&!root->prefetched.contains(identity.key,identity.scope);
-                    if(missing){patched[i]=patchTile(i);missing=patched[i].isNull();}
-                    cold.push_back(missing);
+                    bool absent=onScreen(i)&&!previous.contains(identity.node)&&!root->tiles.contains(identity.key,identity.scope);
+                    if(absent){patched[i]=patchTile(i);absent=patched[i].isNull();}
+                    cold.push_back(absent);
                 }
                 // Paint each cold strip once, then extract guttered tiles.
                 // The core decides membership, batching and ordering;
@@ -3771,12 +3807,6 @@ private:
                     const auto &identity=identities[i];
                     bool hit=false;
                     auto texture=root->tiles.acquire(identity.key,identity.scope,[&]()->std::optional<std::pair<SceneTileResource,size_t>>{
-                        if(const auto *prepared=root->prefetched.get(identity.key,identity.scope)){
-                            auto resource=*prepared;
-                            root->prefetched.remove(identity.key,identity.scope);
-                            ++m_hybridPrefetchHits;
-                            return std::make_pair(SceneTileResource{std::move(resource)},size_t(side+2*gutter)*size_t(side+2*gutter)*4);
-                        }
                         auto image=rasterTile(i);
                         if(image.isNull())return std::nullopt;
                         ++m_hybridTileRasters;
@@ -3800,20 +3830,34 @@ private:
                 // allocation failure falls back to complete paint, never
                 // holes or duplicated translucent paint.
                 std::vector<RasterTexture> ready;
+                std::vector<size_t> neighbors;
                 if(tiled){
                     ready.resize(work.count);
                     for(size_t i=0;i<work.count;++i){
                         const auto &identity=identities[i];
-                        if(!onScreen(i)||previous.contains(identity.node))continue;
+                        if(previous.contains(identity.node))continue;
+                        if(!onScreen(i)){neighbors.push_back(i);continue;}
                         auto texture=acquireTexture(i);
                         if(!texture){tiled=false;break;}
                         ready[i]=std::move(*texture);
                     }
+                    const auto distance=[&](size_t i){
+                        const auto d=placed(work.work[i].tile).center()-ahead;return d.x()*d.x()+d.y()*d.y();
+                    };
+                    std::sort(neighbors.begin(),neighbors.end(),[&](size_t a,size_t b){return distance(a)<distance(b);});
+                    if(tiled)for(size_t i:neighbors){
+                        const auto &identity=identities[i];
+                        if(!root->tiles.contains(identity.key,identity.scope)){
+                            if(!preload())continue;
+                            patched[i]=patchTile(i);
+                        }
+                        if(auto texture=acquireTexture(i))ready[i]=std::move(*texture);
+                    }
                 }
                 if(tiled)for(size_t i=0;i<work.count;++i){
-                    if(!onScreen(i))continue;
                     const auto &identity=identities[i];
                     if(previous.contains(identity.node))++m_hybridTileHits;
+                    else if(!ready[i])continue;
                     auto *node=static_cast<FrozenNode*>(retain(identity.node,[&]()->QSGNode*{
                         if(!ready[i])return nullptr;
                         auto *tile=new RasterTileNode(ready[i]);
@@ -3823,29 +3867,12 @@ private:
                     }));
                     if(!node)continue;
                     node->content<RasterTileNode>()->setRect(placed(work.work[i].tile));
-                    node->place(shown);
-                }
-                if(tiled&&prefetch&&canvas_render_optional_work_allowed(uint64_t(prefetchClock.nsecsElapsed()),prefetchCompleted,1)){
-                    const CanvasDamageRect fullView{0.,0.,double(pixels.width()),double(pixels.height())};
-                    std::unique_ptr<CanvasRasterPlan,decltype(&canvas_raster_plan_free)> lead(
-                        canvas_raster_prefetch_plan(fullView,gridX,gridY,prefetchDelta.x(),prefetchDelta.y(),objects.data(),objects.size()),canvas_raster_plan_free);
-                    const auto candidates=canvas_raster_plan_view(lead.get());
-                    for(size_t i=0;i<candidates.count;++i){
-                        const auto &w=candidates.work[i];
-                        const auto identity=identify(w,candidates.members);
-                        if(root->tiles.contains(identity.key,identity.scope)||root->prefetched.contains(identity.key,identity.scope))continue;
-                        if(!canvas_render_optional_work_allowed(uint64_t(prefetchClock.nsecsElapsed()),prefetchCompleted,1))break;
-                        ++prefetchCompleted;
-                        auto image=paintStrip(w.tile,1,candidates.members+w.member_start,w.member_count);
-                        if(image.isNull())continue;
-                        RasterTexture texture(window()->createTextureFromImage(image));
-                        if(!texture)continue;
-                        root->prefetched.put(identity.key,std::move(texture),size_t(image.sizeInBytes()),identity.scope);
-                        ++m_hybridPrefetchPrepared;
-                    }
+                    place(node,shown);
                 }
             }
-            if(!tiled&&!extent.isEmpty())if(auto *node=static_cast<FrozenNode*>(retain(key,[&]()->QSGNode*{
+            const bool wanted=!tiled&&!extent.isEmpty()&&(!stableRun||previous.contains(key)||
+                shown.mapRect(QRectF(QPointF(extent.topLeft())/dpr,QSizeF(extent.size())/dpr)).intersects(boundingRect())||preload());
+            if(wanted)if(auto *node=static_cast<FrozenNode*>(retain(key,[&]()->QSGNode*{
                 QElapsedTimer paintClock;paintClock.start();
                 QImage image(extent.size(),QImage::Format_ARGB32_Premultiplied);
                 if(image.isNull())return nullptr;
@@ -3865,7 +3892,7 @@ private:
                 return new FrozenNode(node);
             }))){
                 node->content<QSGSimpleTextureNode>()->setFiltering(shown.isIdentity()?QSGTexture::Nearest:QSGTexture::Linear);
-                node->place(shown);
+                place(node,shown,stableRun);
             }
             run.clear();stable.clear();runKey.clear();runBounds={};frozenBounds={};unbounded=false;
         };
@@ -3873,6 +3900,7 @@ private:
         // stroke. Live drawing reserves its own two-target working set.
         // Use the same pixel grid and pigment precision at pen-up.
         size_t committedTargetBudget=32u*1024u*1024u;
+        const QRectF nearby=drift.mapRect(wideArea);
         auto mesh=[&](const QString &key,const PreparedGroup &g,const QTransform &transform){
             flush();
             const bool live=key.startsWith("preview:");
@@ -3884,7 +3912,7 @@ private:
             // paths intact; use the conservative native mesh footprint.
             if(!live&&m_hybridTiles&&m_contactCull&&!m_measureContactCull&&g.hasBounds&&transform.isAffine()&&view.isAffine()){
                 const auto b=(transform*view).mapRect(g.bounds.united(g.committedContactBounds)).adjusted(-4.,-4.,4.,4.);
-                if(std::isfinite(b.left())&&std::isfinite(b.top())&&std::isfinite(b.right())&&std::isfinite(b.bottom())&&!b.intersects(boundingRect()))return;
+                if(std::isfinite(b.left())&&std::isfinite(b.top())&&std::isfinite(b.right())&&std::isfinite(b.bottom())&&!b.intersects(nearby))return;
             }
             const auto bytes=pixels.width()>0&&pixels.height()>0?canvas_contact_accumulation_bytes(
                 uint32_t(pixels.width()),uint32_t(pixels.height()),8,std::min(committedTargetBudget,size_t(32u*1024u*1024u))):0;
@@ -3894,10 +3922,17 @@ private:
                 auto *node=static_cast<AccumulatedContactNode*>(retain("accumulated:"+key,[&]{return new AccumulatedContactNode(window(),live?m_contactAccumulationCheckpoint:nullptr,m_contactAccumulationCulled,m_contactTargetAllocations);}));
                 node->sync(g.contact,transform*view,boundingRect(),dpr,m_contactCull,live&&m_contactReferenceReplay);
                 if(m_measureContactCull)m_contactVisibleChunks.fetch_add(node->visibleChunks());
+                if(live)dynamic=true;
+                else root->followers.push_back([this,node,contact=g.contact,transform,dpr](const QTransform &v){
+                    node->sync(contact,transform*v,boundingRect(),dpr,true);
+                });
                 return;
             }
             auto *node=static_cast<TexturedContactNode*>(retain("contact:"+key,[]{return new TexturedContactNode;}));
             node->sync(g.contact,transform*view,boundingRect(),m_contactCull);
+            root->followers.push_back([this,node,contact=g.contact,transform](const QTransform &v){
+                node->sync(contact,transform*v,boundingRect(),true);
+            });
             if(m_measureContactCull)m_contactVisibleChunks.fetch_add(node->visibleChunks());
         };
         QSet<QString> hidden;
@@ -3952,11 +3987,11 @@ private:
             // primitives on the ordinary paint path, in original order.
             // The compiled result is shared by all strips in this frame.
             // Filter against the entire device viewport plus complete
-            // lattice tiles and prefetch reach, never the first strip.
+            // lattice tiles and preload reach, never the first strip.
             const auto visibilityDevice=frozen*QTransform::fromScale(dpr,dpr);
             const bool cullComponents=m_cull&&m_hybridTiles&&visibilityDevice.isAffine();
-            constexpr double margin=2.*CANVAS_RASTER_TILE_SIDE+2.*CANVAS_RASTER_TILE_GUTTER+8.;
-            const auto visibilityExtent=QRectF(frozenViewport).adjusted(-margin,-margin,margin,margin);
+            constexpr double margin=CANVAS_RASTER_TILE_SIDE+2.*CANVAS_RASTER_TILE_GUTTER+8.;
+            const auto visibilityExtent=QRectF(wide).adjusted(-margin,-margin,margin,margin);
             run.push_back([this,root,items=std::move(items),compiled=std::optional<QTransform>{},
                 fills=CoveragePlan{},fallback=std::vector<std::pair<const PreparedPrimitive*,QTransform>>{},
                 cullComponents,visibilityDevice,visibilityExtent](QPainter *p) mutable {
@@ -4010,9 +4045,9 @@ private:
                 for(const auto &entry:contactRun){
                     members.push_back({{entry.key.toULongLong(),entry.group->generation},entry.group->contact,entry.group->committedContactBounds});
                 }
-                auto *node=static_cast<FrozenNode*>(retain(scope,[&]{return new FrozenNode(new ContactRunNode(window(),&root->tiles,m_contactRunCounters));}));
-                node->content<ContactRunNode>()->sync(std::move(members),scope,contactRun.front().transform,frozen,frozenArea,dpr);
-                node->place(drift);
+                auto *node=static_cast<FrozenNode*>(retain(scope,[&]{return new FrozenNode(new ContactRunNode(window(),&root->tiles,m_contactRunCounters,m_preloadPending));}));
+                node->content<ContactRunNode>()->sync(std::move(members),scope,contactRun.front().transform,frozen,frozenArea,wideArea,ahead,dpr,m_drawing,!moving);
+                place(node,drift);
             }
             contactRun.clear();
         };
@@ -4069,14 +4104,14 @@ private:
         };
         QElapsedTimer traversalClock;if(m_measureFrameStages)traversalClock.start();
         // Query a conservative world AABB of the full device viewport
-        // plus complete lattice tiles and the optional leading prefetch band.
+        // plus complete lattice tiles and the preloaded neighbors.
         // Direct-paint comparison retains exhaustive traversal. Contact
         // and coverage barriers are unconditional candidates; changed
         // preview sources and their successors are explicitly included.
         SceneQuery candidates(nullptr,canvas_ordered_query_free);
         if(m_sceneBounds&&m_cull&&m_hybridTiles){
-            constexpr double margin=2.*CANVAS_RASTER_TILE_SIDE+2.*CANVAS_RASTER_TILE_GUTTER+8.;
-            candidates=sceneCandidates(frozen*QTransform::fromScale(dpr,dpr),QRectF(frozenViewport),margin,true,previewSceneSlots(hidden,transforms));
+            constexpr double margin=CANVAS_RASTER_TILE_SIDE+2.*CANVAS_RASTER_TILE_GUTTER+8.;
+            candidates=sceneCandidates(frozen*QTransform::fromScale(dpr,dpr),QRectF(wide),margin,true,previewSceneSlots(hidden,transforms));
         }
         const auto query=canvas_ordered_query_view(candidates.get());
         const auto count=candidates?query.count:size_t(m_order.size());
@@ -4138,6 +4173,11 @@ private:
         }
         flush();
         for(auto *node:previous){sheet->removeChildNode(node);delete node;}
+        root->ready=dynamic?QRectF{}:wideArea;
+        root->bounds=boundingRect();root->dpr=dpr;root->sheetRect=m_sheet;root->paper=effectivePaper();root->seen=frozenArea;
+        *m_preloadPending=missing;m_sceneTouched=false;
+        // Graphite reports missing neighbors only once it has rendered.
+        if(cached&&!moving&&!m_drawing)QMetaObject::invokeMethod(this,[this]{m_preloadIdle.start();},Qt::QueuedConnection);
         return root;
     }
     // Select the native backend from Qt's graphics capabilities, once per
@@ -4172,7 +4212,7 @@ private:
     std::atomic<quint64> m_sceneVisited{0},m_sceneTraversalNs{0},m_sceneRasterFlushNs{0},
         m_sceneContactFlushNs{0},m_sceneCoverageFlushNs{0},m_scenePlanNs{0},m_sceneRasterEntries{0};
     std::atomic<quint64> m_hybridCoverageCompiles{0},m_hybridCoverageReuses{0};
-    std::atomic<quint64> m_hybridPrefetchPrepared{0},m_hybridPrefetchHits{0};
+    std::atomic<quint64> m_hybridPreloaded{0},m_hybridCameraFrames{0};
     QString m_graphitePath;
     InputAdapter m_input;
     QJsonArray m_profile;
@@ -4269,13 +4309,15 @@ private:
     QThreadPool m_saveWorker;
     quint64 m_autosaveToken=0,m_saveRevision=0;
     bool m_autosaveRunning=false,m_autosavePending=false;
-    QTimer m_frame, m_save, m_hold,m_penHold,m_zoomSettle,m_prefetchIdle,m_nativeRotationIdle,m_zoomHudIdle,m_panHudIdle;
+    QTimer m_frame, m_save, m_hold,m_penHold,m_zoomSettle,m_preloadIdle,m_nativeRotationIdle,m_zoomHudIdle,m_panHudIdle;
     QPointF m_penHoldOrigin;
     QVariantList m_penHoldSections;
     bool m_pointerSettingsMouse=false;
     std::optional<qint64> m_contextPenDevice;
-    QPointF m_prefetchDelta;
-    std::atomic<bool> m_prefetchRequested{false};
+    // Neighboring content is still missing; written by the render thread.
+    std::shared_ptr<std::atomic<bool>> m_preloadPending=std::make_shared<std::atomic<bool>>(false);
+    // Anything but the camera changed since the scene was last built.
+    bool m_sceneTouched=true;
     bool m_rasterInteractive=false;
     QPointF m_holdOrigin;
     QPointF m_penHoverPosition;

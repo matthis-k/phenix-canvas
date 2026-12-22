@@ -1108,7 +1108,7 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         ok &= check(canvas_detail::cameraScale(quarter)==2.&&canvas_detail::cameraScale(half)==2.,
             "camera scale survives quarter and half turns");
         ok &= check(!canvas_detail::sameCameraLinear(straight,quarter)&&canvas_detail::sameCameraLinear(quarter,moved),
-            "only translation permits pan-only prefetch");
+            "a turn changes the linear part of the camera, a pan does not");
         ok &= check(canvas_detail::rasterKey(straight)!=canvas_detail::rasterKey(quarter)&&
             canvas_detail::rasterKey(quarter)!=canvas_detail::rasterKey(half),
             "raster orientation is part of tile identity");
@@ -1736,6 +1736,7 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
             const auto allocations=m_contactTargetAllocations->load();
             const auto reused=m_contactRunCounters->reused.load(),replayed=m_contactRunCounters->replayed.load();
             const auto fallbacks=m_contactRunCounters->fallbacks.load();
+            const auto cameraFrames=m_hybridCameraFrames.load();
             for(int i=0;i<13;++i){
                 timer.restart();
                 if(!navigate(graphiteBase,{320,150},{320,150},scale*(1.+.004*i),true))return false;
@@ -1749,7 +1750,7 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
             std::fprintf(stderr,"dense spatial composition scale=%d reused=%zu replayed=%zu fallbacks=%zu\n",scale,
                 m_contactRunCounters->reused.load()-reused,m_contactRunCounters->replayed.load()-replayed,
                 m_contactRunCounters->fallbacks.load()-fallbacks);
-            if(!check(m_contactRunCounters->reused.load()>reused&&m_contactRunCounters->fallbacks.load()==fallbacks,
+            if(!check((m_contactRunCounters->reused.load()>reused||m_hybridCameraFrames.load()>cameraFrames)&&m_contactRunCounters->fallbacks.load()==fallbacks,
                 "dense interactive zoom reuses composed document tiles"))return false;
             const auto tag=QString::number(scale)+"x";
             report(33,"graphite_dense_zoom_"+tag+"_navigation",nav);
@@ -1767,6 +1768,7 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
         {
             const auto reused=m_contactRunCounters->reused.load();
             const auto fallbacks=m_contactRunCounters->fallbacks.load();
+            const auto cameraFrames=m_hybridCameraFrames.load();
             std::vector<double> elapsed;
             QImage last;
             for(int i=1;i<=12;++i){
@@ -1776,7 +1778,7 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
                 elapsed.push_back(timer.nsecsElapsed()/1e6);
                 if(last.isNull())return false;
             }
-            if(!check(m_contactRunCounters->reused.load()>reused&&m_contactRunCounters->fallbacks.load()==fallbacks,
+            if(!check((m_contactRunCounters->reused.load()>reused||m_hybridCameraFrames.load()>cameraFrames)&&m_contactRunCounters->fallbacks.load()==fallbacks,
                 "dense fractional pan reuses composed tiles"))return false;
             report(33,"graphite_dense_fractional_pan_combined",elapsed);
             if(!last.save(artifactDir+"/graphite-dense-fractional-pan.png"))return false;
@@ -1920,13 +1922,13 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
         const auto exactFinal=capture();
         if(!navigate(base,{320,240},{320,240},1.))return false;
         if(capture().isNull())return false;
-        const auto zoomHits=m_hybridTileHits.load();
+        const auto zoomHits=m_hybridTileHits.load()+m_hybridCameraFrames.load();
         for(int i=0;i<12;++i){
             if(!zoom(i,true))return false;
             timer.restart();const auto image=capture();interactiveZoom.push_back(timer.nsecsElapsed()/1e6);
             if(image.isNull())return false;
         }
-        if(!check(m_hybridTileHits.load()>zoomHits,"interactive zoom reuses painted tiles"))return false;
+        if(!check(m_hybridTileHits.load()+m_hybridCameraFrames.load()>zoomHits,"interactive zoom reuses painted tiles"))return false;
         m_zoomSettle.stop();m_rasterInteractive=false;update();
         if(!check(capture()==exactFinal,"interactive zoom settles to exact pixels"))return false;
         report(48,"hybrid_zoom_exact",exactZoom);report(48,"hybrid_zoom_interactive",interactiveZoom);
@@ -1937,10 +1939,12 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
         if(!navigate(coldBase,{0,0},{0,0},2.301,false))return false;
         const auto exactColdReference=capture();
         const auto coldZoomRasters=m_hybridTileRasters.load();
-        const auto coldZoomHits=m_hybridTileHits.load();
+        const auto coldZoomHits=m_hybridTileHits.load()+m_hybridCameraFrames.load();
+        const auto preloaded=m_hybridPreloaded.load();
         if(!navigate(coldBase,{0,0},{0,0},2.4,true)||capture().isNull())return false;
-        if(!check(m_hybridTileHits.load()>coldZoomHits&&m_hybridTileRasters.load()==coldZoomRasters,
-            "a small zoom step paints nothing"))return false;
+        if(!check(m_hybridTileHits.load()+m_hybridCameraFrames.load()>coldZoomHits&&
+            m_hybridTileRasters.load()-coldZoomRasters<=m_hybridPreloaded.load()-preloaded,
+            "a small zoom step paints nothing visible"))return false;
         if(!navigate(coldBase,{0,0},{0,0},2.301,true)||capture().isNull())return false;
         m_zoomSettle.stop();m_rasterInteractive=false;update();
         const auto coldZoomSettled=capture();
@@ -1995,27 +1999,24 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
         m_zoomSettle.stop();m_rasterInteractive=false;update();
         if(!check(capture()==coldPanReference,"cold navigation settles exactly"))return false;
         report(48,"hybrid_cold_pan",coldPanFrames);
-        // Exercise directional prefetch at a fresh resolution.
-        // A completed idle pass must never alter the visible pixels.
+        // Neighbors are painted while idle. Neither that nor frames which
+        // only move finished content may alter the visible pixels.
         if(!navigate(coldPanBase,{0,0},{-320,0},1.75))return false;
-        if(!navigate(m_view,{0,0},{64,0},1.,true))return false;
-        m_zoomSettle.stop();m_rasterInteractive=false;
-        const auto beforePrefetch=capture();
-        const auto prepared=m_hybridPrefetchPrepared.load();
-        const auto prefetchedHits=m_hybridPrefetchHits.load();
-        m_prefetchRequested=true;update();
-        if(!check(capture()==beforePrefetch,"idle prefetch preserves visible pixels"))return false;
-        const auto newPrepared=m_hybridPrefetchPrepared.load()-prepared;
-        if(!navigate(m_view,{0,0},{256,0},1.))return false;
-        timer.restart();const auto predictedPan=capture();const auto predictedMs=timer.nsecsElapsed()/1e6;
-        m_hybridTiles=false;update();
-        if(!check(capture()==predictedPan,"prefetched pan matches direct paint"))return false;
-        m_hybridTiles=true;update();
-        // The deterministic core test checks direction and membership.
-        // The host soft deadline can legitimately decline every task.
-        std::fprintf(stderr,"prefetch prepared=%llu promoted=%llu pan_ms=%.4f\n",
-            static_cast<unsigned long long>(newPrepared),
-            static_cast<unsigned long long>(m_hybridPrefetchHits.load()-prefetchedHits),predictedMs);
+        const auto beforePreload=capture();
+        for(int i=0;i<200&&(i==0||*m_preloadPending);++i){update();if(capture()!=beforePreload){check(false,"preloading preserves visible pixels");return false;}}
+        if(!check(!*m_preloadPending,"preloading finishes"))return false;
+        const auto cameraFrames=m_hybridCameraFrames.load(),painted=m_hybridTileRasters.load();
+        const auto travelBase=m_view;
+        for(const auto &to:{QPointF(40,0),QPointF(64,24),QPointF(-48,-32)}){
+            if(!navigate(travelBase,{0,0},to,1.,true))return false;
+            const auto moved=capture();
+            if(!check(m_hybridTileRasters.load()==painted,"a pan onto prepared content paints nothing"))return false;
+            m_hybridTiles=false;update();const auto direct=capture();m_hybridTiles=true;
+            if(!check(moved==direct,"moved content matches direct paint"))return false;
+            m_zoomSettle.stop();m_rasterInteractive=false;
+            if(!navigate(travelBase,{0,0},{0,0},1.)||capture().isNull())return false;
+        }
+        if(!check(m_hybridCameraFrames.load()==cameraFrames+3,"a pan within prepared content looks nothing up"))return false;
     }
     return true;
 }
@@ -2097,7 +2098,7 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
                 m_hybridCoverageCompiles.load(),m_hybridCoverageReuses.load()};
         };
         auto timed=[&](const QString &stage,int i,auto work){
-            const bool frame=stage.endsWith("_frame_readback")||stage=="prefetch_idle";
+            const bool frame=stage.endsWith("_frame_readback");
             const auto before=frame?snapshotWork():std::array<quint64,13>{};
             auto stageSnapshot=[&]{return std::array<quint64,7>{m_sceneVisited.load(),m_sceneRasterEntries.load(),
                 m_sceneTraversalNs.load(),m_sceneRasterFlushNs.load(),m_sceneContactFlushNs.load(),m_sceneCoverageFlushNs.load(),m_scenePlanNs.load()};};
@@ -2131,7 +2132,6 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
         if(!canvas_benchmark_fixture(path.toUtf8().constData(),c.local,c.remote,c.detail,c.seed,c.random,c.mixed))return false;
         record("fixture_generation",clock.nsecsElapsed()/1e6,0);
         if(!timed("open_and_prepare",0,[&]{return open(QUrl::fromLocalFile(path));}))return false;
-        m_prefetchIdle.stop();m_prefetchRequested=false;m_prefetchDelta={};
         const auto home=QJsonObject{{"scale",1.},{"offset",QJsonObject{{"x",0.},{"y",0.}}}};
         if(!canvas_view(json(home).constData()))return false;
         reload();
@@ -2167,8 +2167,6 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
         if(!initial.save(artifactDir+"/large-"+mode+"-"+name+".png"))return false;
         auto viewFrame=[&](const QString &stage,int i,QPointF delta,double scale,bool interactive){
             if(!timed(stage+"_navigation",i,[&]{return navigate(home,{0,0},delta,scale,interactive);}))return false;
-            // Keep speculative work separate from measured navigation.
-            m_prefetchIdle.stop();m_prefetchRequested=false;m_prefetchDelta={};
             return timed(stage+"_frame_readback",i,[&]{return !capture().isNull();});
         };
         // Independent traces, not a random walk which might drift
@@ -2192,7 +2190,6 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
         for(int i=0;i<8;++i){
             const double scale=i%2?1.15:1.;
             if(!timed("rotate_zoom_navigation",i,[&]{return navigate(home,pivot,pivot,scale,true,angles[i]);}))return false;
-            m_prefetchIdle.stop();m_prefetchRequested=false;m_prefetchDelta={};
             if(!timed("rotate_zoom_frame_readback",i,[&]{return !capture().isNull();}))return false;
         }
         if(!timed("rotation_settle_navigation",0,[&]{return navigate(home,pivot,pivot,1.,false,.35);}))return false;
@@ -2259,19 +2256,11 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
                 if(!timed(tool+"_undo_frame_readback",i,[&]{return !capture().isNull();}))return false;
             }
         }
-        // Prefetch is measured separately from normal navigation.
-        if(expectGpu){
-            if(!viewFrame("prefetch_prepare",0,{0.,0.},1.25,false))return false;
-            m_prefetchIdle.stop();
-            const auto before=m_hybridPrefetchPrepared.load(),hits=m_hybridPrefetchHits.load();
-            m_prefetchDelta={-256.,0.};
-            m_prefetchRequested=true;update();
-            if(!timed("prefetch_idle",0,[&]{return !capture().isNull();}))return false;
-            if(!viewFrame("prefetch_next_pan",0,{-256.,0.},1.25,false))return false;
-            std::fprintf(stderr,"large canvas %s prefetch generated=%llu consumed=%llu\n",qPrintable(name),
-                static_cast<unsigned long long>(m_hybridPrefetchPrepared.load()-before),
-                static_cast<unsigned long long>(m_hybridPrefetchHits.load()-hits));
-            m_prefetchIdle.stop();m_prefetchRequested=false;m_prefetchDelta={};
+        // One continuous fast pan across the page and back.
+        if(!viewFrame("travel_start",0,{0.,0.},1.25,false))return false;
+        for(int i=0;i<48;++i){
+            const double step=i<24?i:47-i;
+            if(!viewFrame("travel",i,{-24.*step,-10.*step},1.25,true))return false;
         }
         for(auto it=timings.begin();it!=timings.end();++it){
             auto &values=it.value();std::sort(values.begin(),values.end());
@@ -2282,7 +2271,6 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
         ++completed;
         std::fprintf(stderr,"large canvas fixture complete: %s %s\n",qPrintable(mode),qPrintable(name));
     }
-    m_prefetchIdle.stop();m_prefetchRequested=false;m_prefetchDelta={};
     m_measureFrameStages=false;
     const size_t expected=suite=="all"?10:suite=="mixed"?2:4;
     return completed==expected;

@@ -174,7 +174,6 @@ typedef struct CanvasRasterBatch { size_t first,count,member_start,member_count;
 typedef struct CanvasRasterPlanView { const CanvasRasterWork *work; size_t count; const size_t *members; size_t member_count; } CanvasRasterPlanView;
 typedef struct CanvasRasterBatchView { const CanvasRasterBatch *work; size_t count; const size_t *members; size_t member_count; } CanvasRasterBatchView;
 CanvasRasterPlan *canvas_raster_plan(CanvasDamageRect extent,double x,double y,const CanvasDamageRect *objects,size_t count);
-CanvasRasterPlan *canvas_raster_prefetch_plan(CanvasDamageRect extent,double x,double y,double dx,double dy,const CanvasDamageRect *objects,size_t count);
 CanvasRasterPlanView canvas_raster_plan_view(const CanvasRasterPlan *plan);
 void canvas_raster_plan_free(CanvasRasterPlan *plan);
 CanvasRasterBatches *canvas_raster_batches(const CanvasRasterPlan *plan,const uint8_t *cold,size_t count);
@@ -212,7 +211,7 @@ const void *canvas_tile_lease_value(const CanvasTileLease *lease);
 void canvas_tile_lease_free(CanvasTileLease *lease);
 void canvas_tile_cache_remove(CanvasTileCache *cache,CanvasNativeTileKey key);
 size_t canvas_tile_cache_invalidate(CanvasTileCache *cache,const uint8_t *scope,size_t scope_len,const CanvasDamageRect *damage,size_t count);
-bool canvas_render_optional_work_allowed(uint64_t elapsed_ns,size_t completed,size_t requested);
+bool canvas_render_preload_allowed(uint64_t elapsed_ns,size_t completed,bool idle);
 int32_t canvas_render_image_level(int32_t width,int32_t height,double projected_x,double projected_y);
 typedef struct CanvasCoverageVertex { double x,y,alpha; } CanvasCoverageVertex;
 typedef struct CanvasCoverageTriangle {

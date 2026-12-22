@@ -4,6 +4,8 @@
 pub struct Budget{pub time_ns:u64,pub units:usize}
 impl Budget{
     pub const INTERACTIVE:Self=Self{time_ns:2_000_000,units:4};
+    /// Nothing moves: larger steps, still short enough to start drawing.
+    pub const IDLE:Self=Self{time_ns:6_000_000,units:16};
     /// Elapsed time is supplied by the host's monotonic clock. One atomic
     /// backend task can overrun the deadline; never imply preemption.
     pub fn admits(self,elapsed_ns:u64,completed:usize,requested:usize)->bool{

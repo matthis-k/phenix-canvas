@@ -21,6 +21,7 @@
 #include <QSGRendererInterface>
 #include <QPointer>
 #include <atomic>
+#include <QElapsedTimer>
 #include <map>
 #include <QString>
 #include <QQuickWindow>
@@ -373,14 +374,16 @@ public:
         QRectF bounds;
     };
     ContactRunNode(QQuickWindow *window,canvas_tiles::Cache<SceneTileResource> *cache,
-        std::shared_ptr<ContactRunCounters> counters):m_window(window),m_cache(cache),m_counters(std::move(counters)){
+        std::shared_ptr<ContactRunCounters> counters,std::shared_ptr<std::atomic<bool>> pending):
+        m_window(window),m_cache(cache),m_counters(std::move(counters)),m_pending(std::move(pending)){
         m_tiles=new QSGOpacityNode;m_tiles->setOpacity(0.);appendChildNode(m_tiles);
         m_direct=new QSGOpacityNode;appendChildNode(m_direct);
         m_connection=QObject::connect(window,&QQuickWindow::beforeRendering,window,[this]{prepare();},Qt::DirectConnection);
     }
     ~ContactRunNode() override{QObject::disconnect(m_connection);}
     void sync(std::vector<Member> members,QString scope,QTransform transform,QTransform view,
-        QRectF viewport,double dpr){
+        QRectF viewport,QRectF nearby,QPointF ahead,double dpr,bool drawing,bool idle){
+        m_nearby=nearby;m_ahead=ahead;m_drawing=drawing;m_idle=idle;
         m_members=std::move(members);m_scope=std::move(scope);m_transform=transform;
         m_view=view;m_viewport=viewport;m_dpr=dpr;m_dirty=true;
     }
@@ -428,8 +431,8 @@ private:
         const QTransform cameraPixels(m_view.m11()*m_dpr,m_view.m12()*m_dpr,
             m_view.m21()*m_dpr,m_view.m22()*m_dpr,ox+phaseX,oy+phaseY);
         const QTransform documentPixels=m_transform*cameraPixels;
-        const CanvasDamageRect extent{m_viewport.left()*m_dpr,m_viewport.top()*m_dpr,
-            m_viewport.right()*m_dpr,m_viewport.bottom()*m_dpr};
+        const CanvasDamageRect extent{m_nearby.left()*m_dpr,m_nearby.top()*m_dpr,
+            m_nearby.right()*m_dpr,m_nearby.bottom()*m_dpr};
         std::vector<CanvasDamageRect> bounds;bounds.reserve(m_members.size());
         for(const auto &member:m_members){
             const auto b=documentPixels.mapRect(member.bounds).adjusted(-4,-4,4,4);
@@ -454,8 +457,24 @@ private:
         // All visible tiles are published together, never a partial cached
         // composition mixed with direct geometry. Eviction cannot destroy a
         // resource leased by a visible node.
+        // Visible tiles first, then the neighbors in the direction of travel.
+        const auto placed=[&](size_t i){
+            const auto &tile=work.work[i].tile;return QRectF(tile.screen_x/m_dpr,tile.screen_y/m_dpr,side/m_dpr,side/m_dpr);
+        };
+        std::vector<std::pair<double,size_t>> order;order.reserve(work.count);
         for(size_t i=0;i<work.count;++i){
+            const auto d=placed(i).center()-m_ahead;
+            order.emplace_back(placed(i).intersects(m_viewport)?-1.:d.x()*d.x()+d.y()*d.y(),i);
+        }
+        std::sort(order.begin(),order.end());
+        QElapsedTimer clock;size_t preloads=0;
+        for(const auto &[distance,i]:order){
             const auto &w=work.work[i];const auto &tile=w.tile;
+            if(distance>=0.&&!m_cache->contains({tile.key_x,tile.key_y},domain)){
+                if(!clock.isValid())clock.start();
+                if(m_drawing||!canvas_render_preload_allowed(uint64_t(clock.nsecsElapsed()),preloads,m_idle)){*m_pending=true;continue;}
+                ++preloads;
+            }
             std::vector<CanvasCompositionMember> identities;
             identities.reserve(w.member_count);
             for(size_t j=0;j<w.member_count;++j)
@@ -487,7 +506,7 @@ private:
             if(!texture){fallback();return;}
             m_counters->members+=performed.members;m_counters->chunks+=performed.chunks;
             if(kind==0)++m_counters->reused;else if(kind==1)++m_counters->appended;else ++m_counters->replayed;
-            ready.push_back({key,QRectF(tile.screen_x/m_dpr,tile.screen_y/m_dpr,side/m_dpr,side/m_dpr),*resource,texture});
+            ready.push_back({key,placed(i),*resource,texture});
         }
         auto previous=std::move(m_images);m_images.clear();
         for(auto &tile:ready){
@@ -511,6 +530,7 @@ private:
     QPointer<QQuickWindow> m_window;
     canvas_tiles::Cache<SceneTileResource> *m_cache;
     std::shared_ptr<ContactRunCounters> m_counters;
+    std::shared_ptr<std::atomic<bool>> m_pending;
     QMetaObject::Connection m_connection;
     QSGOpacityNode *m_tiles=nullptr,*m_direct=nullptr;
     std::map<canvas_tiles::Key,Image> m_images;
@@ -518,9 +538,10 @@ private:
     std::vector<Member> m_members;
     QString m_scope;
     QTransform m_transform,m_view;
-    QRectF m_viewport;
+    QRectF m_viewport,m_nearby;
+    QPointF m_ahead;
     double m_dpr=1.;
-    bool m_dirty=true;
+    bool m_dirty=true,m_drawing=false,m_idle=false;
 };
 
 class TexturedMeshItem final : public QQuickItem {

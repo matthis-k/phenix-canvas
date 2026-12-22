@@ -161,21 +161,6 @@ pub unsafe extern "C" fn canvas_raster_plan(extent:Rect,x:f64,y:f64,objects:*con
     })
 }
 /// # Safety
-/// For nonzero `count`, `objects` must cover `count` aligned, initialized rectangles in one
-/// allocation, readable and unchanged throughout the call. Release a non-null result once with
-/// `canvas_raster_plan_free`.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_raster_prefetch_plan(extent:Rect,x:f64,y:f64,dx:f64,dy:f64,objects:*const Rect,count:usize)->*mut RasterPlan{
-    super::guard(std::ptr::null_mut(),||{
-        let Some(objects)=(unsafe {
-            // SAFETY: The prefetch call borrows count initialized rectangles and retains no
-            // pointer to them.
-            slice(objects,count)
-        })else{return Ok(std::ptr::null_mut());};
-        Ok(tiles::prefetch_plan(extent,x,y,dx,dy,objects).map_or(std::ptr::null_mut(),|p|Box::into_raw(Box::new(p))))
-    })
-}
-/// # Safety
 /// `plan` must be null or a live raster plan. Read the returned arrays only within their
 /// reported lengths and before freeing `plan`.
 #[no_mangle]
@@ -185,7 +170,7 @@ pub unsafe extern "C" fn canvas_raster_plan_view(plan:*const RasterPlan)->Raster
     unsafe{plan.as_ref()}.map_or(RasterPlanView{work:std::ptr::null(),count:0,members:std::ptr::null(),member_count:0},|p|RasterPlanView{work:p.work.as_ptr(),count:p.work.len(),members:p.members.as_ptr(),member_count:p.members.len()})
 }
 /// # Safety
-/// Pass null or an original plan from `canvas_raster_plan` or `canvas_raster_prefetch_plan`.
+/// Pass null or an original plan from `canvas_raster_plan`.
 /// End all uses of its views first and release the plan only once.
 #[no_mangle]
 pub unsafe extern "C" fn canvas_raster_plan_free(plan:*mut RasterPlan){
@@ -592,8 +577,9 @@ pub extern "C" fn canvas_render_tile_contained(x:i64,y:i64,tx:i64,ty:i64,w:i32,h
     tiles::contained(x,y,tx,ty,w,h)
 }
 #[no_mangle]
-pub extern "C" fn canvas_render_optional_work_allowed(elapsed_ns:u64,completed:usize,requested:usize)->bool{
-    canvas_render::schedule::Budget::INTERACTIVE.admits(elapsed_ns,completed,requested)
+pub extern "C" fn canvas_render_preload_allowed(elapsed_ns:u64,completed:usize,idle:bool)->bool{
+    use canvas_render::schedule::Budget;
+    if idle{Budget::IDLE}else{Budget::INTERACTIVE}.admits(elapsed_ns,completed,1)
 }
 #[no_mangle]
 pub extern "C" fn canvas_render_image_level(width:i32,height:i32,projected_x:f64,projected_y:f64)->i32{
