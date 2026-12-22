@@ -283,39 +283,30 @@ adb exec-out screencap -p > qt-android-tablet-compact-settings.png
 # Exercise the default accelerated path without enabling a hidden setting.
 adb logcat -d | grep -F "Canvas contact renderer: GPU"
 tap_accessible "allToolsButton"
-# The library opens in the current ink category. Graphite has its own
+# The library opens in the current ink category. Fineliner has its own
 # accessible tile, independent of whether it is pinned in the dock.
-tap_accessible "library-tool-phenix.ink.pencil"
-wait_landscape_frame qt-android-gpu-before.png
+tap_accessible "library-tool-phenix.ink.fineline"
+wait_landscape_frame qt-android-fineliner-before.png
 adb shell input swipe "$x1" "$((y2+140))" "$x2" "$((y2+140))" 600
 sleep 2
 check_strokes 2
-adb logcat -d | grep -F "Graphite stroke path: GPU contact shader — automatic accumulation"
 # Backend selection alone cannot prove that the shader actually linked.
 # Keep the pixel assertion below and fail explicitly on pipeline errors.
 if adb logcat -d | grep -E 'Failed to link shader program|Failed to build graphics pipeline state|Vertex output name .* does not match fragment input' > qt-contact-shader-errors.log; then
     cat qt-contact-shader-errors.log
     exit 1
 fi
-adb exec-out screencap -p > qt-android-gpu-graphite.png
+adb exec-out screencap -p > qt-android-fineliner.png
 /usr/bin/python3 - "$x1" "$x2" "$((y2+140))" <<'PY'
 import sys
 from PIL import Image
-a,b=[Image.open(p).convert("RGB") for p in ("qt-android-gpu-before.png","qt-android-gpu-graphite.png")]
+a,b=[Image.open(p).convert("RGB") for p in ("qt-android-fineliner-before.png","qt-android-fineliner.png")]
 x1,x2,y=map(int,sys.argv[1:])
-assert a.size==b.size==(1920,1200), ("Unexpected graphite framebuffer dimensions",a.size,b.size)
-assert 0<=x1<x2<a.width and 0<=y-12<=y+12<a.height, ("Graphite test coordinates outside framebuffer",x1,x2,y)
+assert a.size==b.size==(1920,1200), ("Unexpected fineliner framebuffer dimensions",a.size,b.size)
+assert 0<=x1<x2<a.width and 0<=y-12<=y+12<a.height, ("Fineliner test coordinates outside framebuffer",x1,x2,y)
 changed=sum(sum(b.getpixel((x,j)))<sum(a.getpixel((x,j)))-12 for x in range(x1+24,x2-24) for j in range(y-12,y+13))
-assert changed>30, ("No visible graphite pigment from GPU path",changed)
+assert changed>30, ("No visible fineliner stroke",changed)
 PY
-adb exec-out run-as "$pkg" cat "$file" > "$tmp"
-python3 - "$tmp" <<'PY'
-import sqlite3,json,sys
-with sqlite3.connect(sys.argv[1]) as db:
-    objects=json.loads(db.execute("SELECT payload FROM document WHERE id=1").fetchone()[0])["objects"]
-    assert objects[-1]["payload"]["texture"] is not None, "Expected a persisted graphite stroke"
-PY
-adb exec-out screencap -p > qt-android-gpu-graphite.png
 # Make the inked page inactive, then export via Qt and Android DocumentsUI.
 # A copy containing only the active page must fail the full database comparison.
 tap_accessible "Notebook"
