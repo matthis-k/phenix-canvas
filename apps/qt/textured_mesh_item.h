@@ -380,9 +380,9 @@ public:
     }
     ~ContactRunNode() override{QObject::disconnect(m_connection);}
     void sync(std::vector<Member> members,QString scope,QTransform transform,QTransform view,
-        QRectF viewport,double dpr,bool interactive,bool coarseScale){
+        QRectF viewport,double dpr){
         m_members=std::move(members);m_scope=std::move(scope);m_transform=transform;
-        m_view=view;m_viewport=viewport;m_dpr=dpr;m_interactive=interactive;m_coarseScale=coarseScale;m_dirty=true;
+        m_view=view;m_viewport=viewport;m_dpr=dpr;m_dirty=true;
     }
 private:
     struct Image{QSGSimpleTextureNode *node;ContactTileResource resource;};
@@ -421,22 +421,15 @@ private:
         // use the same linear map and physical sampling phase.
         const double cameraScale=std::hypot(m_view.m11(),m_view.m12())*m_dpr;
         if(!std::isfinite(cameraScale)||cameraScale<=0.){fallback();return;}
-        const double scale=canvas_render_interactive_scale(cameraScale,m_coarseScale);
-        const double ratio=scale/cameraScale;
-        const double physical=m_dpr*ratio;
-        const double rawX=m_view.dx()*physical,rawY=m_view.dy()*physical;
-        if(!std::isfinite(scale)||!std::isfinite(ratio)||scale<=0.||ratio<=0.||
-           !std::isfinite(rawX)||!std::isfinite(rawY)){fallback();return;}
-        // Pan at the current resolution, reusing world-aligned tiles even
-        // at fractional offsets. Zoom may additionally use a coarse scale.
-        // Once navigation settles, restore exact physical sampling phase.
-        const double ox=m_interactive?rawX:std::floor(rawX),oy=m_interactive?rawY:std::floor(rawY);
-        const double phaseX=rawX-ox,phaseY=rawY-oy;
-        const QTransform cameraPixels(m_view.m11()*physical,m_view.m12()*physical,
-            m_view.m21()*physical,m_view.m22()*physical,rawX,rawY);
+        // Committed content always uses the exact physical sampling phase;
+        // the scene moves the finished tiles while the camera moves.
+        const canvas_tiles::PixelPhase x(m_view.dx()*m_dpr),y(m_view.dy()*m_dpr);
+        const double ox=x.grid,oy=y.grid,phaseX=x.phase,phaseY=y.phase;
+        const QTransform cameraPixels(m_view.m11()*m_dpr,m_view.m12()*m_dpr,
+            m_view.m21()*m_dpr,m_view.m22()*m_dpr,ox+phaseX,oy+phaseY);
         const QTransform documentPixels=m_transform*cameraPixels;
-        const CanvasDamageRect extent{m_viewport.left()*m_dpr*ratio,m_viewport.top()*m_dpr*ratio,
-            m_viewport.right()*m_dpr*ratio,m_viewport.bottom()*m_dpr*ratio};
+        const CanvasDamageRect extent{m_viewport.left()*m_dpr,m_viewport.top()*m_dpr,
+            m_viewport.right()*m_dpr,m_viewport.bottom()*m_dpr};
         std::vector<CanvasDamageRect> bounds;bounds.reserve(m_members.size());
         for(const auto &member:m_members){
             const auto b=documentPixels.mapRect(member.bounds).adjusted(-4,-4,4,4);
@@ -448,7 +441,7 @@ private:
         const auto work=canvas_raster_plan_view(plan.get());
         // Stable domain and physical resolution; camera translation is not
         // part of identity. Local object transforms must match within a run.
-        QString scope=m_scope+":"+QString::number(scale,'g',17);
+        QString scope=m_scope+":";
         // Translation by whole physical pixels can reuse world tiles;
         // fractional settled phase and rotation change raster identity.
         for(double v:{cameraPixels.m11(),cameraPixels.m12(),cameraPixels.m21(),cameraPixels.m22(),phaseX,phaseY})
@@ -494,8 +487,7 @@ private:
             if(!texture){fallback();return;}
             m_counters->members+=performed.members;m_counters->chunks+=performed.chunks;
             if(kind==0)++m_counters->reused;else if(kind==1)++m_counters->appended;else ++m_counters->replayed;
-            ready.push_back({key,QRectF(tile.screen_x/(m_dpr*ratio),tile.screen_y/(m_dpr*ratio),
-                side/(m_dpr*ratio),side/(m_dpr*ratio)),*resource,texture});
+            ready.push_back({key,QRectF(tile.screen_x/m_dpr,tile.screen_y/m_dpr,side/m_dpr,side/m_dpr),*resource,texture});
         }
         auto previous=std::move(m_images);m_images.clear();
         for(auto &tile:ready){
@@ -528,7 +520,7 @@ private:
     QTransform m_transform,m_view;
     QRectF m_viewport;
     double m_dpr=1.;
-    bool m_interactive=false,m_coarseScale=false,m_dirty=true;
+    bool m_dirty=true;
 };
 
 class TexturedMeshItem final : public QQuickItem {

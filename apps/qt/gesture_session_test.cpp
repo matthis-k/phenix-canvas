@@ -108,6 +108,17 @@ int main() {
     zoom.apply(1.342,true,.04);
     check(!zoom.latched(),"outward movement cannot re-latch");
     check(close(zoom.apply(1.42,true,.04),1.42)&&!zoom.latched(),"zoom recovery ends");
+    MotionGate gate;
+    const auto angleAfter=[&](double pan,double zoom){
+        gate.update(pan,zoom,0.,16.);AdaptiveMagnet m;
+        return rotationSnap(m,89.*degree,true,gate.speed(1.*degree));
+    };
+    check(close(angleAfter(20.,0.),90.*degree),"a slow gesture snaps an almost still angle");
+    check(close(angleAfter(900.,0.),89.*degree),"a fast pan does not snap the angle");
+    check(close(angleAfter(0.,0.),89.*degree),"one slow packet is not a stop");
+    for(int i=0;i<5;++i)gate.update(10.,0.,0.,16.);
+    check(close(angleAfter(10.,0.),90.*degree),"snapping returns soon after slowing down");
+    check(close(angleAfter(0.,2.),89.*degree),"a fast pinch does not snap the angle");
     check(speed(0.,0.)==0.&&!std::isfinite(speed(.01,0.)),"duplicate timestamp cannot acquire during movement");
     check(close(speed(.01,100.),.1),"velocity in seconds");
     return ok ? 0 : 1;

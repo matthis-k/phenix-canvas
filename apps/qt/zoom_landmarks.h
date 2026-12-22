@@ -41,6 +41,24 @@ inline constexpr double degree=3.14159265358979323846/180.;
 inline constexpr Tuning rotationTuning{4.5*degree,7.*degree,5.*degree,45.*degree,70.*degree};
 inline constexpr Tuning diagonalRotationTuning{2.*degree,3.5*degree,5.*degree,45.*degree,70.*degree};
 inline constexpr Tuning panTuning{6.,10.,10.,100.,180.};
+// One hand moves, zooms and turns the page at once. If any part is fast,
+// nothing may snap, or a fast pan would catch on an almost still angle.
+class MotionGate{
+public:
+    // Speeds in dp, log scale and radians per second.
+    void update(double pan,double zoom,double rotation,double milliseconds){
+        constexpr double fastPan=250.,fastZoom=.5,peak=2.,settle=90.;
+        const double now=std::max({pan/fastPan,zoom/fastZoom,rotation/rotationTuning.acquireSpeed});
+        // One slow packet within a fast movement is not a stop.
+        m_level=std::max(std::min(now,peak),m_level*std::exp(-std::max(0.,milliseconds)/settle));
+    }
+    bool fast()const{return m_level>=1.;}
+    // The speed that decides about snapping one part of the movement.
+    double speed(double own)const{return fast()?std::numeric_limits<double>::infinity():own;}
+    void reset(){m_level=0.;}
+private:
+    double m_level=0.;
+};
 inline double smoothstep(double t){t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);}
 inline double tolerance(double maximum,double velocity,double full,double cutoff){
     if(!std::isfinite(velocity))return 0.;

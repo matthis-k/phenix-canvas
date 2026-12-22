@@ -962,6 +962,21 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         handleTouch(QEvent::TouchUpdate,{{80,50}},{},5,Qt::NoModifier);
         handleTouch(QEvent::TouchEnd,{},QPointF(80,50),6,Qt::NoModifier);
         ok &= check(m_order.size()==1 && !m_drawing,"optional finger drawing commits once");
+        // Finger input erases only where it may also draw.
+        const auto rub=[&](int y0,int y1,int t){
+            handleTouch(QEvent::TouchBegin,{{55,double(y0)}},{},t,Qt::NoModifier);
+            handleTouch(QEvent::TouchUpdate,{{55,double(y1)}},{},t+1,Qt::NoModifier);
+            handleTouch(QEvent::TouchEnd,{},QPointF(55,y1),t+2,Qt::NoModifier);
+        };
+        setTool("phenix.ink.eraser");setFingerDraw(false);
+        const auto unmoved=m_view;
+        rub(20,70,7);
+        ok &= check(m_order.size()==1&&m_view.value("offset")!=unmoved.value("offset"),"finger pans with the eraser by default");
+        rub(70,20,10);setFingerDraw(true);
+        rub(20,70,13);
+        ok &= check(m_order.isEmpty(),"finger erases once finger drawing is on");
+        undo();setTool("phenix.ink.pen");
+        ok &= check(m_order.size()==1,"finger erase undoes");
         // Native-equivalent stable contact IDs, simultaneous and staggered releases.
         const auto contacts=[](int count,bool released){
             QJsonArray out;
@@ -1094,10 +1109,16 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
             "camera scale survives quarter and half turns");
         ok &= check(!canvas_detail::sameCameraLinear(straight,quarter)&&canvas_detail::sameCameraLinear(quarter,moved),
             "only translation permits pan-only prefetch");
-        ok &= check(canvas_detail::rasterLinearKey(straight,.5)!=canvas_detail::rasterLinearKey(quarter,.5)&&
-            canvas_detail::rasterLinearKey(quarter,.5)!=canvas_detail::rasterLinearKey(half,.5)&&
-            canvas_detail::rasterLinearKey(quarter,.5)==canvas_detail::rasterLinearKey(moved,.5),
-            "raster orientation is part of tile identity, translation is separate");
+        ok &= check(canvas_detail::rasterKey(straight)!=canvas_detail::rasterKey(quarter)&&
+            canvas_detail::rasterKey(quarter)!=canvas_detail::rasterKey(half),
+            "raster orientation is part of tile identity");
+        const QTransform frozen(2.,0.,0.,2.,10.,20.),close(2.4,0.,0.,2.4,0.,0.),far(4.,0.,0.,4.,0.,0.);
+        ok &= check(frozenUsable(frozen,close,boundingRect(),1.)&&!frozenUsable(frozen,far,boundingRect(),1.),
+            "a moving camera keeps its pixels until the zoom has changed a lot");
+        const canvas_detail::TileMembers one{{{0,0,4,4},"a"},{{8,0,4,4},"b"}},two{{{0,0,4,4},"a"},{{8,0,5,4},"c"}},
+            swapped{{{8,0,4,4},"b"},{{0,0,4,4},"a"}};
+        ok &= check(canvas_detail::changedArea(one,two)==QRectF(8,0,5,4)&&canvas_detail::sameOrder(one,two)&&
+            !canvas_detail::sameOrder(one,swapped),"an edit repaints only its own area and respects stacking");
         drag({30,40},{90,50});
         auto scroll=[&](QPoint pixels,QPoint angles,Qt::KeyboardModifiers mods){
             QWheelEvent event(QPointF(50,50),QPointF(50,50),pixels,angles,Qt::NoButton,mods,Qt::ScrollUpdate,false);
@@ -1663,7 +1684,7 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
             report(scale,"graphite_zoom_"+tag+"_combined",total);
             if(!last.save(artifactDir+"/graphite-zoom-"+tag+".png"))return false;
         }
-        m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;
+        m_zoomSettle.stop();m_rasterInteractive=false;
         if(!navigate(graphiteBase,{320,150},{320,150},1.,false))return false;
         update();
         if(!check(capture()==committed,"graphite zoom restores original pixels"))return false;
@@ -1736,7 +1757,7 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
             report(33,"graphite_dense_zoom_"+tag+"_combined",total);
             if(!last.save(artifactDir+"/graphite-dense-zoom-"+tag+".png"))return false;
         }
-        m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;
+        m_zoomSettle.stop();m_rasterInteractive=false;
         if(!navigate(graphiteBase,{320,150},{320,150},1.,false))return false;
         update();
         if(!check(capture()==denseReference,"dense graphite zoom restores original pixels"))return false;
@@ -1759,7 +1780,7 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
                 "dense fractional pan reuses composed tiles"))return false;
             report(33,"graphite_dense_fractional_pan_combined",elapsed);
             if(!last.save(artifactDir+"/graphite-dense-fractional-pan.png"))return false;
-            m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;
+            m_zoomSettle.stop();m_rasterInteractive=false;
             if(!navigate(graphiteBase,{320,150},{320,150},1.,false))return false;
             update();
             if(!check(capture()==denseReference,"dense graphite pan restores original pixels"))return false;
@@ -1885,8 +1906,8 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
             report(48,"hybrid_rotation_direct",directTimes);report(48,"hybrid_rotation_tiles",tiledTimes);
             if(!pan(0)||!check(capture()==reference[0],"rotation reset restores original mixed pixels"))return false;
         }
-        // Several nearby zoom factors share a raster resolution
-        // during interaction; settling returns exact pixels.
+        // Nearby zoom factors reuse the painted pixels while the camera
+        // moves; settling returns exact pixels.
         std::vector<double> exactZoom,interactiveZoom;
         const auto zoom=[&](int i,bool interactive){
             return navigate(base,{320,240},{320,240},1.01+0.004*i,interactive);
@@ -1905,26 +1926,23 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
             timer.restart();const auto image=capture();interactiveZoom.push_back(timer.nsecsElapsed()/1e6);
             if(image.isNull())return false;
         }
-        if(!check(m_hybridTileHits.load()>zoomHits,"interactive zoom reuses resolution tiles"))return false;
-        m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;update();
+        if(!check(m_hybridTileHits.load()>zoomHits,"interactive zoom reuses painted tiles"))return false;
+        m_zoomSettle.stop();m_rasterInteractive=false;update();
         if(!check(capture()==exactFinal,"interactive zoom settles to exact pixels"))return false;
         report(48,"hybrid_zoom_exact",exactZoom);report(48,"hybrid_zoom_interactive",interactiveZoom);
-        // A genuinely cold zoom bucket must populate reusable tiles
-        // rather than repeatedly falling back to exact whole-run paint.
+        // A small zoom step while moving must not paint anything again.
         // Use an integral device origin for comparison against the
         // untiled path (fractional translations resample world tiles).
         const auto coldBase=QJsonObject{{"scale",1.},{"offset",QJsonObject{{"x",0.},{"y",0.}}}};
         if(!navigate(coldBase,{0,0},{0,0},2.301,false))return false;
         const auto exactColdReference=capture();
-        const auto coldZoomFallbacks=m_hybridBudgetFallbacks.load();
         const auto coldZoomRasters=m_hybridTileRasters.load();
-        if(!navigate(coldBase,{0,0},{0,0},2.3,true)||capture().isNull())return false;
         const auto coldZoomHits=m_hybridTileHits.load();
+        if(!navigate(coldBase,{0,0},{0,0},2.4,true)||capture().isNull())return false;
+        if(!check(m_hybridTileHits.load()>coldZoomHits&&m_hybridTileRasters.load()==coldZoomRasters,
+            "a small zoom step paints nothing"))return false;
         if(!navigate(coldBase,{0,0},{0,0},2.301,true)||capture().isNull())return false;
-        if(!check(m_hybridBudgetFallbacks.load()==coldZoomFallbacks&&
-            m_hybridTileRasters.load()>coldZoomRasters&&m_hybridTileHits.load()>coldZoomHits,
-            "cold zoom populates and reuses raster bucket without budget fallback"))return false;
-        m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;update();
+        m_zoomSettle.stop();m_rasterInteractive=false;update();
         const auto coldZoomSettled=capture();
         m_hybridTiles=false;update();
         if(!check(!coldZoomSettled.isNull()&&coldZoomSettled==exactColdReference&&capture()==coldZoomSettled,"cold zoom settles to exact reference at integral origin"))return false;
@@ -1959,31 +1977,29 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
         report(48,"hybrid_texture_revisit",revisit);
         // A new physical scale gives a genuinely cold lattice.
         // Use the exact non-tiled frame as reference, then exercise
-        // automatic budget admission with an integral pan.
+        // a pan onto cold tiles while the camera moves.
         const auto coldPanBase=m_view;
         m_hybridTiles=false;
         if(!navigate(coldPanBase,{0,0},{0,0},1.5))return false;
         const auto scaled=m_view;
         if(!navigate(scaled,{0,0},{32,16},1.))return false;
-        const auto budgetReference=capture();
-        if(budgetReference.isNull())return false;
+        const auto coldPanReference=capture();
+        if(coldPanReference.isNull())return false;
         m_hybridTiles=true;
-        const auto fallbacks=m_hybridBudgetFallbacks.load();
-        std::vector<double> budgetFrames;
+        std::vector<double> coldPanFrames;
         for(int i=0;i<12;++i){
             if(!navigate(scaled,{0,0},{32,16},1.,true))return false;
-            timer.restart();const auto image=capture();budgetFrames.push_back(timer.nsecsElapsed()/1e6);
-            if(!check(image==budgetReference,"budgeted navigation preserves complete paint"))return false;
+            timer.restart();const auto image=capture();coldPanFrames.push_back(timer.nsecsElapsed()/1e6);
+            if(!check(image==coldPanReference,"cold navigation preserves complete paint"))return false;
         }
-        if(!check(m_hybridBudgetFallbacks.load()>fallbacks,"cold raster admission uses complete fallback"))return false;
-        m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;update();
-        if(!check(capture()==budgetReference,"budgeted raster settles exactly"))return false;
-        report(48,"hybrid_budgeted_pan",budgetFrames);
+        m_zoomSettle.stop();m_rasterInteractive=false;update();
+        if(!check(capture()==coldPanReference,"cold navigation settles exactly"))return false;
+        report(48,"hybrid_cold_pan",coldPanFrames);
         // Exercise directional prefetch at a fresh resolution.
         // A completed idle pass must never alter the visible pixels.
         if(!navigate(coldPanBase,{0,0},{-320,0},1.75))return false;
         if(!navigate(m_view,{0,0},{64,0},1.,true))return false;
-        m_zoomSettle.stop();m_zoomPreview=false;m_rasterInteractive=false;
+        m_zoomSettle.stop();m_rasterInteractive=false;
         const auto beforePrefetch=capture();
         const auto prepared=m_hybridPrefetchPrepared.load();
         const auto prefetchedHits=m_hybridPrefetchHits.load();
@@ -2023,7 +2039,7 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
     const QString fields="backend\tfixture\tseed\tvisible_objects\tremote_objects\tsamples_per_stroke\trandomized\tmixed_remote\tstage";
     rows<<fields<<"\titeration\tms\n";
     stats<<fields<<"\titerations\tp50_ms\tp95_ms\tmax_ms\n";
-    workRows<<fields<<"\titeration\tms\traster_hits\traster_builds\ttexture_uploads\tbudget_fallbacks\tfull_raster_builds\tfull_raster_paint_ms\tcontact_reuses\tcontact_appends\tcontact_replays\tcontact_members\tcontact_fallbacks\tcontact_target_allocations\tcoverage_compiles\tcoverage_reuses\n";
+    workRows<<fields<<"\titeration\tms\traster_hits\traster_builds\ttexture_uploads\tfull_raster_builds\tfull_raster_paint_ms\tcontact_reuses\tcontact_appends\tcontact_replays\tcontact_members\tcontact_fallbacks\tcontact_target_allocations\tcoverage_compiles\tcoverage_reuses\n";
     struct Case{const char *name;size_t local,remote,detail;uint64_t seed;bool random,mixed;};
     bool seedOk=false;
     const auto rotatingSeed=qEnvironmentVariable("CANVAS_BENCH_SEED").toULongLong(&seedOk);
@@ -2071,9 +2087,9 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
         // not around navigation packet preparation. Preserve the timing
         // schema consumed by existing CI and write attribution separately.
         auto snapshotWork=[&]{
-            return std::array<quint64,14>{
+            return std::array<quint64,13>{
                 m_hybridTileHits.load(),m_hybridTileRasters.load(),
-                m_hybridTextureUploads.load(),m_hybridBudgetFallbacks.load(),
+                m_hybridTextureUploads.load(),
                 m_hybridFullRasterBuilds.load(),m_hybridFullRasterPaintNs.load(),
                 quint64(m_contactRunCounters->reused.load()),quint64(m_contactRunCounters->appended.load()),
                 quint64(m_contactRunCounters->replayed.load()),quint64(m_contactRunCounters->members.load()),
@@ -2082,12 +2098,12 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
         };
         auto timed=[&](const QString &stage,int i,auto work){
             const bool frame=stage.endsWith("_frame_readback")||stage=="prefetch_idle";
-            const auto before=frame?snapshotWork():std::array<quint64,14>{};
+            const auto before=frame?snapshotWork():std::array<quint64,13>{};
             auto stageSnapshot=[&]{return std::array<quint64,7>{m_sceneVisited.load(),m_sceneRasterEntries.load(),
                 m_sceneTraversalNs.load(),m_sceneRasterFlushNs.load(),m_sceneContactFlushNs.load(),m_sceneCoverageFlushNs.load(),m_scenePlanNs.load()};};
             const auto stagesBefore=frame?stageSnapshot():std::array<quint64,7>{};
             clock.restart();const bool ok=work();const double elapsed=clock.nsecsElapsed()/1e6;
-            const auto after=frame?snapshotWork():std::array<quint64,14>{};
+            const auto after=frame?snapshotWork():std::array<quint64,13>{};
             if(frame){
                 const auto stagesAfter=stageSnapshot();
                 stageRows<<mode<<'\t'<<name<<'\t'<<stage<<'\t'<<i;
@@ -2103,7 +2119,7 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
                 workRows<<prefix<<stage<<'\t'<<i<<'\t'<<elapsed;
                 for(size_t n=0;n<before.size();++n){
                     workRows<<'\t';
-                    if(n==5)workRows<<double(after[n]-before[n])/1e6;
+                    if(n==4)workRows<<double(after[n]-before[n])/1e6;
                     else workRows<<qulonglong(after[n]-before[n]);
                 }
                 workRows<<'\n';workRows.flush();
@@ -2214,7 +2230,7 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
         }
         std::fprintf(stderr,"large canvas %s rotation parity: match\n",qPrintable(name));
         // Replay normal production input over the local viewport.
-        for(const QString &tool:QStringList{"phenix.ink.pen","phenix.ink.pencil","phenix.ink.eraser"}){
+        for(const QString &tool:QStringList{"phenix.ink.pen","phenix.ink.pencil","phenix.ink.highlighter","phenix.ink.eraser"}){
             setTool(tool);
             for(int i=0;i<3;++i){
                 const auto pos=[&](int j){return QPointF(60.+j*5.,220.+18.*std::sin(j*0.18+i));};
@@ -2224,6 +2240,15 @@ bool CanvasItem::largeCanvasBench(const QString &directory,const QString &artifa
                 const auto previewVisited=m_sceneVisited.load();
                 if(!timed(tool+"_live_frame_readback",i,[&]{return !capture().isNull();}))return false;
                 if(!checkLocalWork(m_sceneVisited.load()-previewVisited,"live-edit-preview"))return false;
+                // Tiles repainted only where edited must equal a full paint.
+                if(expectGpu&&i==2){
+                    const auto edited=capture();
+                    m_hybridTiles=false;update();const auto direct=capture();
+                    m_hybridTiles=true;update();
+                    if(edited.isNull()||edited!=direct){
+                        std::fprintf(stderr,"large canvas %s %s edit parity: DIFF\n",qPrintable(name),qPrintable(tool));return false;
+                    }
+                }
                 if(tool=="phenix.ink.eraser"){
                     if(!timed(tool+"_cancel",i,[&]{cancel();return true;}))return false;
                     continue;

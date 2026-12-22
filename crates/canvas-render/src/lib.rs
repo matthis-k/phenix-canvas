@@ -13,7 +13,6 @@ pub mod tiles;
 
 pub mod cache;
 
-pub mod lod;
 
 pub mod schedule;
 

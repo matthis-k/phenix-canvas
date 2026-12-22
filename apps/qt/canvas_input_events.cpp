@@ -211,7 +211,7 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     if(!m_navigating||m_navCount!=count||m_navIds!=ids){
         m_navigating=true;m_navCount=count;m_navCenter=center;m_navSpan=span;m_navBase=m_view;
         m_navIds=ids;m_navRotationAcquired=false;m_navZoomAcquired=false;
-        m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;m_navRawRotation=0.;
+        m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;m_navRawRotation=0.;m_motion.reset();
         endRotationGesture();endZoomGesture();endPanGesture();
         if(count==2&&!terminal)showZoomGesture(center,span/2.,angle);
         return;
@@ -225,6 +225,8 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     const double zoomSpeed=canvas_zoom::speed(std::log(span/m_navLastSpan),dt);
     const auto motion=center-m_navLastCenter;
     const QPointF panSpeed(canvas_zoom::speed(motion.x(),dt),canvas_zoom::speed(motion.y(),dt));
+    m_motion.update(std::hypot(panSpeed.x(),panSpeed.y()),zoomSpeed,rotationSpeed,dt);
+    const QPointF snapPan(m_motion.speed(panSpeed.x()),m_motion.speed(panSpeed.y()));
     m_navRawRotation+=angularDelta;
     m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;
     double rotation=count==2&&m_rotationEnabled?m_navRawRotation:0.;
@@ -234,7 +236,7 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     if(std::abs(rotation)>.1*canvas_zoom::degree)m_navRotationAcquired=true;
     if(m_navRotationAcquired&&tap!=1&&count==2&&m_rotationEnabled&&!terminal){
         const auto baseRotation=m_navBase.value("rotation").toDouble();
-        rotation=magneticRotation(baseRotation+rotation,rotationSpeed)-baseRotation;
+        rotation=magneticRotation(baseRotation+rotation,m_motion.speed(rotationSpeed))-baseRotation;
         showRotationGesture(center,baseRotation);
     }
     // Small stationary movements must not pan/zoom before a tap
@@ -248,10 +250,15 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
             // Do not arm zoom during pure pan, but keep it armed after
             // real pinch motion, including a return to the start scale.
             if(std::abs(std::log(factor))>=.012)m_navZoomAcquired=true;
-            factor=m_zoomMagnet.apply(raw,zoomSnapAllowed()&&m_navZoomAcquired,zoomSpeed)/start;
-            if(navigate(m_navBase,m_navCenter,touchPanTarget(center,factor,rotation,panSpeed),factor,true,rotation))
+            factor=m_zoomMagnet.apply(raw,zoomSnapAllowed()&&m_navZoomAcquired,m_motion.speed(zoomSpeed))/start;
+            if(navigate(m_navBase,m_navCenter,touchPanTarget(center,factor,rotation,snapPan),factor,true,rotation))
                 showZoomGesture(center,span/2.,angle);
-        }else navigate(m_navBase,m_navCenter,touchPanTarget(center,factor,rotation,panSpeed),factor,true,rotation);
+        }else{
+            // Whole pixels keep the painted tiles exact when the pan ends.
+            const double dpr=m_window?m_window->devicePixelRatio():1.;
+            const QPointF moved=(touchPanTarget(center,factor,rotation,snapPan)-m_navCenter)*dpr;
+            navigate(m_navBase,m_navCenter,m_navCenter+QPointF(std::round(moved.x()),std::round(moved.y()))/dpr,factor,true,rotation);
+        }
     }else if(count==2&&!terminal){
         // The tap recognizer can withhold camera motion on small drags.
         // The ring still belongs to the fingers, not to that dead zone.

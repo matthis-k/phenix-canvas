@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas_app.h"
+#include <cmath>
 #include <cstdint>
 #include <cstddef>
 #include <memory>
@@ -14,6 +15,16 @@ using Coord=std::int64_t;
 using Key=std::pair<Coord,Coord>;
 constexpr Coord side=CANVAS_RETAINED_TILE_SIDE;
 struct Tile{Key key;int x,y;};
+// Whole pixels move a tile; the rest is part of its identity. Rounding far
+// below a visible difference keeps whole-pixel pans from changing the rest.
+struct PixelPhase{
+    double grid,phase;
+    explicit PixelPhase(double pixels){
+        constexpr double unit=1048576.;
+        const double rounded=std::round(pixels*unit)/unit;
+        grid=std::floor(rounded);phase=rounded-grid;
+    }
+};
 inline std::vector<Tile> completeTiles(Coord tx,Coord ty,int w,int h){
     const auto count=canvas_render_complete_tiles(tx,ty,w,h,nullptr,0);
     std::vector<CanvasRasterTile> native(count);
