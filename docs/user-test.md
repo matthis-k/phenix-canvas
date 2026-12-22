@@ -6,6 +6,14 @@ This is a test candidate, not a production release. Automated tests verify docum
 
 The first Qt tablet test exposed a serious shell UX regression and holes at the ends of pressure strokes. Green scenario tests only compared against the already-migrated Qt renderer; they did not certify the old Android UX. The floating dock, compact controls and palette must be verified against the prior Java interaction design, not treated as a new design. The folded ribbon test now checks actual coverage at a reversal. Until screenshots and real-device input are rechecked, this is a corrective candidate, not a new ready-for-user-testing declaration.
 
+## Focused review scope (2026-12-22)
+
+The app offers only `canvas_standard::FOCUS_TOOLS`: fineliner, highlighter, pen,
+graphite, eraser, pan and zoom, with their current implementations. Other tools
+return one at a time after owner review. Their plugins stay loaded, so existing
+notebook content still draws. `PHENIX_CANVAS_TOOLS=all` offers every tool below;
+tests default to it.
+
 ## Active product scope (2026-11-29)
 
 Keep: normal pen, highlighter, fineliner, experimental graphite, eraser;

@@ -10,7 +10,9 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.WeakHashMap;
 
 /** Reserve only the active dock edge, not the opposite back-gesture edge. */
@@ -19,11 +21,11 @@ public final class DockGestures {
     private static final WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener> listeners =
         new WeakHashMap<>();
     private static final WeakHashMap<View, Rect> lastExclusion = new WeakHashMap<>();
-    private static volatile boolean bottomInsetBridgeReady = false;
-    private static native void nativeBottomInset(int pixels);
-    private static final WeakHashMap<View, Integer> lastBottomInset = new WeakHashMap<>();
+    private static volatile boolean insetBridgeReady = false;
+    private static native void nativeInsets(int top, int bottom);
+    private static final WeakHashMap<View, List<Integer>> lastInsets = new WeakHashMap<>();
 
-    public static void setBottomInsetBridgeReady() { bottomInsetBridgeReady = true; }
+    public static void setInsetBridgeReady() { insetBridgeReady = true; }
 
     public static void apply(Context context, boolean right) {
         if (!(context instanceof Activity)) return;
@@ -63,34 +65,39 @@ public final class DockGestures {
         });
     }
 
-    private static void publishBottomInset(View decor, View content, WindowInsets insets) {
-        if (!bottomInsetBridgeReady || content == null || content.getHeight() <= 0 || insets == null) return;
-        int inset;
+    private static void publishInsets(View decor, View content, WindowInsets insets) {
+        if (!insetBridgeReady || content == null || content.getHeight() <= 0 || insets == null) return;
+        int inset, topInset;
         if (Build.VERSION.SDK_INT >= 30) {
             inset = insets.getInsets(WindowInsets.Type.navigationBars()
                 | WindowInsets.Type.displayCutout() | WindowInsets.Type.mandatorySystemGestures()).bottom;
+            topInset = insets.getInsets(WindowInsets.Type.statusBars()
+                | WindowInsets.Type.displayCutout()).top;
         } else {
             inset = insets.getSystemWindowInsetBottom();
+            topInset = insets.getSystemWindowInsetTop();
             if (Build.VERSION.SDK_INT >= 29)
                 inset = Math.max(inset, insets.getMandatorySystemGestureInsets().bottom);
         }
 
-        // Decor often sizes the Qt view above the bar already. Do not
+        // Decor often places the Qt view between the bars already. Do not
         // charge those native pixels to the usable sidebar a second time.
         int[] location = new int[2];
         decor.getLocationOnScreen(location);
+        int safeTop = location[1] + topInset;
         int safeBottom = location[1] + decor.getHeight() - inset;
         content.getLocationOnScreen(location);
         int overlap = Math.min(inset, Math.max(0, location[1] + content.getHeight() - safeBottom));
-        Integer previous = lastBottomInset.put(decor, overlap);
-        if (previous == null || previous != overlap) nativeBottomInset(overlap);
+        int topOverlap = Math.min(topInset, Math.max(0, safeTop - location[1]));
+        List<Integer> next = Arrays.asList(topOverlap, overlap);
+        if (!next.equals(lastInsets.put(decor, next))) nativeInsets(topOverlap, overlap);
     }
 
     private static void update(View view, boolean right) {
         int width = view.getWidth(), height = view.getHeight();
         if (width <= 0 || height <= 0) return;
         WindowInsets insets = view.getRootWindowInsets();
-        publishBottomInset(view, view.findViewById(android.R.id.content), insets);
+        publishInsets(view, view.findViewById(android.R.id.content), insets);
         if (Build.VERSION.SDK_INT < 29) return;
         int edge = Math.round(52f * view.getResources().getDisplayMetrics().density);
         if (insets != null) {

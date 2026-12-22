@@ -445,9 +445,10 @@ ApplicationWindow {
     property var variants: ({})
     property bool preferencesReady: false
     property bool firstDrawing: false
-    readonly property int safeMargin: Qt.platform.os === "android" ? 40 : 8
-    // Android supplies only the part of its current system inset that
-    // actually overlaps the Qt content. Keep ordinary chrome padding.
+    // Android supplies only the part of its current system insets that
+    // actually overlaps the Qt content. It may place the window under or
+    // below the status bar, so a fixed top margin would leave dead space.
+    readonly property int safeMargin: Math.max(8,Math.ceil(canvas.systemTopInset))
     readonly property real safeBottomMargin: 8 + canvas.systemBottomInset
     readonly property real safeHeight:Math.max(0,height-safeMargin-safeBottomMargin)
     readonly property var paperStyle: canvas.pagePaperStyle

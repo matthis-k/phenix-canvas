@@ -38,10 +38,10 @@ void JNICALL nativeBarrelState(JNIEnv *,jclass,jfloat x,jfloat y,jboolean down,j
         },Qt::QueuedConnection);
     }
 }
-void JNICALL nativeBottomInset(JNIEnv *,jclass,jint pixels) {
+void JNICALL nativeInsets(JNIEnv *,jclass,jint top,jint bottom) {
     if(auto *app=QCoreApplication::instance())
-        QMetaObject::invokeMethod(app,[pixels]{
-            if(androidCanvas)androidCanvas->setSystemBottomInsetPixels(pixels);
+        QMetaObject::invokeMethod(app,[top,bottom]{
+            if(androidCanvas)androidCanvas->setSystemInsetsPixels(top,bottom);
         },Qt::QueuedConnection);
 }
 void JNICALL nativeNotebookResult(JNIEnv *, jclass, jstring id, jstring uri) {
@@ -63,9 +63,9 @@ void installAndroidBridges(CanvasItem *canvas){
         QJniObject::callStaticMethod<void>(picker, "connect", "()V");
     else qWarning("Android notebook result registration failed");
     constexpr auto dock="dev/phenix/canvas/qtpreview/DockGestures";
-    if(env.registerNativeMethods(dock,{{"nativeBottomInset","(I)V",reinterpret_cast<void*>(&nativeBottomInset)}}))
-        QJniObject::callStaticMethod<void>(dock,"setBottomInsetBridgeReady","()V");
-    else qWarning("Android bottom inset bridge registration failed");
+    if(env.registerNativeMethods(dock,{{"nativeInsets","(II)V",reinterpret_cast<void*>(&nativeInsets)}}))
+        QJniObject::callStaticMethod<void>(dock,"setInsetBridgeReady","()V");
+    else qWarning("Android inset bridge registration failed");
     if(env.registerNativeMethods(activity,{{"nativeBarrelState","(FFZZZ)V",reinterpret_cast<void*>(&nativeBarrelState)}})){
         canvas->setNativeBarrelBridge(true);
         QJniObject::callStaticMethod<void>(activity,"setHoverBridgeReady","(Z)V",jboolean(true));
@@ -156,7 +156,11 @@ int main(int argc,char **argv) {
         qWarning("Canvas diagnostic: software scenegraph requested");
     }
 #if defined(CANVAS_BUILD_VERIFICATION)
+    // The verification suite covers every tool; the app offers a few.
+    const bool chosen=qEnvironmentVariableIsSet("PHENIX_CANVAS_TOOLS");
+    if(!chosen)qputenv("PHENIX_CANVAS_TOOLS","all");
     if(const auto status=runCanvasVerification(args,appearance))return *status;
+    if(!chosen)qunsetenv("PHENIX_CANVAS_TOOLS");
 #endif
     const auto artifacts=qEnvironmentVariable("CANVAS_RENDER_ARTIFACT_DIR");
     QQmlApplicationEngine engine;

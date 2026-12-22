@@ -275,7 +275,8 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(bool pageExportBusy READ pageExportBusy NOTIFY pageExportBusyChanged)
     Q_PROPERTY(bool fileImportBusy READ fileImportBusy NOTIFY fileImportBusyChanged)
     Q_PROPERTY(QVariantMap pagePaperStyle READ pagePaperStyle NOTIFY paperStyleChanged)
-    Q_PROPERTY(qreal systemBottomInset READ systemBottomInset NOTIFY systemBottomInsetChanged)
+    Q_PROPERTY(qreal systemTopInset READ systemTopInset NOTIFY systemInsetsChanged)
+    Q_PROPERTY(qreal systemBottomInset READ systemBottomInset NOTIFY systemInsetsChanged)
     Q_PROPERTY(QColor effectivePaperColor READ effectivePaperColor NOTIFY paperAppearanceChanged)
 public:
     explicit CanvasItem(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {
@@ -736,11 +737,14 @@ public:
     bool importFileAt(const QString &id,const QUrl &url,std::optional<QPointF> anchor);
     Q_INVOKABLE bool startPdfImport(const QUrl &url,bool grid,const QString &pages,int columns,bool intoCurrent=false,const QString &toolId={});
     qreal systemBottomInset()const{return m_systemBottomInset;}
-    void setSystemBottomInsetPixels(int pixels) {
-        const qreal value=qMax(0,pixels)/(m_window?m_window->devicePixelRatio():1.);
-        if(qFuzzyCompare(1.+value,1.+m_systemBottomInset))return;
-        m_systemBottomInset=value;
-        emit systemBottomInsetChanged();
+    qreal systemTopInset()const{return m_systemTopInset;}
+    void setSystemInsetsPixels(int top,int bottom) {
+        const qreal ratio=m_window?m_window->devicePixelRatio():1.;
+        const qreal topInset=qMax(0,top)/ratio,bottomInset=qMax(0,bottom)/ratio;
+        if(qFuzzyCompare(1.+topInset,1.+m_systemTopInset)&&qFuzzyCompare(1.+bottomInset,1.+m_systemBottomInset))return;
+        m_systemTopInset=topInset;
+        m_systemBottomInset=bottomInset;
+        emit systemInsetsChanged();
     }
     Q_INVOKABLE void setDockGestureEdge(bool right) {
 #ifdef Q_OS_ANDROID
@@ -1397,7 +1401,7 @@ signals:
     void historyAvailabilityChanged();
     void toolSettingsChanged();
     void toolMenuContextChanged();
-    void systemBottomInsetChanged();
+    void systemInsetsChanged();
     void documentPaintChanged();
     void paperAppearanceChanged();
     void paperStyleChanged();
@@ -1704,12 +1708,13 @@ private:
         }
     }
     bool installBindings(const QJsonArray &profile) {
+        // Saved bindings may name a disabled tool. Keep them stored, but inactive.
+        QJsonArray usable;
         for(const auto &value:profile){
             const auto b=value.toObject();
-            if(b.value("mode").toString()!="action"&&!isGesture(b.value("target").toString()))
-                return fail("Input binding refers to an unavailable gesture");
+            if(b.value("mode").toString()=="action"||isGesture(b.value("target").toString()))usable.append(value);
         }
-        if(!m_input.configure(profile)) return fail("Invalid or duplicate input binding");
+        if(!m_input.configure(usable)) return fail("Invalid or duplicate input binding");
         m_profile=profile; emit bindingsChanged(); return true;
     }
     QJsonObject routeInput() {
@@ -1744,7 +1749,7 @@ private:
                         if(fallback.contains("target")) action(fallback.value("target").toString(),fallback.value("input").toVariant());
                     }
                 }
-            } else action(target,effect.value("input").toVariant());
+            } else if(hasTool(target)) action(target,effect.value("input").toVariant());
         }
         return result;
     }
@@ -1755,6 +1760,9 @@ private:
                 return tool.value("surfaces").toStringList().contains("canvas.surface.point-presenter");
         }
         return false;
+    }
+    bool hasTool(const QString &id) const {
+        return std::any_of(m_tools.begin(),m_tools.end(),[&](const auto &t){return t.toMap().value("id").toString()==id;});
     }
     bool isGesture(const QString &id) const {
         for (const auto &t : m_tools) {
@@ -4060,6 +4068,7 @@ private:
     bool m_touchContacts=false,m_touchBlocked=false,m_threeFingerPageSwipe=true;
     PageSwipe m_pageSwipe;
     QPointer<QQuickWindow> m_window;
+    qreal m_systemTopInset=0.;
     qreal m_systemBottomInset=0.;
     QString m_toolPopupCapability;
     QJSValue m_extensionInputHitTest,m_extensionDestinationHandler;

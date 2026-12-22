@@ -1,0 +1,4 @@
+# Existing tests cover every tool. An explicit value still wins:
+# PHENIX_CANVAS_TOOLS=focus cargo test
+[env]
+PHENIX_CANVAS_TOOLS = "all"
