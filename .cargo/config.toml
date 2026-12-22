@@ -1,0 +1,4 @@
+# Existing tests cover the extended tool set. An explicit value still wins:
+# PHENIX_CANVAS_TOOLS=core cargo test
+[env]
+PHENIX_CANVAS_TOOLS = "extended"

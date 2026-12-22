@@ -180,10 +180,22 @@ dependencies = [
  "canvas-media",
  "canvas-navigation",
  "canvas-selection",
+ "canvas-stroke",
  "canvas-table",
  "canvas-text",
  "canvas-wireframe",
  "phenix-plugin",
+ "serde_json",
+]
+
+[[package]]
+name = "canvas-stroke"
+version = "0.1.0"
+dependencies = [
+ "canvas-core",
+ "kurbo",
+ "phenix-plugin",
+ "serde",
  "serde_json",
 ]
 

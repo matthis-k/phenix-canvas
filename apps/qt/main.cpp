@@ -156,7 +156,11 @@ int main(int argc,char **argv) {
         qWarning("Canvas diagnostic: software scenegraph requested");
     }
 #if defined(CANVAS_BUILD_VERIFICATION)
+    // The verification suite covers the extended tool set; the app does not.
+    const bool chosen=qEnvironmentVariableIsSet("PHENIX_CANVAS_TOOLS");
+    if(!chosen)qputenv("PHENIX_CANVAS_TOOLS","extended");
     if(const auto status=runCanvasVerification(args,appearance))return *status;
+    if(!chosen)qunsetenv("PHENIX_CANVAS_TOOLS");
 #endif
     const auto artifacts=qEnvironmentVariable("CANVAS_RENDER_ARTIFACT_DIR");
     QQmlApplicationEngine engine;

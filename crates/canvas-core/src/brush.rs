@@ -13,6 +13,11 @@ pub fn document_samples(samples:&[PointerSample],view:Viewport)->Result<Vec<Poin
     normalize_samples(samples,view,INTERACTION_INPUT_BUDGET,"invalid stroke sample count")
 }
 
+/// Document-space samples for freehand ink, which keeps its full input.
+pub fn freehand_samples(samples:&[PointerSample],view:Viewport)->Result<Vec<PointerSample>>{
+    normalize_samples(samples,view,FREEHAND_SAMPLE_BUDGET,"freehand stroke exceeds sample budget")
+}
+
 fn normalize_samples(samples:&[PointerSample],view:Viewport,budget:usize,budget_error:&'static str)->Result<Vec<PointerSample>>{
     if samples.is_empty(){return Err("invalid stroke sample count".into());}
     if samples.len()>budget{return Err(budget_error.into());}
@@ -278,7 +283,7 @@ fn trace(guide:&CurveGuide<'_>,samples:&[PointerSample],view:Viewport,reversible
 impl<B:Brush> BrushTool<B>{
     fn prepare(&self,raw:&[PointerSample],ctx:&ToolRead<'_>)->Result<(Option<(Vec<PointerSample>,Value)>,Presentation,MeasurementFormat)>{
         let mut settings=resolve_parameters(&self.parameters(ctx.profile),ctx.settings)?;
-        let mut samples=normalize_samples(raw,ctx.view,FREEHAND_SAMPLE_BUDGET,"freehand stroke exceeds sample budget")?;
+        let mut samples=freehand_samples(raw,ctx.view)?;
         let mut details=Presentation::default();
         let radians=settings["angle_radians"].as_bool().unwrap_or(false);
         let mut format=ctx.document.measurement().format(ctx.document.measurement().units_per_mm,radians);

@@ -1704,12 +1704,13 @@ private:
         }
     }
     bool installBindings(const QJsonArray &profile) {
+        // Saved bindings may name a disabled tool. Keep them stored, but inactive.
+        QJsonArray usable;
         for(const auto &value:profile){
             const auto b=value.toObject();
-            if(b.value("mode").toString()!="action"&&!isGesture(b.value("target").toString()))
-                return fail("Input binding refers to an unavailable gesture");
+            if(b.value("mode").toString()=="action"||isGesture(b.value("target").toString()))usable.append(value);
         }
-        if(!m_input.configure(profile)) return fail("Invalid or duplicate input binding");
+        if(!m_input.configure(usable)) return fail("Invalid or duplicate input binding");
         m_profile=profile; emit bindingsChanged(); return true;
     }
     QJsonObject routeInput() {
@@ -1744,7 +1745,7 @@ private:
                         if(fallback.contains("target")) action(fallback.value("target").toString(),fallback.value("input").toVariant());
                     }
                 }
-            } else action(target,effect.value("input").toVariant());
+            } else if(hasTool(target)) action(target,effect.value("input").toVariant());
         }
         return result;
     }
@@ -1755,6 +1756,9 @@ private:
                 return tool.value("surfaces").toStringList().contains("canvas.surface.point-presenter");
         }
         return false;
+    }
+    bool hasTool(const QString &id) const {
+        return std::any_of(m_tools.begin(),m_tools.end(),[&](const auto &t){return t.toMap().value("id").toString()==id;});
     }
     bool isGesture(const QString &id) const {
         for (const auto &t : m_tools) {

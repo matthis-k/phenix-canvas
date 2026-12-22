@@ -831,6 +831,13 @@ impl ObjectType for FinelinerPathType{
         Ok(Some(payload))
     }
 }
+/// Only the eraser, for a composition whose ink comes from another plugin.
+pub struct EraserPlugin;
+impl phenix_plugin::PluginInstance for EraserPlugin {
+    fn contribute(&self, into: &mut phenix_plugin::Registrar) -> std::result::Result<(), phenix_plugin::Failure> {
+        into.add(canvas_core::ToolContribution(Box::new(eraser_tool::Eraser)))
+    }
+}
 pub struct InkPlugin;
 impl phenix_plugin::PluginInstance for InkPlugin {
     fn contribute(&self, into: &mut phenix_plugin::Registrar) -> std::result::Result<(), phenix_plugin::Failure> {

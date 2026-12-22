@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/canvas-render", "crates/canvas-core", "plugins/ink", "plugins/geometry", "apps/demo", "crates/canvas-app", "crates/canvas-input", "crates/canvas-standard", "plugins/navigation", "plugins/selection", "plugins/media", "plugins/layers", "plugins/table", "plugins/diagram", "plugins/text", "plugins/wireframe"]
+members = ["crates/canvas-render", "crates/canvas-core", "plugins/ink", "plugins/stroke", "plugins/geometry", "apps/demo", "crates/canvas-app", "crates/canvas-input", "crates/canvas-standard", "plugins/navigation", "plugins/selection", "plugins/media", "plugins/layers", "plugins/table", "plugins/diagram", "plugins/text", "plugins/wireframe"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,6 +21,7 @@ canvas-diagram = { path = "plugins/diagram" }
 canvas-wireframe = { path = "plugins/wireframe" }
 canvas-text = { path = "plugins/text" }
 canvas-core = { path = "crates/canvas-core" }
+canvas-stroke = { path = "plugins/stroke" }
 canvas-ink = { path = "plugins/ink" }
 canvas-geometry = { path = "plugins/geometry" }
 serde = { version = "1", features = ["derive", "rc"] }

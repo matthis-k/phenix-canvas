@@ -191,8 +191,39 @@ pub fn catalog_tools(contributions:&Contributions)->Vec<&dyn canvas_core::Tool>{
     tools
 }
 
+/// The shipped tools. A tool joins this list after its rewrite.
+pub const CORE_TOOLS: &[&str] = &[
+    canvas_stroke::FINELINER, canvas_stroke::HIGHLIGHT, canvas_stroke::PEN,
+    canvas_ink::ERASE, canvas_navigation::PAN, canvas_navigation::ZOOM,
+];
+
+/// `PHENIX_CANVAS_TOOLS=extended` brings back the earlier tool set, which
+/// existing tests and extension checks still exercise.
+fn extended() -> bool {
+    std::env::var_os("PHENIX_CANVAS_TOOLS").is_some_and(|tools| tools == "extended")
+}
+fn enabled_tools() -> &'static [&'static str] {
+    if extended() { ACTIVE_TOOLS } else { CORE_TOOLS }
+}
+
 pub fn contributions() -> Result<Contributions> {
+    if extended() { extended_contributions() } else { core_contributions() }
+}
+
+pub fn extended_contributions() -> Result<Contributions> {
     Ok(development_contributions()?.restrict_tools(|id|ACTIVE_TOOLS.contains(&id)))
+}
+
+pub fn core_contributions() -> Result<Contributions> {
+    let mut catalog = PluginCatalog::new();
+    let stroke = catalog.register("phenix.stroke", |()| Ok(canvas_stroke::StrokePlugin))?;
+    let eraser = catalog.register("phenix.eraser", |()| Ok(canvas_ink::EraserPlugin))?;
+    let navigation = catalog.register("phenix.navigation", |()| Ok(canvas_navigation::NavigationPlugin))?;
+    let mut set = catalog.instance();
+    set.load(&stroke, ())?;
+    set.load(&eraser, ())?;
+    set.load(&navigation, ())?;
+    Contributions::resolve(&set)
 }
 
 #[cfg(test)]
@@ -222,7 +253,8 @@ fn active_product_scope_is_exact_and_deferred_content_remains_available(){
 /// See docs/user-test.md for the acceptance criteria and current feedback.
 pub const USER_APPROVED_TOOLS:&[&str]=&[canvas_ink::TOOL,canvas_ink::HIGHLIGHT,canvas_ink::FINELINER];
 pub fn tool_readiness(id:&str)->&'static str{
-    if USER_APPROVED_TOOLS.contains(&id){"approved"}else{"work_in_progress"}
+    // Approval belongs to the implementation the owner tried, not the ID.
+    if extended()&&USER_APPROVED_TOOLS.contains(&id){"approved"}else{"work_in_progress"}
 }
 #[cfg(test)]
 #[test]
@@ -253,6 +285,10 @@ pub const DEFAULT_SHORTCUTS:&[&str]=&[
     canvas_ink::TOOL,canvas_ink::ERASE,"phenix.geometry.construct.line",
     canvas_selection::SELECT,canvas_layers::TOOL,canvas_diagram::TOOL,canvas_text::TOOL,
 ];
+
+pub fn default_shortcuts()->Vec<&'static str>{
+    DEFAULT_SHORTCUTS.iter().copied().filter(|id|enabled_tools().contains(id)).collect()
+}
 
 /// Project registered tools into the standard UI taxonomy without changing
 /// the contributors' original grouping or their persisted tool identities.
@@ -335,6 +371,13 @@ pub fn desktop_input_profile()->Vec<canvas_input::Binding> {
             b.exact_modifiers=true;b.input=format!(r#"{{"context":"{}"}}"#,operation).parse().expect("static command");bindings.push(b);
         }
     }
+    // Commands that forward to a disabled tool go with it; Escape itself stays.
+    let enabled=|id:&str|enabled_tools().contains(&id);
+    bindings.retain_mut(|b|{
+        let forwards=b.input["target"].as_str().is_some_and(|id|!enabled(id));
+        if forwards&&b.target=="app.cancel"{b.input=Default::default();return true;}
+        !forwards&&(b.target.starts_with("app.")||enabled(&b.target))
+    });
     bindings
 }
 
