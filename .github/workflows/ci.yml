@@ -11,6 +11,8 @@ concurrency:
   group: canvas-ci-${{ github.ref }}
   cancel-in-progress: true
 env:
+  # Benchmarks run built binaries directly and cover every active tool.
+  PHENIX_CANVAS_TOOLS: all
   # The private review branch builds and smokes APKs without publishing them.
   CANVAS_PRIVATE_TABLET_BUILD: ${{ github.ref_name == 'integration/tablet-paper-palette-review' || github.head_ref == 'integration/tablet-paper-palette-review' || github.ref_name == 'integration/tablet-actions-review' || github.head_ref == 'integration/tablet-actions-review' }}
 
