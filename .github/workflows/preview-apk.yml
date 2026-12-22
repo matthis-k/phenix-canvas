@@ -1,0 +1,80 @@
+# Every push to a feature branch replaces the tablet build at one fixed link:
+# https://github.com/matthis-k/phenix-canvas/releases/download/preview/phenix-canvas-preview.apk
+name: Tablet preview
+on:
+  push:
+    branches: ['feat/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tablet-preview
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix build .#checks.x86_64-linux.tests --no-link --print-build-logs
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/build-apk
+        with:
+          review: 'true'
+      - name: Sign with the persistent key
+        env:
+          KEY: ${{ secrets.CANVAS_SIGNING_KEY_B64 }}
+          CANVAS_SIGNING_PASSWORD: ${{ secrets.CANVAS_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEY" ]]; then
+            echo "::warning::No signing key configured. Android will ask to uninstall the previous preview app."
+            exit 0
+          fi
+          umask 077
+          export KEYSTORE="$RUNNER_TEMP/preview.p12"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          base64 -d <<< "$KEY" > "$KEYSTORE"
+          # shellcheck disable=SC2016
+          nix develop .#qt-android --command bash -euc '
+            signer="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner"
+            "$signer" sign --ks "$KEYSTORE" --ks-key-alias phenix-canvas \
+              --ks-pass env:CANVAS_SIGNING_PASSWORD --key-pass env:CANVAS_SIGNING_PASSWORD dist/phenix-canvas.apk
+            "$signer" verify dist/phenix-canvas.apk'
+      - run: mv dist/phenix-canvas.apk phenix-canvas-preview.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phenix-canvas-preview
+          path: phenix-canvas-preview.apk
+          if-no-files-found: error
+  publish:
+    needs: [test, apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: phenix-canvas-preview
+      - name: Replace the preview download
+        run: |
+          set -euo pipefail
+          notes="Tablet test build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Installs next to the normal app. Not a verified release."
+          title="Tablet preview: ${GITHUB_REF_NAME} ${GITHUB_SHA:0:7}"
+          if gh release view preview >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/preview" -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit preview --prerelease --title "$title" --notes "$notes"
+          else
+            gh release create preview --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+          fi
+          gh release upload preview phenix-canvas-preview.apk --clobber
+          echo "[Download the APK](https://github.com/$GH_REPO/releases/download/preview/phenix-canvas-preview.apk)" >> "$GITHUB_STEP_SUMMARY"

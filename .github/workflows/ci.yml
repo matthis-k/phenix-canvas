@@ -266,48 +266,13 @@ jobs:
             artifact: phenix-canvas-emulator-apk
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      QT_ANDROID_VERSION: '6.10.3'
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      - name: Restore isolated Android packaging dependencies
-        id: gradle-cache
-        uses: actions/cache@v4
+      - uses: ./.github/actions/build-apk
         with:
-          path: |
-            ${{ runner.temp }}/phenix-gradle/caches
-            ${{ runner.temp }}/phenix-gradle/wrapper/dists
-          key: gradle-qt-${{ env.QT_ANDROID_VERSION }}-nix-v2-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('flake.lock', 'apps/qt/CMakeLists.txt', 'apps/qt/android/**', 'nix/build-qt-android.sh') }}
-          restore-keys: |
-            gradle-qt-${{ env.QT_ANDROID_VERSION }}-nix-v2-${{ runner.os }}-${{ matrix.abi }}-
-            gradle-qt-${{ env.QT_ANDROID_VERSION }}-nix-v2-${{ runner.os }}-
-      - uses: jurplel/install-qt-action@v4
-        id: qt-host
-        with:
-          version: ${{ env.QT_ANDROID_VERSION }}
-          host: linux
-          target: desktop
-          arch: linux_gcc_64
-          modules: qtpdf qtshadertools qtmultimedia
-          cache: true
-          set-env: false
-      - uses: jurplel/install-qt-action@v4
-        id: qt-target
-        with:
-          version: ${{ env.QT_ANDROID_VERSION }}
-          target: android
-          arch: ${{ matrix.qt }}
-          modules: qtshadertools qtimageformats qtmultimedia
-          cache: true
-          set-env: false
-      - name: Build Qt Android preview APK with pinned Nix toolchain
-        env:
-          QT_HOST_PATH: ${{ steps.qt-host.outputs.qt-root-dir }}
-          QT_ANDROID_PATH: ${{ steps.qt-target.outputs.qt-root-dir }}
-          PHENIX_GRADLE_HOME: ${{ runner.temp }}/phenix-gradle
-          PHENIX_GRADLE_OFFLINE: ${{ steps.gradle-cache.outputs.cache-hit == 'true' && '1' || '0' }}
-        run: nix develop .#qt-android --command bash nix/build-qt-android.sh "${{ matrix.abi }}"
+          abi: ${{ matrix.abi }}
+          qt: ${{ matrix.qt }}
       - name: Enable KVM for local Qt emulator smoke
         if: env.CANVAS_PRIVATE_TABLET_BUILD == 'true' && matrix.abi == 'x86_64'
         run: |

@@ -21,7 +21,9 @@ See [device test checklist](docs/user-test.md) for the current tool maturity lev
 
 Main-branch builds are published as GitHub Release assets only after the tests and Android emulator smoke check pass. The latest link stays on the last verified release. This private repository requires GitHub access. An unsigned APK and SHA-256 checksums are also published.
 
-For update-safe signing, configure repository Actions secrets `CANVAS_SIGNING_KEY_B64` (base64 of a persistent PKCS#12 key with alias `phenix-canvas`) and `CANVAS_SIGNING_PASSWORD` (its store/key password). Keep a secure offline backup. Signing occurs outside Nix. Without those secrets, releases use the temporary development signature and may require a fresh install. Export notebooks before uninstalling any older app; Android deletes app-private data on uninstall.
+Pushing a `feat/**` branch builds a tablet preview and replaces it at [one fixed download link](https://github.com/matthis-k/phenix-canvas/releases/download/preview/phenix-canvas-preview.apk). It installs next to the normal app as **Phenix Canvas Review**, with its own notebooks.
+
+For update-safe preview signing, configure repository Actions secrets `CANVAS_SIGNING_KEY_B64` (base64 of a persistent PKCS#12 key with alias `phenix-canvas`) and `CANVAS_SIGNING_PASSWORD` (its store/key password). Keep a secure offline backup. Signing occurs outside Nix. Without those secrets, previews use the temporary development signature and may require a fresh install; main releases always do. Export notebooks before uninstalling any older app; Android deletes app-private data on uninstall.
 
 ### Qt Android preview
 
