@@ -46,8 +46,20 @@ runs:
         modules: qtshadertools qtimageformats qtmultimedia
         cache: true
         set-env: false
+    # Compiled objects and Rust dependencies; the sources decide what is reused.
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ${{ runner.temp }}/ccache
+          build/qt-android-${{ inputs.abi }}/cargo-target
+        key: compile-android-${{ inputs.qt-version }}-${{ inputs.abi }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}-${{ github.run_id }}
+        restore-keys: |
+          compile-android-${{ inputs.qt-version }}-${{ inputs.abi }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
     - name: Build Qt Android preview APK with pinned Nix toolchain
       env:
+        CCACHE_DIR: ${{ runner.temp }}/ccache
+        CCACHE_BASEDIR: ${{ github.workspace }}
+        CCACHE_MAXSIZE: 400M
         QT_HOST_PATH: ${{ steps.qt-host.outputs.qt-root-dir }}
         QT_ANDROID_PATH: ${{ steps.qt-target.outputs.qt-root-dir }}
         PHENIX_GRADLE_HOME: ${{ runner.temp }}/phenix-gradle

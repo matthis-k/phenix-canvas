@@ -330,6 +330,41 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert objects[-1]["payload"]["texture"] is not None, "Expected a persisted graphite stroke"
 PY
 adb exec-out screencap -p > qt-android-gpu-graphite.png
+# Erase the graphite stroke: with a finger while finger drawing is on, and
+# with the pen while it is off. Then a finger must only move the page.
+tap_accessible "dockTool-phenix.ink.eraser"
+cross="$(((x1+x2)/2))"
+line="$((y2+140))"
+adb shell input swipe "$cross" "$((line-70))" "$cross" "$((line+70))" 500
+sleep 2
+adb exec-out screencap -p > qt-android-erased.png
+check_strokes 1
+/usr/bin/python3 - "$x1" "$x2" "$line" "$cross" <<'PY'
+import sys
+from PIL import Image
+before,inked,erased=[Image.open(p).convert("RGB") for p in ("qt-android-gpu-before.png","qt-android-gpu-graphite.png","qt-android-erased.png")]
+x1,x2,y,cross=map(int,sys.argv[1:])
+# The eraser outline may remain where the finger was.
+area=[(x,j) for x in range(x1+24,x2-24) if abs(x-cross)>60 for j in range(y-12,y+13)]
+dark=lambda im:sum(sum(im.getpixel(p))<sum(before.getpixel(p))-12 for p in area)
+print("Graphite pixels before and after erasing:",dark(inked),dark(erased))
+assert dark(inked)>30 and dark(erased)==0, "The erased stroke is still visible"
+PY
+tap_accessible "Undo"
+check_strokes 2
+tap_accessible "fingerDrawButton"
+adb shell input stylus swipe "$cross" "$((line-70))" "$cross" "$((line+70))" 500
+sleep 2
+adb exec-out screencap -p > qt-android-pen-erased.png
+check_strokes 1
+tap_accessible "Undo"
+check_strokes 2
+adb shell input swipe "$cross" "$((line-70))" "$cross" "$((line+70))" 500
+sleep 2
+check_strokes 2
+adb shell input swipe "$cross" "$((line+70))" "$cross" "$((line-70))" 500
+sleep 1
+tap_accessible "fingerDrawButton"
 # Make the inked page inactive, then export via Qt and Android DocumentsUI.
 # A copy containing only the active page must fail the full database comparison.
 tap_accessible "Notebook"

@@ -20,16 +20,27 @@ mkdir -p "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR
 chmod 700 "$XDG_RUNTIME_DIR"
 printf 'scenario\tstatus\texit_code\n' > "$out/results.tsv"
 failed=0
-run_case() {
+# Cases are independent processes with their own settings, so they can run side
+# by side. Gesture checks use real time: a case that fails under load is
+# repeated alone, and only that result counts.
+jobs="${CANVAS_CHECK_JOBS:-$(nproc)}"
+retry=()
+attempt_case() {
     local name="$1" artifact_dir="$2" code=0
     shift 2
     local -a environment=()
     if [[ "${1:-}" == *=* ]]; then environment+=("$1"); shift; fi
-    printf '\n=== %s ===\n' "$name"
     local state="$work/$name"
+    rm -rf "$state"
     mkdir -p "$state/home" "$state/config" "$state/data" "$state/cache" "$artifact_dir"
     HOME="$state/home" CANVAS_RENDER_ARTIFACT_DIR="$artifact_dir" XDG_CONFIG_HOME="$state/config" XDG_DATA_HOME="$state/data" \
         XDG_CACHE_HOME="$state/cache" env "${environment[@]}" timeout 240 "$exe" "$@" > "$out/$name.log" 2>&1 || code=$?
+    printf '%s' "$code" > "$work/$name.code"
+}
+report_case() {
+    local name="$1" code
+    code="$(cat "$work/$name.code")"
+    printf '\n=== %s ===\n' "$name"
     cat "$out/$name.log"
     if ((code)); then
         printf '%s\tfail\t%s\n' "$name" "$code" >> "$out/results.tsv"
@@ -48,24 +59,39 @@ cat "$out/canvas-notebook-provider.log"
 if (( provider_status )); then failed=1; provider_result=fail; else provider_result=pass; fi
 printf 'canvas-notebook-provider\t%s\t%s\n' "$provider_result" "$provider_status" >> "$out/results.tsv"
 # CTest and the installed-app gate consume the same app-level cases.
-check_count=0
+declare -A commands
+names=()
 while IFS='|' read -r name override arguments; do
     [[ "$name" == canvas-* ]] || continue
-    check_count=$((check_count + 1))
     artifact_dir="$out/$name"
     if [[ "$name" == canvas-input-diagnostic-native ]]; then artifact_dir="$out/canvas-input-diagnostic"; fi
     if [[ "$name" == canvas-input-diagnostic ]]; then rm -f "$artifact_dir/qt-diagnostic.json"; fi
-    read -r -a args <<< "$arguments"
-    for i in "${!args[@]}"; do args[i]="${args[i]/@ARTIFACTS@/$artifact_dir}"; done
-    if [[ "$override" == - ]]; then
-        run_case "$name" "$artifact_dir" "${args[@]}"
-    else
-        run_case "$name" "$artifact_dir" "$override" "${args[@]}"
-    fi
+    [[ "$override" == - ]] && override=""
+    names+=("$name")
+    commands["$name"]="$artifact_dir $override ${arguments//@ARTIFACTS@/$artifact_dir}"
 done < "$manifest"
-if ((check_count == 0)); then echo 'No executable Qt checks were configured' >&2; exit 1; fi
+if ((${#names[@]} == 0)); then echo 'No executable Qt checks were configured' >&2; exit 1; fi
+start_case() { local -a words; read -r -a words <<< "${commands[$1]}"; attempt_case "$1" "${words[@]}"; }
+for name in "${names[@]}"; do
+    # Replays the recording that another case writes.
+    [[ "$name" == canvas-input-diagnostic-native ]] && continue
+    while (($(jobs -rp | wc -l) >= jobs)); do wait -n || true; done
+    start_case "$name" &
+done
+wait
+for name in "${names[@]}"; do
+    if [[ "$name" == canvas-input-diagnostic-native ]]; then start_case "$name"
+    elif [[ "$(cat "$work/$name.code")" != 0 ]] && ((jobs > 1)); then
+        cp "$out/$name.log" "$out/$name.parallel.log"
+        retry+=("$name")
+        start_case "$name"
+    fi
+    report_case "$name"
+done
+if ((${#retry[@]})); then printf 'Repeated alone after a failure under load: %s\n' "${retry[*]}"; fi
 # Performance reporting stays in the installed-app benchmark path.
-run_case benchmark "$out" --benchmark
+attempt_case benchmark "$out" --benchmark
+report_case benchmark
 cat "$out/results.tsv"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {

@@ -61,6 +61,10 @@ ndk_include="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr
 test -f "$ndk_include/EGL/egl.h"
 test -f "$ndk_include/GLES2/gl2.h"
 
+# The package stays debuggable for the device tests, but its code must be fast.
+launcher=()
+if command -v ccache >/dev/null; then launcher=(-DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
+jobs="$(nproc)"
 "$QT_ANDROID_PATH/bin/qt-cmake" -S apps/qt -B "$build_dir" -GNinja \
     -DQT_HOST_PATH="$QT_HOST_PATH" \
     -DANDROID_SDK_ROOT="$ANDROID_HOME" \
@@ -71,10 +75,11 @@ test -f "$ndk_include/GLES2/gl2.h"
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$ANDROID_MIN_SDK" \
     -DCANVAS_ANDROID_COMPILE_SDK="$ANDROID_COMPILE_SDK" \
     -DCANVAS_ANDROID_VERSION_CODE="$version_code" \
-    -DCANVAS_BUILD_REVISION="$revision" -DCMAKE_BUILD_TYPE=Debug
+    -DCANVAS_BUILD_REVISION="$revision" -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_CXX_FLAGS_DEBUG="-O2 -g1" "${launcher[@]}"
 
 # A native compilation failure is not a dependency download failure.
-cmake --build "$build_dir" --target phenix-canvas --parallel 2
+cmake --build "$build_dir" --target phenix-canvas --parallel "$jobs"
 
 # Require offline resolution when the caller provides a complete cache.
 # A cold cache may acquire the packaging dependencies explicitly.
@@ -87,13 +92,13 @@ case "${PHENIX_GRADLE_OFFLINE:-0}" in
             exit 1
         fi
         export PHENIX_GRADLE_OFFLINE=1
-        cmake --build "$build_dir" --target apk --parallel 2
+        cmake --build "$build_dir" --target apk --parallel "$jobs"
         ;;
     0)
         export PHENIX_GRADLE_OFFLINE=0
         for attempt in 1 2 3; do
             log="$(mktemp)"
-            if cmake --build "$build_dir" --target apk --parallel 2 2>&1 | tee "$log"; then
+            if cmake --build "$build_dir" --target apk --parallel "$jobs" 2>&1 | tee "$log"; then
                 rm -f "$log"
                 break
             fi

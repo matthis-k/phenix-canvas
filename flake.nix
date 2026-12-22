@@ -370,6 +370,7 @@
           qtAndroidEnv
           // {
             packages = tools ++ [
+              pkgs.ccache
               pkgs.cmake
               pkgs.ninja
               pkgs.pkg-config

@@ -156,7 +156,7 @@ jobs:
       - name: Install headless OpenGL and Qt host dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libgl-dev libegl-dev libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 mesa-utils
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libgl-dev libegl-dev ccache libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 mesa-utils
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
@@ -165,10 +165,18 @@ jobs:
           arch: linux_gcc_64
           modules: qtpdf qtshadertools qtmultimedia qtwebchannel qtpositioning qtwebengine
           cache: true
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ccache
+            build/contact-render/cargo-target
+          key: compile-desktop-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            compile-desktop-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-
       - name: Build Qt contact scene
         run: |
-          cmake -S apps/qt -B build/contact-render -GNinja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/contact-render --parallel 2
+          cmake -S apps/qt -B build/contact-render -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build/contact-render --parallel "$(nproc)"
       - name: Graphite rim experiment (shared CPU contact engine)
         run: |
           export PHENIX_GRAPHITE_EXPERIMENT_DIR="$PWD/contact-results/graphite-rim-experiment"
@@ -219,11 +227,6 @@ jobs:
           if-no-files-found: warn
   large-canvas:
     # Independent correctness/completeness gates; no latency thresholds.
-    strategy:
-      fail-fast: false
-      matrix:
-        backend: [cpu, gpu]
-        suite: [scale, workload, mixed]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -232,7 +235,7 @@ jobs:
       - name: Install headless OpenGL and Qt host dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libgl-dev libegl-dev libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 mesa-utils
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libgl-dev libegl-dev ccache libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 mesa-utils
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
@@ -241,17 +244,30 @@ jobs:
           arch: linux_gcc_64
           modules: qtpdf qtshadertools qtmultimedia qtwebchannel qtpositioning qtwebengine
           cache: true
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ccache
+            build/contact-render/cargo-target
+          key: compile-desktop-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            compile-desktop-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-
       - name: Build Qt contact scene
         run: |
-          cmake -S apps/qt -B build/contact-render -GNinja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/contact-render --parallel 2
-      - name: Benchmark fixture shard
+          cmake -S apps/qt -B build/contact-render -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build/contact-render --parallel "$(nproc)"
+      - name: Benchmark every fixture
+        # Each run is short and starts a fresh process, so one build serves all.
         run: |
-          bash nix/benchmark-large-canvases.sh build/contact-render/phenix-canvas large-results "${{ matrix.backend }}" "${{ matrix.suite }}"
+          status=0
+          for backend in cpu gpu; do for suite in scale workload mixed; do
+            bash nix/benchmark-large-canvases.sh build/contact-render/phenix-canvas "large-results/$backend-$suite" "$backend" "$suite" || status=1
+          done; done
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: large-canvas-${{ matrix.backend }}-${{ matrix.suite }}
+          name: large-canvas
           path: large-results/
           retention-days: 90
           if-no-files-found: error
