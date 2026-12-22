@@ -367,7 +367,6 @@ impl CanvasControl{
         (distance<=tolerance).then_some((distance/tolerance+if segment{2.}else{0.},anchor))
     }
 }
-pub fn draft_control_at<'a>(controls:&'a [CanvasControl],at:Point,view:Viewport)->Option<(&'a CanvasControl,Point)>{draft_control_at_with_precision(controls,at,view,1.)}
 pub fn draft_control_at_with_precision<'a>(controls:&'a [CanvasControl],at:Point,view:Viewport,factor:f64)->Option<(&'a CanvasControl,Point)>{
     controls.iter().filter_map(|c|c.contact_with_precision(Transform::default(),at,view,factor).map(|(s,a)|(s,c,a)))
         .min_by(|a,b|a.0.total_cmp(&b.0)).map(|(_,c,a)|(c,a))

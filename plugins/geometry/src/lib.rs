@@ -511,7 +511,7 @@ impl canvas_core::Curve for Circle {
         canvas_core::Curve::arc_length(&self.perimeter(),start,end,t)
     }
     fn traversal_details(&self,start:f64,end:f64,t:canvas_core::Transform,view:canvas_core::Viewport,out:&mut canvas_core::Presentation){
-        use canvas_core::{Quantity,Curve};
+        use canvas_core::Quantity;
         let at=|u:f64|t.apply(self.point_at(u));let center=t.apply(self.center);let mid=at((start+end)/2.);let radial=Point::new(mid.x-center.x,mid.y-center.y);
         let [a,b,c,d,_,_]=t.0;let u=a.hypot(b);let v=c.hypot(d);
         let uniform=u>0.&&(u-v).abs()<=1e-10*u.max(v)&&(a*c+b*d).abs()<=1e-10*u*v;

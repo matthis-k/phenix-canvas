@@ -831,9 +831,6 @@ impl ToolRead<'_> {
         }
         Ok(hits)
     }
-    /// Find editable objects intersecting a closed region. Geometry and
-    /// ownership are handled here, not in individual selection tools.
-    pub fn region_hits(&self,polygon:&[Point])->Result<BTreeSet<u64>>{self.region_hits_mode(polygon,false)}
     pub fn region_hits_mode(&self,polygon:&[Point],contained:bool)->Result<BTreeSet<u64>>{
         if polygon.len()<3||polygon.len()>20000||polygon.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()){return Err("invalid selection region".into());}
         let query=polygon.iter().fold([f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY],|a,p|[a[0].min(p.x),a[1].min(p.y),a[2].max(p.x),a[3].max(p.y)]);
@@ -888,24 +885,9 @@ impl ToolRead<'_> {
         }
         Ok(out)
     }
-    pub fn selection_bounds(&self,ids:&BTreeSet<u64>)->Result<Option<[f64;4]>>{
-        if ids.len()<=1{return match ids.first(){Some(id)=>self.bounds(*id),None=>Ok(None)};}
-        let mut bounds:Option<[f64;4]>=None;
-        for object in self.document.objects().iter().filter(|o|ids.contains(&o.id)){
-            if let Some(b)=self.object_bounds(object)?{
-                bounds=Some(match bounds{None=>b,Some(a)=>[a[0].min(b[0]),a[1].min(b[1]),a[2].max(b[2]),a[3].max(b[3])]});
-            }
-        }
-        Ok(bounds)
-    }
     pub fn bounds(&self, id: u64) -> Result<Option<[f64;4]>> {
         let Some(object) = self.document.object(id) else { return Ok(None); };
         self.object_bounds(object)
-    }
-    pub fn bounds_with_transform(&self,id:u64,transform:Transform)->Result<Option<[f64;4]>>{
-        let Some(object)=self.document.object(id) else{return Ok(None);};
-        let mut proposed=object.clone();proposed.transform=transform;
-        self.object_bounds(&proposed)
     }
     pub fn object_bounds(&self,object:&Object)->Result<Option<[f64;4]>>{
         let transform=object.transform;

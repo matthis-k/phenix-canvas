@@ -226,9 +226,6 @@ pub fn endpoint_mapping(origin:Point,reference_degrees:f64,settings:&Value,forma
         "length"=>Some(CaptureSnap::radial(origin,format)),_=>None,
     }
 }
-pub fn snap_endpoint(origin:Point,end:Point,settings:&Value,format:MeasurementFormat)->Point{
-    endpoint_mapping(origin,0.,settings,format).map_or(end,|m|m.apply(end,settings))
-}
 #[test]
 fn open_capture_mappings_preserve_unconstrained_components(){
     let s=serde_json::json!({"snap_property":"length","distance_step":5.});
@@ -932,11 +929,6 @@ impl ToolRead<'_> {
         }
         crate::construction_ink::ConstructionInk::from_document(self.document,self.fallback_paper).snap(hit,self.view,saved,out);
         Ok(())
-    }
-    /// Pick an editable reference of the requested type, including anchors
-    /// with no curve representation.
-    pub fn nearest_reference(&self,type_id:&str,query:Point,tolerance:f64)->Result<Option<u64>>{
-        self.nearest_reference_matching(Some(type_id),query,tolerance,false)
     }
     /// Cross-tool selection is restricted to actual reference providers.
     pub fn nearest_editable_reference(&self,query:Point,tolerance:f64)->Result<Option<u64>>{
@@ -1933,10 +1925,6 @@ impl Document {
         if let Err(e)=validate_geometry_bindings(self){self.objects=old;return Err(e);}
         Ok(())
     }
-    pub fn unbind_region_source(&mut self,receiver:u64)->Result<bool>{
-        let i=self.editable_position(receiver)?;
-        Ok(self.objects.make_mut()[i].region_source.take().is_some())
-    }
     /// Link a path consumer to a finite geometry source. The enclosing
     /// editor transaction resolves the representation and validates codecs.
     pub fn bind_path_source(&mut self,receiver:u64,source:u64)->Result<()>{
@@ -1946,11 +1934,6 @@ impl Document {
         self.objects.make_mut()[i].path_source=Some(source);
         if let Err(e)=validate_geometry_bindings(self){self.objects=old;return Err(e);}
         Ok(())
-    }
-    /// Keep the last materialized paths as independently editable artwork.
-    pub fn unbind_path_source(&mut self,receiver:u64)->Result<bool>{
-        let i=self.editable_position(receiver)?;
-        Ok(self.objects.make_mut()[i].path_source.take().is_some())
     }
     /// Establish or replace a directional binding. Semantic capability and
     /// payload validity are checked during editor transaction reconciliation.
@@ -2469,7 +2452,7 @@ mod associative_dependency_tests{
         let mut slope=1.0_f64;
         let mut values=BTreeMap::new();
         let mut calls=Vec::new();
-        let mut run=|dirty:BTreeSet<u64>,values:&mut BTreeMap<u64,GeometryEvaluation<f64>>,slope:f64,calls:&mut Vec<u64>|{
+        let run=|dirty:BTreeSet<u64>,values:&mut BTreeMap<u64,GeometryEvaluation<f64>>,slope:f64,calls:&mut Vec<u64>|{
             graph.evaluate(dirty,values,|id,p|{
                 calls.push(id);
                 Ok(match id{

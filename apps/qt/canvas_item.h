@@ -180,9 +180,6 @@ inline QTransform viewTransform(const QJsonObject &v) {
 // A camera's uniform scale is the length of its transformed unit axis,
 // not its horizontal projection. This remains positive at quarter turns.
 inline double cameraScale(const QTransform &t){return std::hypot(t.m11(),t.m12());}
-inline bool sameCameraLinear(const QTransform &a,const QTransform &b){
-    return a.m11()==b.m11()&&a.m12()==b.m12()&&a.m21()==b.m21()&&a.m22()==b.m22();
-}
 inline QString rasterKey(const QTransform &camera){
     QString key;
     for(double v:{camera.m11(),camera.m12(),camera.m21(),camera.m22(),camera.dx(),camera.dy()})key+=QString::number(v,'g',17)+"/";
@@ -277,6 +274,7 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(bool viewZoomSnapLatched READ viewZoomSnapLatched NOTIFY viewZoomGestureChanged)
     Q_PROPERTY(QVariantList viewZoomGuides READ viewZoomGuides CONSTANT)
     Q_PROPERTY(bool rotationEnabled READ rotationEnabled WRITE setRotationEnabled NOTIFY rotationEnabledChanged)
+    Q_PROPERTY(bool zoomEnabled READ zoomEnabled WRITE setZoomEnabled NOTIFY zoomEnabledChanged)
     Q_PROPERTY(bool snapViewRotation READ snapViewRotation WRITE setSnapViewRotation NOTIFY snapViewRotationChanged)
     Q_PROPERTY(double viewRotation READ viewRotation NOTIFY viewRotationChanged)
     Q_PROPERTY(bool viewRotationGestureActive READ viewRotationGestureActive NOTIFY viewRotationGestureChanged)
@@ -321,6 +319,7 @@ public:
         m_fingerDraw=QSettings().value("input/fingerInk",false).toBool();
         m_threeFingerPageSwipe=QSettings().value("input/threeFingerPageSwipe",true).toBool();
         m_rotationEnabled=QSettings().value("input/viewportRotation",true).toBool();
+        m_zoomEnabled=QSettings().value("input/viewportZoom",true).toBool();
         m_snapViewRotation=QSettings().value("input/snapViewportRotation",true).toBool();
         m_snapViewZoom=QSettings().value("input/snapViewportZoom",true).toBool();
         m_snapViewPan=QSettings().value("input/snapViewportPan",true).toBool();
@@ -1075,6 +1074,12 @@ public:
         m_navCount=0;endRotationGesture();m_rotationEnabled=value;
         QSettings().setValue("input/viewportRotation",value);emit rotationEnabledChanged();
     }
+    bool zoomEnabled() const {return m_zoomEnabled;}
+    void setZoomEnabled(bool value){
+        if(m_zoomEnabled==value)return;
+        m_navCount=0;endZoomGesture();m_zoomEnabled=value;
+        QSettings().setValue("input/viewportZoom",value);emit zoomEnabledChanged();
+    }
     bool snapViewRotation()const{return m_snapViewRotation;}
     void setSnapViewRotation(bool value) {
         if(m_snapViewRotation==value)return;
@@ -1395,8 +1400,7 @@ public:
             }
         }
         if(!m_preview.value("replace_overlay").toBool()){
-            if(m_numericScene||m_prepare){for(const auto &g:m_preparedOverlay)drawPreparedGroup(p,g);}
-            else{for(const auto &g:m_overlay)drawGroup(p,g.toObject());}
+            for(const auto &g:m_preparedOverlay)drawPreparedGroup(p,g);
         }
         for(const auto &g:m_preparedPreview){
             if(!g.replacement.isEmpty()||g.contact)continue; // contact already composed within its layer
@@ -1407,7 +1411,7 @@ public:
                 p->restore();
             }
         }
-        if (!m_drawing) for (const auto &g : m_hover.value("groups").toArray()) drawGroup(p, g.toObject());
+        if (!m_drawing) for (const auto &g : m_hover.value("groups").toArray()) drawPreparedGroup(p,prepareGroup(g.toObject()));
         p->restore();
     }
 signals:
@@ -1455,6 +1459,7 @@ signals:
     void viewZoomGestureChanged();
     void viewRotationChanged();
     void rotationEnabledChanged();
+    void zoomEnabledChanged();
     void snapViewRotationChanged();
     void viewRotationGestureChanged();
     void graphitePathChanged();
@@ -1609,7 +1614,7 @@ protected:
     }
     bool incrementalZoom(QPointF pivot,double factor,ZoomInput input,quint64 timestamp=0){
         if(!std::isfinite(factor)||factor<=0.)return false;
-        if(factor==1.)return true;
+        if(factor==1.||!m_zoomEnabled)return true;
         const double current=viewScale();
         if(m_zoomInput!=input){endZoomGesture();m_zoomInput=input;m_zoomRaw=current;
             if(input==ZoomInput::Native)m_zoomSampleTime=m_nativeBeginTime;
@@ -1793,7 +1798,7 @@ private:
         ++m_pageEpoch;
         m_zoomSettle.stop();m_preloadIdle.stop();
         m_rasterInteractive=false;
-        m_groups.clear();m_preparedGroups.clear();
+        m_preparedGroups.clear();
         m_cache = {};
         m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
         m_cachedCount = 0;
@@ -2065,34 +2070,6 @@ private:
         // Retain every delivered sample; never silently truncate a gesture.
         m_gesture.append(s);
         if (!m_frame.isActive()) m_frame.start();
-    }
-    // Reconstruct the ordinary scene before rendering. Sequence patches
-    // are an opaque transport detail, not a second graphics representation.
-    static bool expandPreview(QJsonObject &packet,const QJsonObject &prior){
-        if(!packet.contains("groups"))return false;
-        auto groups=packet.value("groups").toArray();
-        const auto oldGroups=prior.value("groups").toArray();
-        for(qsizetype gi=0;gi<groups.size();++gi){
-            auto group=groups.at(gi).toObject();
-            auto paths=group.value("paths").toArray();
-            const auto oldPaths=gi<oldGroups.size()?oldGroups.at(gi).toObject().value("paths").toArray():QJsonArray{};
-            for(qsizetype pi=0;pi<paths.size();++pi){
-                auto path=paths.at(pi).toObject();
-                if(!path.contains("sequence_patch"))continue;
-                if(pi>=oldPaths.size())return false;
-                const auto patch=path.take("sequence_patch").toObject();
-                const auto field=patch.value("field").toString();
-                if(field!="commands"&&field!="ribbon"&&field!="points")return false;
-                auto values=oldPaths.at(pi).toObject().value(field).toArray();
-                const auto base=patch.value("base_len").toInteger(-1),keep=patch.value("keep").toInteger(-1);
-                if(base!=values.size()||keep<0||keep>base||!patch.value("tail").isArray())return false;
-                while(values.size()>keep)values.removeLast();
-                for(const auto &v:patch.value("tail").toArray())values.append(v);
-                path.insert(field,values);paths.replace(pi,path);
-            }
-            group.insert("paths",paths);groups.replace(gi,group);
-        }
-        packet.insert("groups",groups);return true;
     }
     // QQuickPaintedItem accepts logical dirty rectangles on every Qt
     // backend. The existing renderer remains the coverage authority.
@@ -3064,14 +3041,6 @@ private:
         for(const auto &d:g.primitives)paintPrepared(p,d,dirty);
         p->restore();
     }
-    void drawGroup(QPainter *p,const QJsonObject &g,const QJsonArray &replacement={},const QRegion *dirty=nullptr){
-        // Transient groups and the uncached benchmark reference share the
-        // same decoder. Cull before parsing expensive offscreen geometry.
-        const auto transform=canvas_detail::decodeTransform(replacement.isEmpty()?g.value("transform").toArray():replacement);
-        const auto b=g.value("bounds").toArray();
-        if(b.size()==4&&!groupVisible(p,transform,true,QRectF(QPointF(b[0].toDouble(),b[1].toDouble()),QPointF(b[2].toDouble(),b[3].toDouble())),dirty))return;
-        drawPreparedGroup(p,prepareGroup(g),replacement,dirty);
-    }
     // Coverage is a rendering policy, not a brush identity. Combine shapes
     // in document space, by color and opacity, before drawing each color.
     // Normal content retains its order; annotation coverage is composited
@@ -3403,11 +3372,8 @@ private:
         recordCpuTraversal(visited,traversalClock);
     }
     void drawCommitted(QPainter *p,const QString &id,const QJsonArray &replacement={},const QRegion *dirty=nullptr){
-        if(m_prepare||m_numericScene){
-            auto it=m_preparedGroups.constFind(id);
-            if(it!=m_preparedGroups.cend()){drawPreparedGroup(p,it.value(),replacement,dirty);return;}
-        }
-        drawGroup(p,m_groups.value(id),replacement,dirty);
+        const auto it=m_preparedGroups.constFind(id);
+        if(it!=m_preparedGroups.cend())drawPreparedGroup(p,it.value(),replacement,dirty);
     }
     template<class LoadAsset>
     static void paintDynamic(QPainter *p,const QJsonObject &d,const QRegion *dirty,canvas_media::Cache &images,LoadAsset load){
@@ -4169,7 +4135,7 @@ private:
                 const auto g=prepareGroup(value.toObject());extendBounds(g,g.transform);
             }
             runKey+="hover"+frame;
-            run.push_back([this](QPainter *p){for(const auto &g:m_hover.value("groups").toArray())drawGroup(p,g.toObject());});
+            run.push_back([this](QPainter *p){for(const auto &g:m_hover.value("groups").toArray())drawPreparedGroup(p,prepareGroup(g.toObject()));});
         }
         flush();
         for(auto *node:previous){sheet->removeChildNode(node);delete node;}
@@ -4272,14 +4238,13 @@ private:
 
     QVariantMap m_interaction;
     bool m_canUndo=false,m_canRedo=false;
-    QHash<QString,QJsonObject> m_groups;
     QHash<QString,PreparedGroup> m_preparedGroups;
     std::unique_ptr<CanvasOrderedBounds,decltype(&canvas_ordered_bounds_free)> m_sceneBounds{nullptr,canvas_ordered_bounds_free};
     QHash<QString,qsizetype> m_sceneSlots;
     std::vector<PreparedGroup> m_preparedPreview,m_preparedOverlay;
-    bool m_numericScene=true,m_partialFrames=true;
+    bool m_partialFrames=true;
     quint64 m_partialFrameUpdates=0,m_partialFramePixels=0;
-    bool m_prepare=true,m_reusePan=true,m_compactScene=true,m_damagePreview=true;
+    bool m_reusePan=true,m_damagePreview=true;
     quint64 m_damageReuses=0,m_committedRepairs=0;
     bool m_repairCommitted=true;
     quint64 m_panReuses=0;
@@ -4299,7 +4264,7 @@ private:
     QTransform m_cacheTransform;
     qsizetype m_cachedCount=0;
     bool m_uniformCoverage=false;
-    QJsonArray m_order, m_liveIds, m_overlay, m_layerOrder;
+    QJsonArray m_order, m_liveIds, m_layerOrder;
     QString m_sceneWireRevision;
     QJsonObject m_view, m_preview, m_hover;
     QString m_viewPreference,m_notebookViewKey;
@@ -4331,7 +4296,7 @@ private:
     QPointF m_navCenter;
     double m_navSpan=1.;
     QList<qint64> m_navIds;
-    bool m_rotationEnabled=true,m_snapViewRotation=true,m_navRotationAcquired=false,m_navZoomAcquired=false;
+    bool m_rotationEnabled=true,m_zoomEnabled=true,m_snapViewRotation=true,m_navRotationAcquired=false,m_navZoomAcquired=false;
     quint64 m_navSampleTime=0;
     double m_navLastSpan=1.,m_navLastAngle=0.;
     double m_viewGuideRadius=44.,m_viewGuideAngle=0.;

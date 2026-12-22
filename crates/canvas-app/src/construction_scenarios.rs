@@ -993,6 +993,7 @@ fn circle_retains_off_axis_intersection_as_defining_point()->Result<()>{
     circle_intersection_capture(false)?;
     circle_intersection_capture(true)
 }
+#[cfg(test)]
 fn circle_intersection_capture(direct:bool)->Result<()>{
     use canvas_core::{Document,GeometryAnchor,FeatureCoordinate};
     let mut doc=Document::default();

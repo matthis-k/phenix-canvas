@@ -12,7 +12,6 @@ char *canvas_take_error(void);
 bool canvas_open(const char *path);
 bool canvas_open_with_paper(const char *path, uint8_t r, uint8_t g, uint8_t b);
 // Creates a new standalone copy of committed data; ignores live editor state.
-bool canvas_notebook_snapshot_to(const char *source, const char *destination);
 bool canvas_notebook_check_open(const char *path);
 // Negotiate an alternate contact mesh in typed scene and preview packets.
 bool canvas_contact_rendering(bool enabled);
@@ -23,13 +22,9 @@ char *canvas_scenario_catalog(void);
 bool canvas_scenario_replay(const char *tool,size_t index,const char *temporary_path);
 bool canvas_benchmark_fixture(const char *path,size_t visible,size_t remote,size_t detail,uint64_t seed,bool randomized,bool mixed_remote);
 char *canvas_scene(const char *tool);
-char *canvas_scene_update(const char *tool, bool reset);
 // On an unchanged revision, order and live_ids are omitted.
-char *canvas_scene_delta(const char *tool, bool reset);
 char *canvas_hover(const char *tool, double x, double y);
 bool canvas_control_hit(const char *tool, double x, double y);
-char *canvas_preview(const char *tool, const char *samples, int64_t epoch, size_t start);
-char *canvas_preview_delta(const char *tool, const char *samples, int64_t epoch, size_t start);
 bool canvas_commit(const char *tool, const char *samples);
 // Typed pointer batches borrow caller memory for the duration of the call.
 // Absent optional channels are indicated by flags, not synthetic values.
@@ -53,7 +48,7 @@ typedef struct CanvasGeometryPacket CanvasGeometryPacket;
 // live_prefix, ids} instead of order/live_ids. Match the retained revision
 // and both array lengths before appending ids to both. Retain scene_revision
 // only after applying a packet. On mismatch, request a reset.
-CanvasGeometryPacket *canvas_scene_geometry(const char *tool,bool reset,bool compact);
+CanvasGeometryPacket *canvas_scene_geometry(const char *tool,bool reset);
 CanvasGeometryPacket *canvas_preview_geometry(const char *tool,const CanvasPointerSample *samples,size_t count,int64_t epoch,size_t start);
 const char *canvas_geometry_metadata(const CanvasGeometryPacket *packet);
 const double *canvas_geometry_data(const CanvasGeometryPacket *packet);
@@ -68,7 +63,6 @@ char *canvas_object_properties(const char *tool, const char *object_id);
 bool canvas_view(const char *input);
 bool canvas_input_precision(double factor);
 bool canvas_set_fallback_paper(uint8_t r,uint8_t g,uint8_t b);
-bool canvas_set_paper_grid(uint32_t pattern,double x,double y);
 typedef void (*CanvasPaperMarkCallback)(void *user,bool dot,double ax,double ay,double bx,double by);
 void canvas_paper_visit(uint32_t pattern,double x,double y,double scale,double left,double top,double right,double bottom,
     CanvasPaperMarkCallback emit_mark,void *user);
@@ -166,7 +160,6 @@ CanvasDamagePixels canvas_render_damage(const CanvasDamageRect *rects,size_t cou
 // Physical-pixel lattice: 256px interior plus 4px gutter on each edge.
 enum { CANVAS_RASTER_TILE_SIDE=256, CANVAS_RASTER_TILE_GUTTER=4, CANVAS_RASTER_MAX_TILES=256 };
 typedef struct CanvasRasterTile { int64_t key_x,key_y; double screen_x,screen_y; } CanvasRasterTile;
-size_t canvas_render_raster_tiles(CanvasDamageRect extent,double offset_x,double offset_y,CanvasRasterTile *out,size_t capacity);
 typedef struct CanvasRasterPlan CanvasRasterPlan;
 typedef struct CanvasRasterBatches CanvasRasterBatches;
 typedef struct CanvasRasterWork { CanvasRasterTile tile; size_t member_start,member_count; } CanvasRasterWork;
@@ -252,7 +245,6 @@ typedef struct CanvasCoveragePlan CanvasCoveragePlan;
 typedef struct CanvasRenderAffine { double xx,xy,yx,yy,tx,ty; } CanvasRenderAffine;
 // Ordered CPU contact paint; initialized premultiplied RGBA float pixels.
 // Pixel coordinates map to local paper via paper_from_pixel.
-bool canvas_contact_paint_tile(const double *values,size_t count,CanvasRenderAffine paper_from_pixel,size_t width,size_t height,float (*rgba)[4],size_t pixel_count);
 bool canvas_contact_chunk_paint_tile(const CanvasContactChunk *chunk,CanvasRenderAffine paper_from_pixel,size_t width,size_t height,float (*rgba)[4],size_t pixel_count);
 typedef struct CanvasTileKey { int32_t x,y; } CanvasTileKey;
 typedef struct CanvasTileWork {

@@ -3817,12 +3817,16 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               click("viewportRotationLock")&&canvas->rotationEnabled()&&
                               canvas->viewRotation()==previousRotation,
                               "rotation lock is reachable and preserves the current angle"))return 8;
+                    if(!check(click("viewportZoomLock")&&!canvas->zoomEnabled()&&canvas->rotationEnabled()&&
+                              shot("tablet-ux-zoom-locked")&&click("viewportZoomLock")&&canvas->zoomEnabled(),
+                              "zoom has its own lock"))return 8;
                     auto *rotationReadout=findUi("viewportRotationReadout");
                     if(!check(!visible("viewportContactAxis")&&rotationReadout&&visible("viewportRotationReadout")&&
                               rotationReadout->property("text").toString().contains("27°")&&shot("tablet-ux-rotation-readout"),
                               "canvas status shows the current free rotation")||
                        !check(click("viewportRotationReadout")&&qAbs(canvas->viewRotation())<1.e-8&&
-                              qAbs(canvas->viewScale()-originalScale)<1.e-8&&!visible("viewportRotationReadout"),
+                              qAbs(canvas->viewScale()-originalScale)<1.e-8&&
+                              rotationReadout->property("text").toString().contains(" 0°"),
                               "tapping rotation status resets only the angle"))return 8;
                     const auto priorView=canvas->extensionView();
                     const auto near=[](double a,double b){return qAbs(a-b)<1.e-8;};

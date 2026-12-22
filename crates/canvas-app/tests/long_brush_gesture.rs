@@ -78,7 +78,7 @@ fn long_brush_preview_commit_and_undo_through_numeric_abi() -> Result<()> {
             assert!(preview_data > 0);
             let scene_before = packet(unsafe {
                 // SAFETY: `tool` remains a live, NUL-terminated tool id through this call.
-                canvas_scene_geometry(tool.as_ptr(), true, false)
+                canvas_scene_geometry(tool.as_ptr(), true)
             }).0;
             assert_eq!(scene_before["order"], serde_json::json!([]), "preview must not commit");
             assert!(unsafe {
@@ -88,7 +88,7 @@ fn long_brush_preview_commit_and_undo_through_numeric_abi() -> Result<()> {
             }, "{brush} at {len}: {}", error());
             let (scene, scene_data) = packet(unsafe {
                 // SAFETY: `tool` remains a live, NUL-terminated tool id through this call.
-                canvas_scene_geometry(tool.as_ptr(), true, false)
+                canvas_scene_geometry(tool.as_ptr(), true)
             });
             assert_eq!(scene["order"].as_array().unwrap().len(), 1);
             assert!(scene_data > 0);
@@ -110,7 +110,7 @@ fn long_brush_preview_commit_and_undo_through_numeric_abi() -> Result<()> {
             assert!(canvas_undo());
             let undone = packet(unsafe {
                 // SAFETY: `tool` remains a live, NUL-terminated tool id through this call.
-                canvas_scene_geometry(tool.as_ptr(), true, false)
+                canvas_scene_geometry(tool.as_ptr(), true)
             }).0;
             assert_eq!(undone["order"], serde_json::json!([]), "one undo removes the whole stroke");
         }

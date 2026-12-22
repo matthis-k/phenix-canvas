@@ -17,7 +17,7 @@ bool CanvasItem::smoke(const QString &path) {
     if (!m_order.isEmpty()) return smokeFailure("undo", QString::number(m_order.size()));
     redo();
     if (m_order.size()!=1) return smokeFailure("redo",QString::number(m_order.size()));
-    if(m_numericScene&&m_compactScene){
+    {
         const auto first=key(m_order.at(0));
         const auto appendInk=[this]{
             begin(sample({80,100},0.5,3));append(sample({115,135},0.7,4));finish();
@@ -165,7 +165,7 @@ bool CanvasItem::pluginGallery(const QString &path,const QString &artifactDir) {
         }
         // Fresh editor and independent presentation cache for every case.
         cancel();m_save.stop();m_open=true;m_tool=tool;m_error.clear();
-        m_groups.clear();m_preparedGroups.clear();m_preparedOverlay.clear();m_overlay={};
+        m_preparedGroups.clear();m_preparedOverlay.clear();
         m_images.clear();m_cache={};m_cachedCount=0;m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
         m_order={};m_liveIds={};m_view={};m_sceneBounds.reset();m_sceneSlots.clear();
         if(!canvas_contact_rendering(true)){ok=false;continue;}
@@ -305,7 +305,7 @@ bool CanvasItem::nativeDiagnosticReplay(const QByteArray &bytes,const QString &s
     m_input.reset();
     m_tool=meta.value("tool").toString();
     if(!isGesture(m_tool))return fail("Unknown recorded active tool");
-    m_fingerDraw=meta.value("finger_draw").toBool();m_rotationEnabled=meta.value("rotation_enabled").toBool();m_snapViewRotation=meta.value("snap_view_rotation").toBool(false);
+    m_fingerDraw=meta.value("finger_draw").toBool();m_rotationEnabled=meta.value("rotation_enabled").toBool();m_zoomEnabled=meta.value("zoom_enabled").toBool(true);m_snapViewRotation=meta.value("snap_view_rotation").toBool(false);
     const auto context=semantic.value("initial_context").toObject();
     m_quickDraw=context.value("quick_draw").toBool();
     m_precision=context.value("precision").toDouble(1.);
@@ -390,7 +390,7 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
             const auto g=m_preparedGroups.constFind(k);
             if(g!=m_preparedGroups.cend()){
                 if(!g->primitives.empty())result.append(k);
-            }else if(!m_groups.value(k).value("paths").toArray().isEmpty())result.append(k);
+            }
         }
         return result;
     };
@@ -1103,12 +1103,9 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         // uniform scale but never alias unrotated or reflected tiles.
         const QTransform straight(2.,0.,0.,2.,10.,20.);
         const QTransform quarter(0.,2.,-2.,0.,10.,20.);
-        const QTransform moved(0.,2.,-2.,0.,40.,70.);
         const QTransform half(-2.,0.,0.,-2.,10.,20.);
         ok &= check(canvas_detail::cameraScale(quarter)==2.&&canvas_detail::cameraScale(half)==2.,
             "camera scale survives quarter and half turns");
-        ok &= check(!canvas_detail::sameCameraLinear(straight,quarter)&&canvas_detail::sameCameraLinear(quarter,moved),
-            "a turn changes the linear part of the camera, a pan does not");
         ok &= check(canvas_detail::rasterKey(straight)!=canvas_detail::rasterKey(quarter)&&
             canvas_detail::rasterKey(quarter)!=canvas_detail::rasterKey(half),
             "raster orientation is part of tile identity");
@@ -1157,6 +1154,18 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         const auto lockedScale=viewScale();
         ok &= check(resetViewRotation()&&viewRotation()==0.&&viewScale()==lockedScale&&!rotationEnabled(),
             "explicit reset preserves zoom and leaves the rotation lock on");
+        // The zoom lock is independent: turning and panning still work.
+        setRotationEnabled(true);setZoomEnabled(false);
+        const auto unzoomed=m_view;
+        ok &= check(handleNativeGesture(Qt::ZoomNativeGesture,{50,50},0.2,{})&&m_view==unzoomed,"zoom lock consumes pinch without changing view");
+        handleTouch(QEvent::TouchBegin,{{40,60},{100,60}},{},900,Qt::NoModifier);
+        handleTouch(QEvent::TouchUpdate,{{30,90},{150,100}},{},940,Qt::NoModifier);
+        handleTouch(QEvent::TouchUpdate,{{20,110},{190,130}},{},980,Qt::NoModifier);
+        ok &= check(std::abs(viewScale()-lockedScale)<1.e-9&&!viewZoomGestureActive()&&std::abs(viewRotation())>.01&&
+            m_view.value("offset")!=unzoomed.value("offset"),"zoom lock lets two fingers pan and turn only");
+        handleTouch(QEvent::TouchCancel,{},{},990,Qt::NoModifier);
+        ok &= check(resetViewZoom()&&std::abs(viewScale()-1.)<1.e-9&&!zoomEnabled(),"explicit zoom reset works while locked");
+        setZoomEnabled(true);resetViewRotation();
         setRotationEnabled(true);
         setSnapViewRotation(true);
         const auto beforeSnap=m_view;
@@ -2342,115 +2351,6 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
     }
     m_parameterPreviews.clear();
     m_reuseTiles=false;
-    // Preserve the exhaustive decoder reference for the existing
-    // raster benchmarks; compare numeric transport separately below.
-    m_numericScene=false;reload(true);
-    // Compare the same live gesture across full and compact transport.
-    // Prepare the preceding samples outside the measured tail update.
-    for(const auto &tool:QStringList{"phenix.ink.pen","phenix.ink.pencil","phenix.ink.highlighter"}){
-        for(int count:{256,1024,4096}){
-            QJsonArray prefix,tail;
-            for(int i=0;i<count;++i){
-                auto s=sample({20+i*.6,120+10*std::sin(i*.06)},.2+.65*(.5+.5*std::sin(i*.019)),i*4);
-                if(i<count-16)prefix.append(s);else tail.append(s);
-            }
-            const auto prefixWire=json(prefix),tailWire=json(tail);
-            const auto toolWire=tool.toUtf8();
-            QJsonObject expected,actual;
-            qint64 fullBytes=0,compactBytes=0;
-            auto packet=[&](bool compact,const QByteArray &samples,size_t start,qint64 &bytes){
-                auto *raw=compact?canvas_preview_delta(toolWire.constData(),samples.constData(),m_gesture.epoch(),start):canvas_preview(toolWire.constData(),samples.constData(),m_gesture.epoch(),start);
-                bytes=raw?qint64(qstrlen(raw)):0;
-                return object(raw);
-            };
-            for(bool compact:{false,true}){
-                std::vector<double> times;
-                for(int n=0;n<=15;++n){
-                    m_gesture.nextEpoch();qint64 initialBytes=0;
-                    auto initial=packet(compact,prefixWire,0,initialBytes);
-                    if(!initial.contains("groups"))return false;
-                    QElapsedTimer timer;timer.start();
-                    qint64 bytes=0;
-                    auto final=packet(compact,tailWire,size_t(count-16),bytes);
-                    if(!expandPreview(final,initial))return false;
-                    const double ms=timer.nsecsElapsed()/1e6;
-                    if(n>0)times.push_back(ms);
-                    if(compact){actual=final;compactBytes=bytes;}
-                    else{expected=final;fullBytes=bytes;}
-                }
-                std::sort(times.begin(),times.end());
-                const auto at=[&](double q){return times[std::min(times.size()-1,size_t(std::ceil(q*times.size())-1))];};
-                const auto name=QString("preview_wire_%1/%2").arg(compact?"compact":"full",tool);
-                report<<name<<'\t'<<0<<'\t'<<count<<'\t'<<times.size()<<'\t'<<at(.5)<<'\t'<<at(.95)<<'\t'<<times.back()<<'\n';
-                report.flush();
-                std::fprintf(stderr,"bench %s objects=0 samples=%d p50=%.4fms p95=%.4fms max=%.4fms\n",qPrintable(name),count,at(.5),at(.95),times.back());
-            }
-            if(expected!=actual)return smokeFailure("preview wire","reconstructed scene differs");
-            std::fprintf(stderr,"preview wire %s samples=%d full=%lld bytes compact=%lld bytes\n",qPrintable(tool),count,(long long)fullBytes,(long long)compactBytes);
-        }
-    }
-    // Compare both input encodings with identical sample records and
-    // the same compact output. Include serialization in the JSON path.
-    for(int count:{256,1024,4096}){
-        QJsonArray samples;
-        std::vector<CanvasPointerSample> typed;
-        typed.reserve(count);
-        for(int i=0;i<count;++i){
-            auto s=sample({20+i*.625,120+(i%17)*.125},.25+(i%9)/16.,i*4);
-            if(i%2==0)s["tilt"]=QJsonObject{{"inclination",.375},{"azimuth",-.75}};
-            samples.append(s);typed.push_back(typedSample(s));
-        }
-        const auto tool=QByteArray("phenix.ink.pen");
-        QJsonObject jsonResult,typedResult;
-        measure("pointer_json_preview",0,count,15,[&](int){
-            jsonResult=object(canvas_preview_delta(tool.constData(),json(samples).constData(),m_gesture.nextEpoch(),0));
-        });
-        measure("pointer_typed_preview",0,count,15,[&](int){
-            typedResult=object(canvas_preview_samples(tool.constData(),typed.data(),typed.size(),m_gesture.nextEpoch(),0));
-        });
-        ok &= benchCheck(bool(jsonResult.contains("groups")&&jsonResult==typedResult),"jsonResult.contains(\"groups\")&&jsonResult==typedResult",__LINE__);
-    }
-    // Identical typed input on both paths: only output transport and
-    // decoding differ. Verify the incremental result by rendering it.
-    for(const auto &tool:QStringList{"phenix.ink.pen","phenix.ink.pencil","phenix.ink.highlighter"}){
-        const auto toolWire=tool.toUtf8();
-        for(int count:{256,1024}){
-            std::vector<CanvasPointerSample> samples;
-            for(int i=0;i<count;++i)samples.push_back(pointerSample({20+i*.625,120+(i%17)*.125},.25+(i%9)/16.,i*4));
-            const size_t prefix=samples.size()-16;
-            std::vector<PreparedGroup> reference;
-            measure("preview_geometry_json/"+tool,0,count,11,[&](int){
-                const auto initial=object(canvas_preview_samples(toolWire.constData(),samples.data(),prefix,m_gesture.nextEpoch(),0));
-                auto next=object(canvas_preview_samples(toolWire.constData(),samples.data()+prefix,16,m_gesture.epoch(),prefix));
-                const auto wire=next;
-                if(!expandPreview(next,initial)){ok=false;return;}
-                const auto old=initial.value("groups").toArray(),groups=next.value("groups").toArray(),patches=wire.value("groups").toArray();
-                std::vector<PreparedGroup> prior;
-                for(const auto &group:old)prior.push_back(prepareGroup(group.toObject(),nullptr,{},true));
-                reference.clear();
-                for(qsizetype i=0;i<groups.size();++i)reference.push_back(prepareGroup(groups.at(i).toObject(),size_t(i)<prior.size()?&prior[size_t(i)]:nullptr,patches.at(i).toObject(),true));
-            });
-            measure("preview_geometry_numeric/"+tool,0,count,11,[&](int){
-                using Packet=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
-                m_gesture.nextEpoch();
-                for(size_t start:{size_t(0),prefix}){
-                    Packet packet(canvas_preview_geometry(toolWire.constData(),samples.data()+start,start?16:prefix,m_gesture.epoch(),start),canvas_geometry_free);
-                    if(!packet){ok=false;return;}
-                    const auto *meta=canvas_geometry_metadata(packet.get());
-                    const auto next=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
-                    if(!prepareTypedPreview(next,canvas_geometry_data(packet.get()),canvas_geometry_count(packet.get()),start!=0)){ok=false;return;}
-                }
-            });
-            auto renderPrepared=[&](const std::vector<PreparedGroup> &groups){
-                QImage result(640,480,QImage::Format_ARGB32_Premultiplied);result.fill(Qt::white);
-                QPainter painter(&result);painter.setRenderHint(QPainter::Antialiasing);
-                for(const auto &group:groups)drawPreparedGroup(&painter,group);
-                painter.end();return result;
-            };
-            ok &= benchCheck(bool(!reference.empty()&&reference.size()==m_preparedPreview.size()&&renderPrepared(reference)==renderPrepared(m_preparedPreview)),"!reference.empty()&&reference.size()==m_preparedPreview.size()&&renderPrepared(reference)==renderPrepared(m_preparedPreview)",__LINE__);
-            m_preparedPreview.clear();
-        }
-    }
     // Media LOD is a rendering-adapter capability, not an import-tool
     // feature. Exercise it with an ordinary image primitive's footprint.
     QImage media(2048,2048,QImage::Format_ARGB32_Premultiplied);
@@ -2674,10 +2574,7 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
         m_cull=false;
         measure("cold_paint_unculled_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
         const QImage reference=image.copy();
-        m_cull=true;m_prepare=false;
-        measure("cold_paint_decode_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
-        ok &= benchCheck(bool(reference==image),"reference==image",__LINE__);
-        m_prepare=true;
+        m_cull=true;
         measure("cold_paint_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
         ok &= benchCheck(bool(reference==image),"reference==image",__LINE__);
         frame();
@@ -2696,17 +2593,9 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
         }
         // Full resynchronization exercises committed geometry transport,
         // preparation and ownership for identical retained documents.
-        m_numericScene=false;
-        measure("scene_reload_json_geometry",count,0,11,[&](int){reload(true);});
-        frame();const QImage jsonFrame=image.copy();
-        m_numericScene=true;
+        frame();const QImage beforeReload=image.copy();
         measure("scene_reload_numeric_geometry",count,0,11,[&](int){reload(true);});
-        frame();ok &= benchCheck(bool(jsonFrame==image),"jsonFrame==image",__LINE__);
-        // Remaining legacy comparison rows require the JSON reference.
-        m_numericScene=false;reload(true);
-        m_compactScene=false;
-        measure("scene_reload_full_metadata",count,0,31,[&](int){reload();});
-        m_compactScene=true;
+        frame();ok &= benchCheck(bool(beforeReload==image),"beforeReload==image",__LINE__);
         measure("scene_reload_unchanged",count,0,31,[&](int){reload();});
         // Navigation through the actual plugin transaction, not only
         // the lightweight native viewport adapter.
@@ -2785,10 +2674,7 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
         m_cull=false;
         measure("mixed_cold_unculled_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
         const QImage full=image.copy();
-        m_cull=true;m_prepare=false;
-        measure("mixed_cold_decode_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
-        ok &= benchCheck(bool(full==image),"full==image",__LINE__);
-        m_prepare=true;
+        m_cull=true;
         measure("mixed_cold_culled_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
         ok &= benchCheck(bool(full==image),"full==image",__LINE__);
         measure("mixed_cached_1080p",count,0,31,[&](int){frame();});
@@ -2919,14 +2805,10 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
         QPainter p(&repeat);
         paint(&p);
     }
-    m_numericScene=false;reload(true);
-    m_prepare=false;m_cache={};m_cachedCount=0;
-    QImage decoded(ink.size(),ink.format());decoded.fill(paper);
-    {QPainter p(&decoded);paint(&p);}
-    m_numericScene=true;reload(true);
-    m_prepare=true;m_cache={};m_cachedCount=0;
+    reload(true);
+    m_cache={};m_cachedCount=0;
     repeat.fill(paper);{QPainter p(&repeat);paint(&p);}
-    if (repeat!=ink || decoded!=ink || m_cachedCount!=m_order.size()) {
+    if (repeat!=ink || m_cachedCount!=m_order.size()) {
         qWarning("Committed raster cache differs on repeat paint");
         return false;
     }
@@ -3110,7 +2992,7 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
     {
         QPainter p(&image);
         p.setRenderHint(QPainter::Antialiasing);
-        drawGroup(&p,fixture);
+        drawPreparedGroup(&p,prepareGroup(fixture));
     }
     auto check = [&](bool ok, const char *reason) {
         if (!ok) qWarning("Render contract: %s", reason);

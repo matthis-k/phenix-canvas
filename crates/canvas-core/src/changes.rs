@@ -99,7 +99,6 @@ impl DocumentChanges {
             change.after.is_some()&&change.after_pos.is_some_and(|p|p>=start&&p<current_len)).then_some(start)
     }
     pub fn render_ids(&self)->BTreeSet<u64>{self.objects.iter().filter(|(_,c)|c.render_changed()).map(|(id,_)|*id).collect()}
-    pub fn removed_ids(&self)->impl Iterator<Item=u64>+'_ {self.objects.iter().filter(|(_,c)|c.after.is_none()).map(|(id,_)|*id)}
     pub(crate) fn history_asset_bytes(&self)->usize{
         self.resources.values().flat_map(|(before,after)|[before.as_ref(),after.as_ref()])
             .flatten().map(|a|a.bytes.len()).fold(0,usize::saturating_add)

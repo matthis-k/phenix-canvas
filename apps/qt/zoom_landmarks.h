@@ -32,9 +32,6 @@ inline double speed(double delta,double milliseconds){
     return milliseconds>0.?std::abs(delta)*1000./milliseconds:
         delta==0.?0.:std::numeric_limits<double>::infinity();
 }
-inline bool slowEnough(double velocity,bool latched,double acquire,double release){
-    return std::isfinite(velocity)&&velocity<=(latched?release:acquire);
-}
 struct Tuning { double acquire, release, fullSpeed, acquireSpeed, releaseSpeed; };
 inline constexpr Tuning zoomTuning{.020,.035,.03,.25,.45};
 inline constexpr double degree=3.14159265358979323846/180.;

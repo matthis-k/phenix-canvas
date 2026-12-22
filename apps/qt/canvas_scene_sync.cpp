@@ -6,17 +6,10 @@ void CanvasItem::reload(bool reset) {
     emit extensionSceneChanged();
     if(width()>0.&&height()>0.)canvas_screen_extent(width(),height());
     using Packet=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
-    // Reference mode is reserved for the comparison fixtures. Normal
-    // operation retains native geometry, not a second JSON vertex copy.
-    const bool typed=m_numericScene;
-    Packet packet(typed?canvas_scene_geometry(m_tool.toUtf8().constData(),reset,m_compactScene):nullptr,canvas_geometry_free);
+    Packet packet(canvas_scene_geometry(m_tool.toUtf8().constData(),reset),canvas_geometry_free);
     QJsonObject scene;
-    if(typed){
-        if(packet){
-            const auto *meta=canvas_geometry_metadata(packet.get());
-            if(meta)scene=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
-        }
-    }else scene=object(m_compactScene?canvas_scene_delta(m_tool.toUtf8().constData(),reset):canvas_scene_update(m_tool.toUtf8().constData(),reset));
+    if(const auto *meta=packet?canvas_geometry_metadata(packet.get()):nullptr)
+        scene=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
     // Validate every group before mutating frontend state. A failed
     // delta must be recovered from the authoritative Rust snapshot.
     const auto groups=scene.value("groups").toArray();
@@ -25,9 +18,7 @@ void CanvasItem::reload(bool reset) {
     bool valid=scene.value("groups").isArray();
     if(valid)for(const auto &value:groups){
         PreparedGroup prepared;
-        if(typed){
-            if(!prepareTypedGroup(value.toObject(),nullptr,canvas_geometry_data(packet.get()),canvas_geometry_count(packet.get()),prepared,false)){valid=false;break;}
-        }else prepared=prepareGroup(value.toObject());
+        if(!prepareTypedGroup(value.toObject(),nullptr,canvas_geometry_data(packet.get()),canvas_geometry_count(packet.get()),prepared,false)){valid=false;break;}
         incoming.push_back(std::move(prepared));
     }
     const bool appendPacket=scene.contains("order_append");
@@ -144,7 +135,7 @@ void CanvasItem::reload(bool reset) {
     if (!appendOnly&&!repair) {
         m_cache={}; m_cachedCount=0;
     }
-    if (reset) {m_groups.clear();m_preparedGroups.clear();}
+    if (reset) m_preparedGroups.clear();
     const auto previousOrder=appendPacket?QJsonArray{}:m_order;
     m_sceneWireRevision=revision;
     if(appendPacket){
@@ -160,7 +151,7 @@ void CanvasItem::reload(bool reset) {
         QSet<QString> live;
         for(const auto &id:liveIds)live.insert(key(id));
         for(auto it=m_preparedGroups.begin();it!=m_preparedGroups.end();){
-            if(!live.contains(it.key())){m_groups.remove(it.key());it=m_preparedGroups.erase(it);}else ++it;
+            if(!live.contains(it.key()))it=m_preparedGroups.erase(it);else ++it;
         }
         m_liveIds=liveIds;
     }
@@ -169,16 +160,13 @@ void CanvasItem::reload(bool reset) {
         return std::any_of(m_preparedOverlay.begin(),m_preparedOverlay.end(),[](const PreparedGroup &g){return !g.primitives.empty()||g.contact;});
     };
     const bool hadExtras=extras()||!m_hover.isEmpty();
-    m_overlay={};m_preparedOverlay.clear();
+    m_preparedOverlay.clear();
     for(qsizetype i=0;i<groups.size();++i){
         const auto group=groups.at(i).toObject();
         if(group.value("object").isNull()){
-            if(!typed)m_overlay.append(group);
             m_preparedOverlay.push_back(std::move(incoming[size_t(i)]));
         }else{
             const auto id=key(group.value("object"));
-            if(!typed)m_groups.insert(id,group);
-            else m_groups.remove(id);
             auto &next=incoming[size_t(i)];
             next.generation=++m_hybridGroupGeneration;
             // Keep the last complete preview across a placement move or

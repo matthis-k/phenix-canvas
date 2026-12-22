@@ -213,7 +213,7 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
         m_navIds=ids;m_navRotationAcquired=false;m_navZoomAcquired=false;
         m_navSampleTime=timestamp;m_navLastSpan=span;m_navLastAngle=angle;m_navLastCenter=center;m_navRawRotation=0.;m_motion.reset();
         endRotationGesture();endZoomGesture();endPanGesture();
-        if(count==2&&!terminal)showZoomGesture(center,span/2.,angle);
+        if(count==2&&!terminal&&m_zoomEnabled)showZoomGesture(center,span/2.,angle);
         return;
     }
     // Accumulate against gesture start, never the displayed angle.
@@ -243,8 +243,8 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
     // resolves. Once disqualified, use the original navigation anchor.
     if(tap!=1){
         m_pageSwipe.viewportMoved();
-        double factor=span/m_navSpan;
-        if(count==2&&!terminal){
+        double factor=m_zoomEnabled?span/m_navSpan:1.;
+        if(count==2&&!terminal&&m_zoomEnabled){
             const auto start=m_navBase.value("scale").toDouble(1.);
             const auto raw=std::clamp(start*factor,.01,100.);
             // Do not arm zoom during pure pan, but keep it armed after
@@ -259,7 +259,7 @@ void CanvasItem::handleTouch(QEvent::Type phase,const QList<QPointF> &points,QPo
             const QPointF moved=(touchPanTarget(center,factor,rotation,snapPan)-m_navCenter)*dpr;
             navigate(m_navBase,m_navCenter,m_navCenter+QPointF(std::round(moved.x()),std::round(moved.y()))/dpr,factor,true,rotation);
         }
-    }else if(count==2&&!terminal){
+    }else if(count==2&&!terminal&&m_zoomEnabled){
         // The tap recognizer can withhold camera motion on small drags.
         // The ring still belongs to the fingers, not to that dead zone.
         showZoomGesture(center,span/2.,angle);

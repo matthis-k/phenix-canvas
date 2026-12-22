@@ -13,7 +13,7 @@ bool CanvasItem::startDiagnostic() {
     m_diagnosticClock.start();
     m_diagnosticMetadata=QJsonObject{{"platform",QGuiApplication::platformName()},{"renderer",rendererVersion()},
         {"backend",m_hybrid?"gpu":"cpu"},{"qt",QString::fromLatin1(qVersion())},{"width",width()},{"height",height()},
-        {"dpr",window()?window()->devicePixelRatio():1.},{"tool",m_tool},{"finger_draw",m_fingerDraw},{"rotation_enabled",m_rotationEnabled},{"snap_view_rotation",m_snapViewRotation},{"bindings",m_profile},
+        {"dpr",window()?window()->devicePixelRatio():1.},{"tool",m_tool},{"finger_draw",m_fingerDraw},{"rotation_enabled",m_rotationEnabled},{"zoom_enabled",m_zoomEnabled},{"snap_view_rotation",m_snapViewRotation},{"bindings",m_profile},
         {"sheet",QJsonArray{m_sheet.width(),m_sheet.height()}},{"paper_fallback",devicePaperColor().name(QColor::HexRgb)}};
     m_diagnosticRecording=true;
     const auto generation=++m_diagnosticGeneration;

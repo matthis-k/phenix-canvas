@@ -124,9 +124,11 @@ impl Session {
         self.dirty|=changed;
         Ok(())
     }
+    #[cfg(test)]
     fn scene_update(&mut self,id:&str,reset:bool)->Result<Value>{
         self.scene_delta(id,reset,false)
     }
+    #[cfg(test)]
     /// Compact consumers omit the order/live arrays when the committed
     /// document revision has not changed. Legacy full-array consumers can
     /// still avoid walking the objects by reading the cached metadata.
@@ -582,22 +584,6 @@ pub unsafe extern "C" fn canvas_open_with_paper(path:*const c_char,r:u8,g:u8,b:u
         string(path)
     }?),Some([r,g,b])))
 }
-/// Snapshot a committed notebook without touching the live editor.
-/// Run on a worker; save live edits first when they belong in the copy.
-///
-/// # Safety
-/// Both paths must be valid NUL-terminated UTF-8 strings.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_notebook_snapshot_to(source:*const c_char,destination:*const c_char)->bool {
-    guard(false,||{
-        // SAFETY: The source path stays NUL-terminated and readable until copied.
-        let source=unsafe{string(source)}?;
-        // SAFETY: The destination path stays NUL-terminated and readable until copied.
-        let destination=unsafe{string(destination)}?;
-        Notebook::open(source)?.snapshot_to(destination)?;
-        Ok(true)
-    })
-}
 /// Check a staged notebook without opening it in the live editor.
 ///
 /// # Safety
@@ -816,27 +802,6 @@ pub unsafe extern "C" fn canvas_scene(id: *const c_char) -> *mut c_char {
 /// # Safety
 /// id must point to a valid NUL-terminated UTF-8 string.
 #[no_mangle]
-pub unsafe extern "C" fn canvas_scene_update(id:*const c_char,reset:bool)->*mut c_char{
-    result_string(||{let id=unsafe {
-        // SAFETY: The scene tool id stays NUL-terminated and readable until copied.
-        string(id)
-    }?;session(|s|s.scene_update(&id,reset))})
-}
-/// Compact scene packet: absent order/live_ids means unchanged, not empty.
-///
-/// # Safety
-/// `id` must point to a readable NUL-terminated UTF-8 string that stays unchanged for the call.
-/// Release a non-null result once with `canvas_free_string`.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_scene_delta(id:*const c_char,reset:bool)->*mut c_char{
-    result_string(||{let id=unsafe {
-        // SAFETY: The delta tool id stays NUL-terminated and readable until copied.
-        string(id)
-    }?;session(|s|s.scene_delta(&id,reset,true))})
-}
-/// # Safety
-/// id must point to a valid NUL-terminated UTF-8 string.
-#[no_mangle]
 pub unsafe extern "C" fn canvas_hover(id:*const c_char,x:f64,y:f64)->*mut c_char{
     result_string(||{
         // SAFETY: The hover tool id stays NUL-terminated and readable until copied.
@@ -872,21 +837,6 @@ pub unsafe extern "C" fn canvas_control_hit(id:*const c_char,x:f64,y:f64)->bool{
         // SAFETY: The control tool id stays NUL-terminated and readable until copied.
         string(id)
     }?;session(|s|s.editor.touch_target(&id,canvas_core::Point::new(x,y)))})
-}
-/// # Safety
-/// Both pointers must be valid NUL-terminated UTF-8 strings for the call.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_preview(id:*const c_char,samples:*const c_char,epoch:i64,start:usize)->*mut c_char{
-    // SAFETY: Both strings are borrowed under this entry point’s contract for the call.
-    unsafe { preview_packet(id, samples, epoch, start, false) }
-}
-/// Same scene semantics as canvas_preview, with retained sequence prefixes.
-/// # Safety
-/// Both pointers must be valid NUL-terminated UTF-8 strings for the call.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_preview_delta(id:*const c_char,samples:*const c_char,epoch:i64,start:usize)->*mut c_char{
-    // SAFETY: Both strings are borrowed under this entry point’s contract for the call.
-    unsafe { preview_packet(id, samples, epoch, start, true) }
 }
 // Fixed-layout input records cross the same application boundary as JSON
 // commands. Optional sensor channels are explicit, never invented.
@@ -982,13 +932,13 @@ fn geometry_packet(value:Value,geometry:Option<Vec<f64>>)->Result<*mut CanvasGeo
 /// # Safety
 /// id is a valid NUL-terminated UTF-8 string. Returned packet owns its views.
 #[no_mangle]
-pub unsafe extern "C" fn canvas_scene_geometry(id:*const c_char,reset:bool,compact:bool)->*mut CanvasGeometryPacket{
+pub unsafe extern "C" fn canvas_scene_geometry(id:*const c_char,reset:bool)->*mut CanvasGeometryPacket{
     guard(std::ptr::null_mut(),||{
         // SAFETY: The scene tool id stays NUL-terminated and readable until copied.
         let id=unsafe{string(id)}?;
         let mut geometry=Some(Vec::new());
         session(|s|{
-            let result=s.scene_delta_with(&id,reset,compact,&mut geometry).and_then(|value|geometry_packet(value,geometry));
+            let result=s.scene_delta_with(&id,reset,true,&mut geometry).and_then(|value|geometry_packet(value,geometry));
             if result.is_err(){s.published.clear();s.published_revision=None;}
             result
         })
@@ -1053,19 +1003,6 @@ pub unsafe extern "C" fn canvas_commit_samples(id:*const c_char,samples:*const C
         // gesture is stored.
         let samples=unsafe{typed_samples(samples,count)}?;
         session(|s|{s.commit(&id,&samples)?;Ok(true)})
-    })
-}
-/// # Safety
-/// Keep both C strings readable and unchanged through their terminating NUL until return.
-unsafe fn preview_packet(id:*const c_char,samples:*const c_char,epoch:i64,start:usize,compact:bool)->*mut c_char{
-    result_string(|| {
-        // SAFETY: The preview tool id stays NUL-terminated and readable until copied.
-        let id = unsafe { string(id) }?;
-        let samples: Vec<PointerSample> = serde_json::from_str(&unsafe {
-            // SAFETY: The sample JSON stays NUL-terminated and readable until copied.
-            string(samples)
-        }?)?;
-        preview_samples_packet(&id,samples,epoch,start,compact)
     })
 }
 fn preview_samples_packet(id:&str,samples:Vec<PointerSample>,epoch:i64,start:usize,compact:bool)->Result<Value>{
@@ -2163,16 +2100,6 @@ pub extern "C" fn canvas_set_fallback_paper(r:u8,g:u8,b:u8)->bool{
     guard(false,||session(|s|Ok(s.editor.set_fallback_paper(canvas_core::Color(r,g,b)))))
 }
 
-#[no_mangle]
-pub extern "C" fn canvas_set_paper_grid(pattern:u32,x:f64,y:f64)->bool{
-    guard(false,||session(|s|{
-        let grid=canvas_core::paper::PaperGrid::new(pattern,x,y).ok_or("invalid paper grid")?;
-        s.live=None;
-        s.editor.set_paper_grid(grid);
-        s.mark_recording_partial("paper grid changed during recording");
-        Ok(true)
-    }))
-}
 
 /// Visit marks synchronously; the host retains the callback and user pointer.
 #[no_mangle]

@@ -27,20 +27,6 @@ pub unsafe extern "C" fn canvas_render_damage(rects:*const Rect,count:usize,know
         Ok(damage::frame_damage(rects,known,width,height,padding))
     })
 }
-/// # Safety
-/// out must hold capacity writable tile records, disjoint from other data.
-/// Returns zero for empty, invalid or oversized work (adapter fallback).
-#[no_mangle]
-pub unsafe extern "C" fn canvas_render_raster_tiles(extent:Rect,offset_x:f64,offset_y:f64,out:*mut canvas_render::tiles::RasterTile,capacity:usize)->usize{
-    super::guard(0,||{
-        let Some(tiles)=canvas_render::tiles::visible(extent,offset_x,offset_y)else{return Ok(0);};
-        if tiles.is_empty()||tiles.len()>capacity||out.is_null()||!out.is_aligned(){return Ok(0);}
-        // SAFETY: The owned tile vector fits capacity and the checked output is separate,
-        // writable tile storage.
-        unsafe{std::ptr::copy_nonoverlapping(tiles.as_ptr(),out,tiles.len());}
-        Ok(tiles.len())
-    })
-}
 
 use canvas_render::bounds::OrderedBounds;
 /// # Safety

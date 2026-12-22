@@ -715,7 +715,6 @@ ApplicationWindow {
     // QVariantList sequences are not necessarily JavaScript arrays.
     function rgb(v) {return v && v.length===3 ? Qt.rgba(Number(v[0])/255,Number(v[1])/255,Number(v[2])/255,1) : "#000000"}
     function hex(v) {return v && v.length===3 ? "#"+Array.from(v).map(n=>Number(n).toString(16).padStart(2,"0")).join("") : ""}
-    function popupRect(p) {return Qt.rect(p.x,p.y,p.width,p.height)}
     function loadColor(v) {
         let r=Number(v[0])/255,g=Number(v[1])/255,b=Number(v[2])/255
         let hi=Math.max(r,g,b),lo=Math.min(r,g,b),delta=hi-lo
@@ -738,7 +737,6 @@ ApplicationWindow {
         readonly property string check:"M 5.5 12 L 10 16.5 L 19 7.5"
         readonly property string chevronLeft:"M 14.5 6.5 L 9 12 L 14.5 17.5"
         readonly property string chevronRight:"M 9.5 6.5 L 15 12 L 9.5 17.5"
-        readonly property string chevronUp:"M 6.5 14.5 L 12 9 L 17.5 14.5"
         readonly property string close:"M 6.5 6.5 L 17.5 17.5 M 17.5 6.5 L 6.5 17.5"
         readonly property string bookmark:"M 7 4 H 17 Q 18 4 18 5 V 20 L 12 16 L 6 20 V 5 Q 6 4 7 4 Z"
         readonly property string pushPin:"M 8 4 H 16 M 9 4 V 10 L 6.5 13 V 14.5 H 17.5 V 13 L 15 10 V 4 M 12 14.5 V 20.5"
@@ -746,9 +744,6 @@ ApplicationWindow {
         readonly property string adjustments:"M 4 6 H 9 M 13 6 H 20 M 11 4 V 8 M 4 12 H 14 M 18 12 H 20 M 16 10 V 14 M 4 18 H 7 M 11 18 H 20 M 9 16 V 20"
         readonly property string arrowRight:"M 4.5 12 H 19.5 M 14 6.5 L 19.5 12 L 14 17.5"
         readonly property string add:"M 12 4.5 V 19.5 M 4.5 12 H 19.5"
-        readonly property string chevronDown:"M 6.5 9.5 L 12 15 L 17.5 9.5"
-        readonly property string arrowUp:"M 12 19.5 V 4.5 M 6.5 10 L 12 4.5 L 17.5 10"
-        readonly property string arrowDown:"M 12 4.5 V 19.5 M 6.5 14 L 12 19.5 L 17.5 14"
         readonly property string save:"M 5 4 H 17 L 20 7 V 20 H 4 V 4 Z M 8 4 V 10 H 16 V 4 M 8 20 V 14 H 16 V 20"
         readonly property string share:"M 6 12 V 20 H 18 V 12 M 12 15 V 4 M 8 8 L 12 4 L 16 8"
         readonly property string more:"M 6 12 H 6.5 M 11.75 12 H 12.25 M 17.5 12 H 18"
@@ -954,6 +949,60 @@ ApplicationWindow {
     component SidebarListView: CanvasListView {}
 
     component IconButton: CanvasRailButton { services:root }
+    // A lock and the value it holds, in one frame. Tapping the value resets it.
+    component ViewStat: Rectangle {
+        id:stat
+        property string key
+        property bool locked
+        property string value
+        property bool changed
+        property string lockLabel
+        property string lockHelp
+        property string resetLabel
+        signal toggleLock()
+        signal reset()
+        visible:canvas.enabled
+        radius:9;color:locked?root.uiSelected:"transparent"
+        border.width:1;border.color:locked?root.uiFocus:root.uiOutline
+        implicitWidth:statRow.implicitWidth;implicitHeight:statRow.implicitHeight
+        Layout.minimumWidth:implicitWidth
+        Layout.alignment:Qt.AlignVCenter
+        Row {
+            id:statRow
+            IconButton {
+                objectName:"viewport"+stat.key+"Lock"
+                width:root.touchTarget;height:root.touchTarget
+                checkable:true;checked:stat.locked
+                // The frame around both parts shows the state.
+                background:null
+                label:stat.lockLabel
+                Accessible.description:stat.lockHelp
+                glyph:stat.locked
+                    ?"M 7 11 V 8 A 5 5 0 0 1 17 8 V 11 M 5 11 H 19 V 21 H 5 Z M 12 15 V 17"
+                    :"M 7 11 V 8 A 5 5 0 0 1 16 5 M 5 11 H 19 V 21 H 5 Z M 12 15 V 17"
+                onClicked:{stat.toggleLock();canvas.forceActiveFocus()}
+            }
+            ToolButton {
+                id:statValue
+                objectName:"viewport"+stat.key+"Readout"
+                text:stat.value
+                opacity:stat.changed?1:.6
+                background:null
+                Accessible.name:stat.resetLabel
+                ToolTip.visible:hovered&&stat.changed
+                ToolTip.text:stat.resetLabel
+                font.pixelSize:13
+                leftPadding:0;rightPadding:12
+                height:root.touchTarget
+                function invoke(){if(stat.changed){stat.reset();canvas.forceActiveFocus()}}
+                onClicked:invoke()
+                TapHandler {
+                    acceptedDevices:PointerDevice.TouchScreen
+                    onTapped:statValue.invoke()
+                }
+            }
+        }
+    }
 
     property var quickMenu: ({})
     readonly property var quickValues: quickMenu.panel?.values ?? ({})
@@ -1855,6 +1904,7 @@ ApplicationWindow {
         }
     }
     readonly property bool hasViewportRotation:Math.abs(canvas.viewRotation)>0.000001
+    readonly property real viewRotationDegrees:Number(((canvas.viewRotation*180/Math.PI+360)%360).toFixed(2))%360
     readonly property bool hasViewportZoom:Math.abs(canvas.viewScale-1)>0.000001
     function zoomPercent(scale) {
         return qsTr("%1%").arg(Number((scale*100).toFixed(scale<0.1?2:1)))
@@ -2114,7 +2164,7 @@ ApplicationWindow {
                 id:zoomValue
                 z:2
                 objectName:"viewportZoomCenterValue"
-                text:viewportFeedback.zooming?root.zoomPercent(canvas.viewScale):rotationReadout.degrees+"°"
+                text:viewportFeedback.zooming?root.zoomPercent(canvas.viewScale):root.viewRotationDegrees+"°"
                 color:canvas.viewZoomSnapLatched||canvas.viewRotationSnapLatched?root.uiPrimary:root.uiOnSurface
                 font.pixelSize:18;font.bold:true
                 padding:3
@@ -2136,7 +2186,7 @@ ApplicationWindow {
         objectName:"interactionStatusStrip"
         z:6
         readonly property bool inUse:root.paperSnapModes.length>1||canvas.diagnosticRecording||root.hasToolGuidance||
-            root.hasViewportRotation||root.hasViewportZoom||inlineText.editing
+            inlineText.editing
         readonly property bool showTip:root.firstDrawing && !inUse && sidebarHost.hasToolLayouts &&
             !!root.activeToolDescriptor.requires_finger_ink && canvas.enabled && !root.sidebarResizing &&
             !root.sidebarUtility && root.sidebarExtent===0 && root.guidanceRight-root.guidanceLeft>=272 && root.safeHeight>=300
@@ -2250,62 +2300,27 @@ ApplicationWindow {
                 ToolTip.text:text
                 HoverHandler{id:statusHover}
             }
-            ToolButton {
-                id:zoomReadout
-                objectName:"viewportZoomReadout"
-                visible:root.hasViewportZoom
-                text:root.zoomPercent(canvas.viewScale)
-                Accessible.name:qsTr("Canvas zoom %1. Reset zoom").arg(text)
-                ToolTip.visible:hovered
-                ToolTip.text:qsTr("Reset canvas zoom to 100%")
-                font.pixelSize:13
-                padding:8
-                implicitHeight:root.touchTarget
-                implicitWidth:Math.max(root.touchTarget,implicitContentWidth+leftPadding+rightPadding)
-                Layout.minimumWidth:implicitWidth
-                Layout.alignment:Qt.AlignVCenter
-                function reset(){if(canvas.resetViewZoom())canvas.forceActiveFocus()}
-                onClicked:reset()
-                TapHandler {
-                    acceptedDevices:PointerDevice.TouchScreen
-                    onTapped:zoomReadout.reset()
-                }
+            ViewStat {
+                key:"Zoom"
+                locked:!canvas.zoomEnabled
+                value:root.zoomPercent(canvas.viewScale)
+                changed:root.hasViewportZoom
+                lockLabel:locked?qsTr("Unlock canvas zoom"):qsTr("Lock canvas zoom")
+                lockHelp:qsTr("Keep the current zoom. Pan and rotation still work.")
+                resetLabel:qsTr("Canvas zoom %1. Reset zoom").arg(value)
+                onToggleLock:canvas.zoomEnabled=locked
+                onReset:canvas.resetViewZoom()
             }
-            ToolButton {
-                id:rotationReadout
-                objectName:"viewportRotationReadout"
-                visible:root.hasViewportRotation
-                readonly property real degrees:Number(((canvas.viewRotation*180/Math.PI+360)%360).toFixed(2))%360
-                text:"↶ "+degrees+"°"
-                Accessible.name:qsTr("Canvas rotation %1 degrees. Reset rotation").arg(degrees)
-                ToolTip.visible:hovered
-                ToolTip.text:qsTr("Reset canvas rotation")
-                font.pixelSize:13
-                padding:8
-                implicitHeight:root.touchTarget
-                implicitWidth:Math.max(root.touchTarget,implicitContentWidth+leftPadding+rightPadding)
-                Layout.minimumWidth:implicitWidth
-                Layout.alignment:Qt.AlignVCenter
-                function reset(){if(canvas.resetViewRotation())canvas.forceActiveFocus()}
-                onClicked:reset()
-                TapHandler {
-                    acceptedDevices:PointerDevice.TouchScreen
-                    onTapped:rotationReadout.reset()
-                }
-            }
-            IconButton {
-                objectName:"viewportRotationLock"
-                visible:canvas.enabled
-                checkable:true
-                checked:!canvas.rotationEnabled
-                label:canvas.rotationEnabled?qsTr("Lock canvas rotation"):qsTr("Unlock canvas rotation")
-                Accessible.description:qsTr("Keep the current angle. Pan and zoom still work.")
-                glyph:canvas.rotationEnabled
-                    ?"M 7 11 V 8 A 5 5 0 0 1 16 5 M 5 11 H 19 V 21 H 5 Z M 12 15 V 17"
-                    :"M 7 11 V 8 A 5 5 0 0 1 17 8 V 11 M 5 11 H 19 V 21 H 5 Z M 12 15 V 17"
-                Layout.minimumWidth:root.touchTarget
-                Layout.alignment:Qt.AlignVCenter
-                onClicked:{canvas.rotationEnabled=!checked;canvas.forceActiveFocus()}
+            ViewStat {
+                key:"Rotation"
+                locked:!canvas.rotationEnabled
+                value:"↶ "+root.viewRotationDegrees+"°"
+                changed:root.hasViewportRotation
+                lockLabel:locked?qsTr("Unlock canvas rotation"):qsTr("Lock canvas rotation")
+                lockHelp:qsTr("Keep the current angle. Pan and zoom still work.")
+                resetLabel:qsTr("Canvas rotation %1 degrees. Reset rotation").arg(root.viewRotationDegrees)
+                onToggleLock:canvas.rotationEnabled=locked
+                onReset:canvas.resetViewRotation()
             }
             ToolButton {
                 objectName:"interactionStatusBack"
@@ -3518,6 +3533,10 @@ ApplicationWindow {
                     Switch {
                         text:"Allow canvas rotation";checked:canvas.rotationEnabled;visible:fileMenu.appSettings
                         onToggled:canvas.rotationEnabled=checked
+                    }
+                    Switch {
+                        text:qsTr("Allow canvas zoom");checked:canvas.zoomEnabled;visible:fileMenu.appSettings
+                        onToggled:canvas.zoomEnabled=checked
                     }
                     Switch {
                         objectName:"snapViewportRotation"
