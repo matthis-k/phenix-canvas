@@ -22,6 +22,24 @@ ApplicationWindow {
     required property QtObject systemAppearance
     required property var frontendPresenters
     readonly property bool systemDark: systemAppearance.dark
+    // A rounded Rectangle has too few edge pieces for a circle this large.
+    component DialRing: Shape {
+        id: ring
+        property color ink
+        property real thickness: 1
+        height: width
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: ring.ink
+            strokeWidth: ring.thickness
+            fillColor: "transparent"
+            PathAngleArc {
+                centerX: ring.width/2; centerY: ring.width/2
+                radiusX: Math.max(0,(ring.width-ring.thickness)/2); radiusY: radiusX
+                sweepAngle: 360
+            }
+        }
+    }
     // UI tokens are independent of paper, linked document colors, and brush state.
     property string themePaletteName:""
     readonly property var themePalettes:namedPalettes.filter(Colors.hasTheme)
@@ -445,12 +463,13 @@ ApplicationWindow {
     property var variants: ({})
     property bool preferencesReady: false
     property bool firstDrawing: false
-    // Android supplies only the part of its current system insets that
-    // actually overlaps the Qt content. It may place the window under or
-    // below the status bar, so a fixed top margin would leave dead space.
-    readonly property int safeMargin: Math.max(8,Math.ceil(canvas.systemTopInset))
-    readonly property real safeBottomMargin: 8 + canvas.systemBottomInset
-    readonly property real safeHeight:Math.max(0,height-safeMargin-safeBottomMargin)
+    // ApplicationWindow already pads its content for the status bar. Lay out
+    // against that content, not the window, or its bottom leaves the screen.
+    readonly property real contentHeight: contentItem.height
+    readonly property int safeMargin: 8
+    // Android reports the part of its bottom inset that overlaps the window.
+    readonly property real safeBottomMargin: 8 + Math.max(0,canvas.systemBottomInset-bottomPadding)
+    readonly property real safeHeight:Math.max(0,contentHeight-safeMargin-safeBottomMargin)
     readonly property var paperStyle: canvas.pagePaperStyle
     readonly property color previewPaper:canvas.effectivePaperColor
     function applyPaperStyle(style, save) {
@@ -550,7 +569,7 @@ ApplicationWindow {
     function popupY(p,w,h,side) {
         let beside=side && (p.x+p.width+w+12<=root.width || p.x-w-6>=8)
         let y=beside ? p.y : p.y-h-6>=safeMargin ? p.y-h-6 : p.y+p.height+6
-        return Math.max(safeMargin,Math.min(root.height-h-safeBottomMargin,y))
+        return Math.max(safeMargin,Math.min(root.contentHeight-h-safeBottomMargin,y))
     }
     function openToolOptions(t,anchor) {
         if(t.gesture){
@@ -1238,7 +1257,7 @@ ApplicationWindow {
         function selectGeometryMode(mode){root.selectGeometryMode(mode)}
         readonly property Item contentItem:root.contentItem
         readonly property real width:root.width
-        readonly property real height:root.height
+        readonly property real height:root.contentHeight
         readonly property real safeHeight:root.safeHeight
         readonly property real safeMargin:root.safeMargin
         readonly property real safeBottomMargin:root.safeBottomMargin
@@ -1560,7 +1579,7 @@ ApplicationWindow {
     QtObject {
         id:sidebarServices
         readonly property real width:root.width
-        readonly property real height:root.height
+        readonly property real height:root.contentHeight
         readonly property color uiPrimary:root.uiPrimary
         readonly property color uiFocus:root.uiFocus
         readonly property color uiOnSurfaceVariant:root.uiOnSurfaceVariant
@@ -1901,14 +1920,12 @@ ApplicationWindow {
                 opacity:zoomLandmarksCanvas.ringOpacity(ringRadius)*zoomLandmarksCanvas.detailOpacity(modelData,ringRadius)
                 visible:opacity>0
                 anchors.fill:parent
-                Rectangle {
+                DialRing {
                     objectName:"viewportZoomGuide-"+zoomGuide.modelData
                     x:zoomLandmarksCanvas.center.x-zoomGuide.ringRadius
                     y:zoomLandmarksCanvas.center.y-zoomGuide.ringRadius
                     width:zoomGuide.visible?2*zoomGuide.ringRadius:0
-                    height:width;radius:width/2
-                    color:"transparent";border.color:root.uiOnSurfaceVariant
-                    border.width:1;opacity:0.64
+                    ink:root.uiOnSurfaceVariant;opacity:0.64
                 }
                 Label {
                     id:guideLabel
@@ -2048,26 +2065,25 @@ ApplicationWindow {
                     c.restore()
                 }
             }
-            Rectangle {
+            DialRing {
                 anchors.centerIn:parent
-                width:2*viewportFeedback.activeRadius+2;height:width;radius:width/2
-                color:"transparent";border.color:root.uiSurface;border.width:4;opacity:.70
+                width:2*viewportFeedback.activeRadius+2
+                ink:root.uiSurface;thickness:4;opacity:.70
             }
-            Rectangle {
+            DialRing {
                 objectName:"viewportZoomActiveRing"
                 anchors.centerIn:parent
-                width:2*viewportFeedback.activeRadius;height:width;radius:width/2
-                color:"transparent";border.color:root.uiPrimary
-                border.width:canvas.viewZoomSnapLatched||canvas.viewRotationSnapLatched?3:2
+                width:2*viewportFeedback.activeRadius
+                ink:root.uiPrimary
+                thickness:canvas.viewZoomSnapLatched||canvas.viewRotationSnapLatched?3:2
             }
-            Rectangle {
+            DialRing {
                 id:zoomSnapCue
                 objectName:"viewportZoomSnapCue"
                 anchors.centerIn:parent
                 property real expansion:0
                 width:2*(viewportFeedback.activeRadius+expansion)
-                height:width;radius:width/2;opacity:0
-                color:"transparent";border.color:root.uiPrimary;border.width:1
+                opacity:0;ink:root.uiPrimary
                 ParallelAnimation {
                     id:zoomSnapPulse
                     NumberAnimation { target:zoomSnapCue;property:"expansion";from:0;to:6;duration:180;easing.type:Easing.OutCubic }
@@ -4504,7 +4520,7 @@ ApplicationWindow {
         property var sections:[]
         property point at:Qt.point(0,0)
         readonly property int pointerSize:9
-        readonly property bool below:at.y+height+pointerSize<=root.height-root.safeBottomMargin ||
+        readonly property bool below:at.y+height+pointerSize<=root.contentHeight-root.safeBottomMargin ||
             at.y-height-pointerSize<root.safeMargin
         modal:false
         focus:true
@@ -4512,7 +4528,7 @@ ApplicationWindow {
         width:Math.min(296,root.width-16)
         height:Math.min(choices.implicitHeight+pointerSize+16,root.safeHeight)
         x:Math.max(8,Math.min(root.width-width-8,at.x-width/2))
-        y:Math.max(root.safeMargin,Math.min(root.height-root.safeBottomMargin-height,
+        y:Math.max(root.safeMargin,Math.min(root.contentHeight-root.safeBottomMargin-height,
             below?at.y+pointerSize:at.y-height-pointerSize))
         topPadding:below?pointerSize+8:8
         bottomPadding:below?8:pointerSize+8

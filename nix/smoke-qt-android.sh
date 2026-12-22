@@ -241,6 +241,20 @@ if grep -q '\.startFingerDrawing"' /tmp/canvas-ui.xml; then
 fi
 lock_landscape
 wait_landscape_frame qt-android-reopened.png
+# The last rail button must stay on screen below the status bar.
+refresh_accessibility
+python3 - <<'PYRAIL'
+import re
+import xml.etree.ElementTree as ET
+boxes = {}
+for node in ET.parse("/tmp/canvas-ui.xml").iter("node"):
+    for label in (node.get("content-desc"), node.get("text")):
+        if label in ("Notebook", "Undo", "Redo"):
+            boxes[label] = list(map(int, re.findall(r"-?\d+", node.get("bounds"))))
+print("Rail bounds:", boxes)
+undo, redo = boxes["Undo"], boxes["Redo"]
+assert redo[3] <= 1200 and redo[3] - redo[1] >= undo[3] - undo[1] - 1, ("Redo is cut off", boxes)
+PYRAIL
 # Tap the family to open the picker, then hold the pen to open settings.
 tap_accessible "dockTool-phenix.ink.pen"
 adb exec-out screencap -p > qt-android-tablet-brush-family.png

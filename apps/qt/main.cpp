@@ -38,10 +38,10 @@ void JNICALL nativeBarrelState(JNIEnv *,jclass,jfloat x,jfloat y,jboolean down,j
         },Qt::QueuedConnection);
     }
 }
-void JNICALL nativeInsets(JNIEnv *,jclass,jint top,jint bottom) {
+void JNICALL nativeBottomInset(JNIEnv *,jclass,jint pixels) {
     if(auto *app=QCoreApplication::instance())
-        QMetaObject::invokeMethod(app,[top,bottom]{
-            if(androidCanvas)androidCanvas->setSystemInsetsPixels(top,bottom);
+        QMetaObject::invokeMethod(app,[pixels]{
+            if(androidCanvas)androidCanvas->setSystemBottomInsetPixels(pixels);
         },Qt::QueuedConnection);
 }
 void JNICALL nativeNotebookResult(JNIEnv *, jclass, jstring id, jstring uri) {
@@ -63,9 +63,9 @@ void installAndroidBridges(CanvasItem *canvas){
         QJniObject::callStaticMethod<void>(picker, "connect", "()V");
     else qWarning("Android notebook result registration failed");
     constexpr auto dock="dev/phenix/canvas/qtpreview/DockGestures";
-    if(env.registerNativeMethods(dock,{{"nativeInsets","(II)V",reinterpret_cast<void*>(&nativeInsets)}}))
-        QJniObject::callStaticMethod<void>(dock,"setInsetBridgeReady","()V");
-    else qWarning("Android inset bridge registration failed");
+    if(env.registerNativeMethods(dock,{{"nativeBottomInset","(I)V",reinterpret_cast<void*>(&nativeBottomInset)}}))
+        QJniObject::callStaticMethod<void>(dock,"setBottomInsetBridgeReady","()V");
+    else qWarning("Android bottom inset bridge registration failed");
     if(env.registerNativeMethods(activity,{{"nativeBarrelState","(FFZZZ)V",reinterpret_cast<void*>(&nativeBarrelState)}})){
         canvas->setNativeBarrelBridge(true);
         QJniObject::callStaticMethod<void>(activity,"setHoverBridgeReady","(Z)V",jboolean(true));

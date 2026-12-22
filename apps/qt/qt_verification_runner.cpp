@@ -3552,11 +3552,13 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                     };
                     const auto bottom=availableBottom();
                     if(!check(window->height()-bottom<30.,"full settings reaches ordinary bottom padding"))return 8;
-                    canvas->setSystemInsetsPixels(qRound(40.*window->devicePixelRatio()),qRound(32.*window->devicePixelRatio()));settle();
-                    if(!check(window->property("safeMargin").toInt()==40,"controls clear an overlapping status bar"))return 8;
+                    canvas->setSystemBottomInsetPixels(qRound(32.*window->devicePixelRatio()));settle();
                     if(!check(std::abs(availableBottom()-(bottom-32.))<1.,"native bottom inset reserves only the measured space"))return 8;
-                    canvas->setSystemInsetsPixels(0,0);settle();
-                    if(!check(window->property("safeMargin").toInt()==8,"no top gap when the status bar does not overlap"))return 8;
+                    canvas->setSystemBottomInsetPixels(0);settle();
+                    // Android's status bar becomes window padding.
+                    window->setProperty("topPadding",40.);settle();
+                    if(!check(std::abs(availableBottom()-bottom)<1.,"a status bar does not push the sidebar off screen"))return 8;
+                    window->setProperty("topPadding",0.);settle();
                     const auto origin=viewport->property("originY").toDouble();
                     auto offset=[&]{return viewport->property("contentY").toDouble()-origin;};
                     const auto start=viewport->mapToScene({8.,viewport->height()-50});

@@ -283,12 +283,12 @@ fn render_profile(ink:&Ink,geometry:&mut InkGeometry,profile:Option<&ParameterPr
                     let pressure=held.unwrap_or_else(||samples.iter().map(|s|s.pressure).fold(0.,f64::max));
                     let end=Point::new(first.x+0.001,first.y);
                     let piece=std::sync::Arc::new(vec![(end,pressure,pressure)]);
-                    ribbon((first,pressure,pressure),&[piece],width_at,alpha,None,true).0
+                    ribbon((first,pressure,pressure),&[piece],width_at,alpha,None).0
                 }else{
                     let pressure=geometry.width_pressures.as_ref().map_or(first_sample.pressure,|p|p.values()[0]);
                     let (sections,history)=ribbon((first,pressure,first_sample.pressure),
                         geometry.flattened.as_ref().ok_or("missing split-nib tessellation")?.values(),
-                        width_at,alpha,geometry.ribbon_history.as_deref(),geometry.flow_ink);
+                        width_at,alpha,geometry.ribbon_history.as_deref());
                     geometry.ribbon_history=retain.then(||std::sync::Arc::new(history));
                     sections
                 };
@@ -306,7 +306,7 @@ fn render_profile(ink:&Ink,geometry:&mut InkGeometry,profile:Option<&ParameterPr
                 let width_pressure=geometry.width_pressures.as_ref().map_or(first.pressure,|p|p.values()[0]);
                 let (sections,history)=ribbon((first.position,width_pressure,first.pressure),
                     geometry.flattened.as_ref().ok_or("missing ribbon tessellation")?.values(),width_at,alpha,
-                    geometry.ribbon_history.as_deref(),geometry.flow_ink);
+                    geometry.ribbon_history.as_deref());
                 geometry.ribbon_history=retain.then(||std::sync::Arc::new(history));
                 out.push(Primitive::Ribbon{sections,color});
             }
@@ -358,99 +358,73 @@ fn flatten_piece(piece:&RibbonPiece,width:impl Fn(f64)->f64)->Vec<CenterPoint>{
     let a=piece.curve.start;let b=piece.curve.end;let [wa,wb]=piece.width_pressure;
     let mut points=vec![];
     match piece.curve.command.clone(){
-        PathCommand::Cubic(p,q,r)=>subdivide(a.position,p,q,r,0.,1.,(width(wa).min(width(wb))*0.015).clamp(0.005,0.15),0,&mut points),
+        PathCommand::Cubic(p,q,r)=>subdivide(a.position,p,q,r,0.,1.,(width(wa).min(width(wb))*0.004).clamp(0.004,0.05),0,&mut points),
         _=>points.push((b.position,1.))
     }
     points.into_iter().map(|(p,t)|(p,wa+(wb-wa)*t,a.pressure+(b.pressure-a.pressure)*t)).collect()
 }
+/// Largest gap between a round edge and its straight pieces, in document
+/// units. Small enough to stay smooth on a fully zoomed-in tablet.
+fn outline_error(r:f64)->f64{(r*0.0005).max(0.005)}
 fn round_steps(r:f64,angle:f64)->usize{
-    // Bound the chord error of wide outlines, while keeping small brush
-    // joins cheap. The ceiling bounds work for pathological imported widths.
-    let max_angle=(2.*(1.-0.02/r.max(0.02)).acos()).min(std::f64::consts::PI/12.);
-    (angle.abs()/max_angle).ceil().clamp(1.,64.) as usize
+    let step=(2.*(1.-outline_error(r)/r.max(0.01)).max(0.).acos()).min(std::f64::consts::PI/12.);
+    (angle.abs()/step).ceil().clamp(1.,96.) as usize
 }
+/// Outline of a round nib whose size changes along the way: the contacts plus
+/// the two lines touching each neighboring pair. A section joins one point on
+/// each side of a contact, so caps, joins and turns are all sweeps around it.
 fn ribbon(first:CenterPoint,pieces:&[std::sync::Arc<Vec<CenterPoint>>],width:impl Fn(CenterPoint)->f64,
-    alpha:impl Fn(CenterPoint)->f64,previous:Option<&RibbonHistory>,round:bool)
+    alpha:impl Fn(CenterPoint)->f64,previous:Option<&RibbonHistory>)
     ->(Vec<canvas_core::RibbonSection>,RibbonHistory){
 
-    use canvas_core::RibbonSection;
-    fn dist(a:Point,b:Point)->f64{(a.x-b.x).hypot(a.y-b.y)}
-    let mut points=Vec::with_capacity(pieces.len()+1);
-    points.push(first);
-    for piece in pieces{
-        for &point in piece.iter(){
-            let last=points.last_mut().unwrap();
-            if dist(last.0,point.0)>1e-8{points.push(point);}
-            else if round&&point.1>last.1{*last=point;}
+    use std::f64::consts::{FRAC_PI_2,PI,TAU};
+    let radius=|p:CenterPoint|width(p)/2.;
+    // A contact inside its neighbor adds no ink. Dropping it here covers
+    // holds, pressure spikes, jitter and duplicates, and leaves only pairs
+    // that have touching lines.
+    let mut points:Vec<CenterPoint>=Vec::with_capacity(pieces.len()+1);
+    'next: for point in std::iter::once(first).chain(pieces.iter().flat_map(|piece|piece.iter().copied())){
+        while let Some(&last)=points.last(){
+            let gap=(point.0-last.0).hypot()-1e-8;
+            if radius(point)>=radius(last)+gap{points.pop();}
+            else if radius(last)>=radius(point)+gap{continue 'next;}
+            else{break;}
         }
+        points.push(point);
     }
-    if points.len()<2{return (vec![],canvas_core::LocalSequence::update(None,&points,0,0,|_|unreachable!()));}
-    let unit=|a:Point,b:Point|{let l=dist(a,b);Point::new((b.x-a.x)/l,(b.y-a.y)/l)};
-    let offset=|p:Point,n:Point,r:f64|Point::new(p.x+n.x*r,p.y+n.y*r);
-    let section=|p:Point,n:Point,r:f64,a:f64|RibbonSection{left:offset(p,n,r),right:offset(p,n,-r),opacity:a};
-    let mut out=Vec::with_capacity(points.len()+24);
-    let start=unit(points[0].0,points[1].0);
-    let end=unit(points[points.len()-2].0,points[points.len()-1].0);
-    let cap=|out:&mut Vec<RibbonSection>,p:Point,t:Point,r:f64,a:f64,start:bool|{
-        let n=Point::new(-t.y,t.x);
-        let sweeps=if round{round_steps(r,std::f64::consts::FRAC_PI_2)}else{12};
-        for i in 0..=sweeps{
-            let angle=(i as f64/sweeps as f64)*std::f64::consts::FRAC_PI_2;
-            let (long,wide)=if start{(-angle.cos(),angle.sin())}else{(angle.sin(),angle.cos())};
-            out.push(section(offset(p,t,r*long),n,r*wide,a));
-        }
+    // Travel direction, and the angle from it to the touching line's contact.
+    let edge=|a:CenterPoint,b:CenterPoint|{
+        let step=b.0-a.0;
+        (step.atan2(),FRAC_PI_2+((radius(b)-radius(a))/step.hypot()).clamp(-1.,1.).asin())
     };
-    let add_round=|out:&mut Vec<RibbonSection>,p:Point,t:Point,r:f64,a:f64,angle:f64|{
+    let sweep=|p:CenterPoint,(heading,spread):(f64,f64),turn:f64,widen:f64|{
+        let r=radius(p);let opacity=alpha(p);
+        let section=|t:f64|{
+            let (heading,spread)=(heading+turn*t,spread+widen*t);
+            let at=|angle:f64|Point::new(p.0.x+r*angle.cos(),p.0.y+r*angle.sin());
+            canvas_core::RibbonSection{left:at(heading+spread),right:at(heading-spread),opacity}
+        };
+        let angle=turn.abs()+widen.abs();
+        if r*angle*angle/8.<outline_error(r){return RibbonJoin::Single(section(0.5));}
         let steps=round_steps(r,angle);
-        for i in 0..=steps{
-            let (s,c)=(angle*i as f64/steps as f64).sin_cos();
-            out.push(section(p,Point::new(-t.y*c-t.x*s,t.x*c-t.y*s),r,a));
-        }
+        RibbonJoin::Round((0..=steps).map(|i|section(i as f64/steps as f64)).collect())
     };
-    let steep=|outer:CenterPoint,inner:CenterPoint|
-        0.5*(width(outer)-width(inner))>dist(outer.0,inner.0);
-    let first=points[0];let r=width(first)/2.;let a=alpha(first);
-    cap(&mut out,first.0,start,r,a,true);
-    if round&&steep(first,points[1]){
-        add_round(&mut out,first.0,start,r,a,std::f64::consts::TAU);
-    }
+    let count=points.len();
+    let (first,last)=(points[0],points[count-1]);
+    let start=if count>1{edge(first,points[1])}else{(0.,FRAC_PI_2)};
+    let end=if count>1{edge(points[count-2],last)}else{start};
+    let mut out=Vec::with_capacity(count+64);
+    sweep(first,(start.0,PI),0.,start.1-PI).append(&mut out);
     // The output at index i depends on center points i, i+1 and i+2.
     // The shared local-sequence cache therefore retains every interior
     // section whose complete three-point neighborhood is unchanged.
-    let history=canvas_core::LocalSequence::update(previous,&points,points.len()-2,2,|index|{
-        let i=index+1;
-        let p=points[i].0;let before=unit(points[i-1].0,p);let after=unit(p,points[i+1].0);
-        let n=Point::new(-before.y-after.y,before.x+after.x);
-        let l=n.x.hypot(n.y);
-        let n=if l>1e-8{Point::new(n.x/l,n.y/l)}else{Point::new(-after.y,after.x)};
-        let r=width(points[i])/2.;
-        let a=alpha(points[i]);
-        if round{
-            let turn=(before.x*after.y-before.y*after.x).atan2(before.x*after.x+before.y*after.y);
-            // Reversals can be real corners or subpixel pen jitter. The
-            // swept round tip must never stick out beyond its local radius.
-            // A pressure peak can fully contain the neighboring tip.
-            // Retain a whole round contact at the peak, not a half-disc
-            // cut across by a suddenly narrower strip.
-            let peak=width(points[i])>=width(points[i-1])&&width(points[i])>=width(points[i+1])
-                &&(steep(points[i],points[i-1])||steep(points[i],points[i+1]));
-            if peak||turn.abs()>std::f64::consts::PI/8.{
-                let sweep=if peak{turn+std::f64::consts::TAU.copysign(turn)}else{turn};
-                let mut join=Vec::new();
-                add_round(&mut join,p,before,r,a,sweep);
-                return RibbonJoin::Round(join.into());
-            }
-            return RibbonJoin::Single(section(p,n,r,a));
-        }
-        let m=(n.x*(-after.y)+n.y*after.x).abs().max(0.5);
-        RibbonJoin::Single(section(p,n,r/m,a))
+    let history=canvas_core::LocalSequence::update(previous,&points,count.saturating_sub(2),2,|i|{
+        let (before,after)=(edge(points[i],points[i+1]),edge(points[i+1],points[i+2]));
+        let turn=(after.0-before.0+PI).rem_euclid(TAU)-PI;
+        sweep(points[i+1],before,turn,after.1-before.1)
     });
     for join in history.values(){join.append(&mut out);}
-    let last=*points.last().unwrap();let r=width(last)/2.;let a=alpha(last);
-    if round&&steep(last,points[points.len()-2]){
-        add_round(&mut out,last.0,end,r,a,std::f64::consts::TAU);
-    }
-    cap(&mut out,last.0,end,r,a,false);
+    sweep(last,end,0.,-end.1).append(&mut out);
     (out,history)
 }
 pub const SPLIT:&str="phenix.ink.split";
@@ -873,14 +847,16 @@ fn segment(samples:&[Sample],i:usize,strength:f64,continuous:bool)->PathCommand 
     PathCommand::Cubic(Point::new(a.x+ta.x*k,a.y+ta.y*k),
         Point::new(b.x-tb.x*k,b.y-tb.y*k),b)
 }
-const WIDTH_NEIGHBORS:usize=4;
+// Zoomed-in writing puts many samples within the smoothing reach. The reach
+// ends the search much earlier at ordinary zoom.
+const WIDTH_NEIGHBORS:usize=16;
 fn smooth_width_pressure(samples:&[Sample],i:usize,width:f64,strength:f64)->f64{
     let pressure=samples[i].pressure;
     if strength==0.{return pressure;}
     // Work in travelled document distance, not time or screen zoom. A
     // bounded symmetric neighborhood catches slow-pen pressure changes
     // without delaying the stroke or invalidating its stable preview.
-    let reach=(width*0.22).clamp(0.5,20.);
+    let reach=(width*0.5).clamp(0.5,20.);
     let mut sum=pressure;let mut total=1.;
     for direction in [-1,1]{
         let mut index=i;let mut distance=0.;
@@ -893,7 +869,9 @@ fn smooth_width_pressure(samples:&[Sample],i:usize,width:f64,strength:f64)->f64{
             index=j;
         }
     }
-    pressure+(sum/total-pressure)*(0.85*strength)
+    // Trust the average more, the more nearby samples support it. Sparse
+    // handwriting keeps its own pressure; dense slow strokes lose the noise.
+    pressure+(sum/total-pressure)*(0.85*strength).powf(1./total)
 }
 fn smooth_at(samples:&[Sample],i:usize,strength:f64)->Sample{
     let mut dst=samples[i];
@@ -1365,4 +1343,32 @@ mod split_review_tests{
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn outline_is_exactly_the_swept_round_nib_when_width_changes_quickly(){
+    // Light landing, sudden press, uneven slow pull, reversal and quick lift.
+    let contacts:Vec<CenterPoint>=[(0.,0.,0.05),(0.3,0.,0.3),(0.7,0.1,1.),(1.5,0.1,0.6),(1.9,0.,0.95),
+        (4.,0.5,0.9),(4.4,2.,0.4),(3.,2.2,0.5),(5.,2.4,0.7),(5.6,2.4,0.1)].map(|(x,y,p)|(Point::new(x,y),p,p)).into();
+    let width=|p:CenterPoint|4.*(0.1+0.9*p.1);
+    let (sections,_)=ribbon(contacts[0],&[std::sync::Arc::new(contacts[1..].to_vec())],width,|_|1.,None);
+    let cross=|a:Point,b:Point,p:Point|(b-a).cross(p-a);
+    let covers=|p:Point|sections.windows(2).any(|s|[[s[0].left,s[0].right,s[1].left],[s[0].right,s[1].right,s[1].left]].iter().any(|&[a,b,c]|{
+        let side=[cross(a,b,p),cross(b,c,p),cross(c,a,p)];
+        side.iter().all(|v|*v>=-1e-9)||side.iter().all(|v|*v<=1e-9)
+    }));
+    let swept=|p:Point|contacts.windows(2).any(|w|(0..=400).any(|i|{
+        let t=i as f64/400.;
+        (p-w[0].0.lerp(w[1].0,t)).hypot()<=(width(w[0])+(width(w[1])-width(w[0]))*t)/2.+0.01
+    }));
+    for w in contacts.windows(2){for i in 0..=20{
+        let t=i as f64/20.;let r=(width(w[0])+(width(w[1])-width(w[0]))*t)/2.-0.02;
+        for k in 0..36{
+            let (y,x)=(k as f64*std::f64::consts::TAU/36.).sin_cos();
+            let edge=w[0].0.lerp(w[1].0,t)+canvas_core::Point::new(x*r,y*r).to_vec2();
+            assert!(covers(edge),"missing ink at {edge:?}");
+        }
+    }}
+    for s in &sections{assert!(swept(s.left)&&swept(s.right),"ink sticks out at {s:?}");}
 }

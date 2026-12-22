@@ -275,8 +275,7 @@ class CanvasItem : public QQuickPaintedItem {
     Q_PROPERTY(bool pageExportBusy READ pageExportBusy NOTIFY pageExportBusyChanged)
     Q_PROPERTY(bool fileImportBusy READ fileImportBusy NOTIFY fileImportBusyChanged)
     Q_PROPERTY(QVariantMap pagePaperStyle READ pagePaperStyle NOTIFY paperStyleChanged)
-    Q_PROPERTY(qreal systemTopInset READ systemTopInset NOTIFY systemInsetsChanged)
-    Q_PROPERTY(qreal systemBottomInset READ systemBottomInset NOTIFY systemInsetsChanged)
+    Q_PROPERTY(qreal systemBottomInset READ systemBottomInset NOTIFY systemBottomInsetChanged)
     Q_PROPERTY(QColor effectivePaperColor READ effectivePaperColor NOTIFY paperAppearanceChanged)
 public:
     explicit CanvasItem(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {
@@ -737,14 +736,11 @@ public:
     bool importFileAt(const QString &id,const QUrl &url,std::optional<QPointF> anchor);
     Q_INVOKABLE bool startPdfImport(const QUrl &url,bool grid,const QString &pages,int columns,bool intoCurrent=false,const QString &toolId={});
     qreal systemBottomInset()const{return m_systemBottomInset;}
-    qreal systemTopInset()const{return m_systemTopInset;}
-    void setSystemInsetsPixels(int top,int bottom) {
-        const qreal ratio=m_window?m_window->devicePixelRatio():1.;
-        const qreal topInset=qMax(0,top)/ratio,bottomInset=qMax(0,bottom)/ratio;
-        if(qFuzzyCompare(1.+topInset,1.+m_systemTopInset)&&qFuzzyCompare(1.+bottomInset,1.+m_systemBottomInset))return;
-        m_systemTopInset=topInset;
-        m_systemBottomInset=bottomInset;
-        emit systemInsetsChanged();
+    void setSystemBottomInsetPixels(int pixels) {
+        const qreal value=qMax(0,pixels)/(m_window?m_window->devicePixelRatio():1.);
+        if(qFuzzyCompare(1.+value,1.+m_systemBottomInset))return;
+        m_systemBottomInset=value;
+        emit systemBottomInsetChanged();
     }
     Q_INVOKABLE void setDockGestureEdge(bool right) {
 #ifdef Q_OS_ANDROID
@@ -1401,7 +1397,7 @@ signals:
     void historyAvailabilityChanged();
     void toolSettingsChanged();
     void toolMenuContextChanged();
-    void systemInsetsChanged();
+    void systemBottomInsetChanged();
     void documentPaintChanged();
     void paperAppearanceChanged();
     void paperStyleChanged();
@@ -4068,7 +4064,6 @@ private:
     bool m_touchContacts=false,m_touchBlocked=false,m_threeFingerPageSwipe=true;
     PageSwipe m_pageSwipe;
     QPointer<QQuickWindow> m_window;
-    qreal m_systemTopInset=0.;
     qreal m_systemBottomInset=0.;
     QString m_toolPopupCapability;
     QJSValue m_extensionInputHitTest,m_extensionDestinationHandler;
