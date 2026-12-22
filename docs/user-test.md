@@ -61,7 +61,7 @@ Not implemented capabilities remain outside product acceptance.
 ## Suggested order
 
 1. Clean or expendable notebook: use Ink pen, Fineliner and Highlight. Draw at least 100 short strokes, then a few long continuous ones. Compare beginning and end of the notebook.
-2. Sweep whole-stroke eraser through many marks, hold the pen button if supported, and undo the erase. Test pan/pinch and 2/3-finger undo/redo. Check for lost marks, lag, stutter or accidental ink.
+2. Sweep whole-stroke eraser through many marks, hold the pen button if supported, and undo the erase. Test pan/pinch and 2/3-finger undo/redo. Check for lost marks, lag, stutter or accidental ink. With finger drawing off, one finger must pan while the eraser is active; with it on, it erases. Pan, pinch and turn fast: nothing may snap until you slow down.
 3. Use selection, region selection, movement and copy/cut/paste. Check same content after closing/reopening.
 4. Try layer panel and notebook library. Enable additional tools through Tools; long-press a pinned tool for related variants and settings.
 5. Evaluate graphite and geometric construction. For graphite test light/heavy pressure, tilted vs upright, rapid vs slow motion, and long repeated shading. For geometry, check shared guides, locked snapping and shape adjustment.

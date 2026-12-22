@@ -5,11 +5,13 @@ use serde_json::json;
 
 pub fn scope_parameter(label:&'static str)->Parameter{
     let icon=|path,accent|ChoiceIcon{path,accent};
+    const PEN:&str="M 3 16 C 5 5 9.5 4 10 10 C 10.5 16.5 15 17 16 11 C 16.6 7.5 19 7 21 9";
+    const SHAPE:&str="M 5 19 L 12 5 L 19 19 Z M 3.6 19 A 1.4 1.4 0 1 0 6.4 19 A 1.4 1.4 0 1 0 3.6 19 M 10.6 5 A 1.4 1.4 0 1 0 13.4 5 A 1.4 1.4 0 1 0 10.6 5 M 17.6 19 A 1.4 1.4 0 1 0 20.4 19 A 1.4 1.4 0 1 0 17.6 19";
     Parameter::icon_choices("scope",label,json!("auto"),vec![
         ("Auto",json!("auto"),icon("M 4 19 L 10 5 L 16 19 M 6.5 13 H 13.5 M 19 8 V 15 M 16 11.5 H 22",None)),
-        ("Artwork",json!("artwork"),icon("M 4.5 19.5 L 19.5 4.5",None)),
-        ("Construction",json!("construction"),icon("M 4 12 H 20 M 12 4 V 20",None)),
-        ("Both",json!("both"),icon("M 4.5 19.5 L 19.5 4.5 M 4 12 H 20 M 12 4 V 20",None))])
+        ("Drawing",json!("artwork"),icon(PEN,None)),
+        ("Geometry",json!("construction"),icon(SHAPE,None)),
+        ("Both",json!("both"),icon("M 2.5 9 C 3.5 3 6 3 6.5 6.5 C 7 10 9 9 9.5 4 M 6 21 L 18 3 M 14.5 20.5 L 18.5 13 L 22 20.5 Z",None))])
         .quick("M 4 19 L 10 5 L 16 19 M 6.5 13 H 13.5 M 19 8 V 15 M 16 11.5 H 22")
         .describe("Auto follows the last drawing or construction tool. Choose a scope to override it.")
 }

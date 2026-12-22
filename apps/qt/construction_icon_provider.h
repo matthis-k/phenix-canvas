@@ -19,15 +19,18 @@ public:
         QMutexLocker lock(&mutex);
         if(auto *hit=cache.object(id)){if(size)*size=hit->size();return *hit;}
         const auto descriptor=QJsonDocument::fromJson(QByteArray::fromBase64(id.toLatin1(),QByteArray::Base64UrlEncoding)).array();
-        if(descriptor.size()!=2)return {};
+        if(descriptor.size()!=4)return {};
         const auto path=descriptor[0].toString();
         const auto accent=descriptor[1].toString();
         if(path.size()>8192||accent.size()>8192)return {};
+        const QColor ink(descriptor[2].toString()),accentInk(descriptor[3].toString());
+        if(!ink.isValid()||!accentInk.isValid())return {};
         const auto svg=QStringLiteral("<svg xmlns='http://www.w3.org/2000/svg' width='144' height='144' viewBox='0 0 24 24'>"
             "<g fill='none' stroke-linecap='round' stroke-linejoin='round'>"
-            "<path stroke='#526173' stroke-width='1.7' d=\"%1\"/>"
-            "<path stroke='#287858' stroke-width='2.05' d=\"%2\"/>"
-            "</g></svg>").arg(path.toHtmlEscaped(),accent.toHtmlEscaped());
+            "<path stroke='%3' stroke-width='1.7' d=\"%1\"/>%2"
+            "</g></svg>").arg(path.toHtmlEscaped(),accent.isEmpty()?QString{}:
+                // An empty path would still draw a dot at the corner.
+                QStringLiteral("<path stroke='%2' stroke-width='2.05' d=\"%1\"/>").arg(accent.toHtmlEscaped(),accentInk.name()),ink.name());
         QSvgRenderer renderer(svg.toUtf8());
         if(!renderer.isValid())return {};
         QImage image(144,144,QImage::Format_ARGB32_Premultiplied);

@@ -27,7 +27,7 @@ Rectangle {
     }
     component PreviewTrack: CanvasStrokePreview {services:dock.adaptive}
     component ToolGlyph: CanvasToolIcon {theme:dock.adaptive}
-    component ChoiceGlyph: CanvasChoiceIcon {}
+    component ChoiceGlyph: CanvasChoiceIcon {theme:dock.adaptive}
     component SemanticTrack: CanvasSemanticTrack {services:dock.adaptive}
     component StylusSlider: CanvasStylusSlider {}
     component SidebarScrollView: CanvasScrollView {}
@@ -181,7 +181,7 @@ Rectangle {
                 caption:adaptive.activeToolDescriptor.requires_finger_ink
                     ? (checked?qsTr("Draw"):qsTr("Pan")) : qsTr("Touch")
                 Accessible.role:Accessible.CheckBox
-                ToolTip.text:checked?qsTr("Turn off finger drawing for brushes"):qsTr("Draw with a finger when using a brush")
+                ToolTip.text:checked?qsTr("Turn off finger drawing for brushes and eraser"):qsTr("Draw and erase with a finger")
                 onClicked:{adaptive.setFingerDrawing(checked);adaptive.returnFocus()}
             }
             RailAction {
@@ -323,11 +323,11 @@ Rectangle {
                         id:quickEntry
                         required property var modelData
                         property var descriptor:modelData
-                        property bool segmented:descriptor.kind.type==="choice" && !adaptive.isToggle(descriptor) && descriptor.kind.choices.length>=2 && descriptor.kind.choices.length<=3
+                        property bool segmented:descriptor.kind.type==="choice" && !adaptive.isToggle(descriptor) && descriptor.kind.choices.length>=2 && descriptor.kind.choices.length<=4
                         readonly property bool angle:descriptor.kind.type==="number" && descriptor.slider_style==="angle"
                         readonly property bool fontSize:descriptor.slider_style==="font_size"
                         readonly property bool direct: descriptor.kind.type==="number" && !descriptor.integer &&
-                            (fontSize || (adaptive.sideDock && (descriptor.key==="width" || descriptor.key==="opacity")))
+                            (fontSize || (adaptive.sideDock && ["width","opacity"].includes(descriptor.slider_style||descriptor.key)))
                         width:segmented?(adaptive.sideDock?adaptive.touchTarget:adaptive.touchTarget*descriptor.kind.choices.length):adaptive.sideDock?adaptive.touchTarget:quickDockButton.implicitWidth
                         spacing:SettingGap.related
                         Rectangle {
@@ -349,7 +349,9 @@ Rectangle {
                                         required property int index
                                         objectName:"quick-segment-"+quickEntry.descriptor.key+"-"+index
                                         width:adaptive.sideDock?quickEntry.width-4:(quickEntry.width-4)/segmentLayout.columns
-                                        height:adaptive.touchTarget
+                                        // Two-line captions need more than one touch target.
+                                        padding:3;leftPadding:1;rightPadding:1
+                                        height:Math.max(adaptive.touchTarget,implicitContentHeight+2*padding)
                                         // Selection is owned by the parameter value. Do not
                                         // allow a second click on the chosen segment to toggle it off.
                                         checkable:false

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap,BTreeSet};
 fn eraser_parameters()->Vec<Parameter>{
     use canvas_core::ChoiceIcon;
     vec![
+        Parameter::number("radius","Size",10.,1.,100.,&[2.,5.,10.,20.,40.]).logarithmic().slider_style("width").quick("M 20 12 A 8 8 0 1 1 4 12 A 8 8 0 1 1 20 12 Z M 12 12 H 18").describe("Eraser radius in screen pixels, independent of zoom."),
         Parameter::icon_choices("mode","Erase mode",serde_json::json!("stroke"),vec![
             ("Whole stroke",serde_json::json!("stroke"),ChoiceIcon{path:"M 3.5 17 C 8 6 15.5 6 20.5 15",accent:Some("M 9 8 L 15 16 M 15 8 L 9 16")}),
             ("Partial stroke",serde_json::json!("partial"),ChoiceIcon{path:"M 3.5 17 Q 6 10 9 10 M 15.5 10 Q 18 11 20.5 15",accent:Some("M 9.5 7.5 H 15 M 9.5 12.5 H 15 M 12.25 6 V 14")}),
@@ -20,8 +21,10 @@ fn eraser_parameters()->Vec<Parameter>{
         ]).quick("M 5 5 H 19 V 19 H 5 Z M 8 8 L 16 16")
             .describe("Erase the full shape or only the edges you touch. Individual parts releases the shape constraint as needed."),
         canvas_core::scope_parameter("Erase scope"),
-        Parameter::number("radius","Size",10.,1.,100.,&[2.,5.,10.,20.,40.]).logarithmic().slider_style("width").quick("M 20 12 A 8 8 0 1 1 4 12 A 8 8 0 1 1 20 12 Z M 12 12 H 18").describe("Eraser radius in screen pixels, independent of zoom."),
-        Parameter::toggle("selection_only","Selected objects only",false).quick("M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16").describe("Do not erase objects outside the current selection. An empty selection erases nothing."),
+        Parameter::icon_choices("selection_only","Erase from",serde_json::json!(false),vec![
+            ("All",serde_json::json!(false),ChoiceIcon{path:"M 4 4 H 10 V 10 H 4 Z M 14 4 H 20 V 10 H 14 Z M 4 14 H 10 V 20 H 4 Z M 14 14 H 20 V 20 H 14 Z",accent:None}),
+            ("Selected",serde_json::json!(true),ChoiceIcon{path:"M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16",accent:Some("M 9 9 H 15 V 15 H 9 Z")}),
+        ]).quick("M 4 8 V 5 Q 4 4 5 4 H 8 M 16 4 H 19 Q 20 4 20 5 V 8 M 20 16 V 19 Q 20 20 19 20 H 16 M 8 20 H 5 Q 4 20 4 19 V 16").describe("Do not erase objects outside the current selection. An empty selection erases nothing."),
     ]
 }
 use canvas_core::SelectionScope as Scope;
@@ -158,6 +161,7 @@ impl Tool for Eraser {
     fn label(&self)-> &'static str { "Erase" }
     fn icon(&self)->Option<&'static str>{Some("M 4.5 13.2 L 13.5 4.2 Q 14.8 2.9 16.1 4.2 L 20 8.1 Q 21.3 9.4 20 10.7 L 11.8 19 H 8.3 L 4.5 15.8 Q 3.2 14.5 4.5 13.2 Z M 8.5 9.2 L 16.5 14.3 M 8.3 19 H 20.5")}
     fn gesture(&self)->Option<&dyn canvas_core::GestureTool> { Some(self) }
+    fn requires_finger_ink(&self)->bool{true}
     fn selection_reference_overlay(&self)->bool{true}
     fn selection_scope(&self,ctx:&ToolRead<'_>)->Option<Scope>{Some(scope(ctx,ctx.settings))}
     fn has_menu(&self)->bool{true}

@@ -3433,6 +3433,10 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
                               drag("sidebarWidthGrip",quick-family,0,quick,nullptr,.04)&&state(true,true,false)&&width()==quick&&
                               image("qt-sidebar-compact-vertical"),
                               "fast and slow drags at the same width stay put; crossing opens Quick"))return 8;
+                    canvas->setTool("phenix.ink.eraser");settle();
+                    const auto side=[&](const char *name){auto *item=findUi(name);return item&&item->property("visible").toBool();};
+                    if(!check(side("direct-radius")&&image("qt-sidebar-compact-eraser"),"eraser size is a direct slider in Quick"))return 8;
+                    canvas->setTool("phenix.ink.pen");settle();
                     const auto partialFull=std::ceil((full-quick)*.54);
                     if(!check(drag("sidebarWidthGrip",partialFull,145,quick)&&state(true,true,false)&&width()==quick,
                               "a paused drag previews Quick without reflowing the sidebar")||

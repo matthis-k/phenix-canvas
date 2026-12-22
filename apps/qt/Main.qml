@@ -937,7 +937,7 @@ ApplicationWindow {
     component SemanticTrack: CanvasSemanticTrack { services:root }
 
     // All contributed choice/gesture icons share the same cached asset source.
-    component ChoiceGlyph: CanvasChoiceIcon {}
+    component ChoiceGlyph: CanvasChoiceIcon {theme:root}
 
     // Qt ScrollView flicks with touch and still handles wheel/trackpad
     // input. Tablet events are separate: only a pen drag adds scrolling.

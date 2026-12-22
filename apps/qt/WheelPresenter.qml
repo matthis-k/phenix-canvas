@@ -897,6 +897,7 @@ Popup {
         Repeater {
             model:radialWheel.page===0?radialWheel.outerChoiceItems:[]
             delegate:CanvasChoiceIcon {
+                theme:radialWheel.services
                 required property var modelData
                 readonly property var labelBox:radialWheel.navigationTextBox(modelData)
                 visible:!!modelData.icon&&labelBox.glyphSize>0
@@ -944,6 +945,7 @@ Popup {
                     Rectangle {
                         color:services.uiContainer;radius:width/4
                         CanvasChoiceIcon {
+                            theme:radialWheel.services
                             objectName:"radialChoiceIcon-"+parent.parent.indexInWedge
                             anchors.centerIn:parent;width:parent.width-2;height:width
                             presentation:parent.parent.presentation
