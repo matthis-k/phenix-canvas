@@ -86,7 +86,7 @@ ColumnLayout {
         visible: !tips.compact
         icon: tips.theme.glyphs.adjustments
         title: qsTr("Tool settings")
-        detail: qsTr("Tap a tool group to see its tools. Hold a tool for quick settings. Tap or drag the sidebar edge to show more.")
+        detail: qsTr("Tap a tool to use it. Hold a group to see its tools, or a tool for quick settings. Tap or drag the sidebar edge to show more.")
     }
     Tip {
         visible: !tips.compact

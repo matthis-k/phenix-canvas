@@ -255,8 +255,10 @@ print("Rail bounds:", boxes)
 undo, redo = boxes["Undo"], boxes["Redo"]
 assert redo[3] <= 1200 and redo[3] - redo[1] >= undo[3] - undo[1] - 1, ("Redo is cut off", boxes)
 PYRAIL
-# Tap the family to open the picker, then hold the pen to open settings.
-tap_accessible "dockTool-phenix.ink.pen"
+# Hold the family to open the picker, then hold the pen to open settings.
+read -r pen_x pen_y < <(accessible_center "dockTool-phenix.ink.pen")
+adb shell input swipe "$pen_x" "$pen_y" "$pen_x" "$pen_y" 1000
+sleep 1
 adb exec-out screencap -p > qt-android-tablet-brush-family.png
 read -r pen_x pen_y < <(accessible_center "familyTool-phenix.ink.pen")
 adb shell input swipe "$pen_x" "$pen_y" "$pen_x" "$pen_y" 1000

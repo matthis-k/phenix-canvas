@@ -12,13 +12,14 @@ CanvasDockPanel {
     required property var arrangePanel
     // The sidebar group the pins belong to; empty for the sidebar itself.
     property string target:""
-    readonly property var targets:[{id:"",name:qsTr("Sidebar")}].concat(toolLibrary.services.sidebarEntries
-        .filter(SidebarEntries.isGroup).map(e=>({id:e.id,name:SidebarEntries.name(e,toolLibrary.editor.tools)})))
+    readonly property var targets:[{id:"",name:qsTr("Sidebar")}].concat(SidebarEntries.groups(toolLibrary.services.sidebarEntries)
+        .map(g=>({id:g.group.id,name:SidebarEntries.name(g.group,toolLibrary.editor.tools)})))
     readonly property var catalogGroup:toolLibrary.editor.tools.find(t=>t.gesture&&t.group?.label===toolLibrary.services.toolGroup)?.group||null
     objectName: "toolLibraryPopup"
     property string query:""
     readonly property var results:toolLibrary.services.shownTools(query)
     desiredWidth:420
+    onOpenedChanged:if(!opened)toolLibrary.services.arrangeGroup("")
     contentItem:ColumnLayout {
         RowLayout {
             Layout.fillWidth:true
@@ -37,7 +38,7 @@ CanvasDockPanel {
                 currentIndex:Math.max(0,toolLibrary.targets.findIndex(t=>t.id===toolLibrary.target))
                 onActivated:index=>{
                     const id=model[index].id
-                    toolLibrary.target=id==="+"?toolLibrary.services.addSidebarGroup():id
+                    toolLibrary.services.arrangeGroup(id==="+"?toolLibrary.services.addSidebarGroup():id)
                 }
             }
             Button {
@@ -45,6 +46,11 @@ CanvasDockPanel {
                 text:qsTr("Arrange");implicitHeight:toolLibrary.services.touchTarget
                 onClicked:{toolLibrary.close();toolLibrary.arrangePanel.open()}
             }
+        }
+        Label {
+            Layout.fillWidth:true;wrapMode:Text.WordWrap;font.pixelSize:12
+            color:toolLibrary.services.uiOnSurfaceVariant
+            text:qsTr("Drag tools in the sidebar to move them. Drop one on another to make a group, hold a group to look inside.")
         }
         TextField {
             objectName:"sidebarGroupName"
@@ -149,7 +155,7 @@ CanvasDockPanel {
         Button {
             objectName:"pinCatalogGroup"
             visible:!toolLibrary.target&&!!toolLibrary.catalogGroup&&!toolLibrary.query.trim()
-            readonly property bool pinned:toolLibrary.services.sidebarEntries.some(e=>e.id===toolLibrary.catalogGroup?.id)
+            readonly property bool pinned:!!SidebarEntries.find(toolLibrary.services.sidebarEntries,toolLibrary.catalogGroup?.id)
             Layout.fillWidth:true;implicitHeight:toolLibrary.services.touchTarget
             text:(pinned?qsTr("Unpin the whole group %1"):qsTr("Pin the whole group %1")).arg(toolLibrary.services.toolGroup)
             onClicked:toolLibrary.services.toggleGroupPin(toolLibrary.catalogGroup.id)

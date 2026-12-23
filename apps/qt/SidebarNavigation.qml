@@ -41,9 +41,13 @@ QtObject {
         const layout = layouts.find(entry => entry.mode === mode)
         if (layout) resizeTo(layout.minimum)
     }
-    function selectFamily(key, close, railWidth) {
-        branch = close ? "" : key
-        resizeTo(close ? 0 : railWidth)
+    function fold() {
+        branch = ""
+        resizeTo(0)
+    }
+    function selectFamily(key, railWidth) {
+        branch = key
+        resizeTo(railWidth)
     }
     function selectRoot(key, hasMenu) {
         branch = key

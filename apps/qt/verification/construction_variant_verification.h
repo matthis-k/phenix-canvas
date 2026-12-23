@@ -161,7 +161,7 @@ static bool constructionVariantsTest(QQuickWindow *window, CanvasItem *canvas,
     canvas->activate(line);settle();
     auto *guides=qobject_cast<QQuickItem*>(find("dockTool-phenix.geometry.construct.line"));
     if(!check(guides!=nullptr,"Guides is reachable in the normal dock"))return false;
-    click(guides->mapToScene({guides->width()/2,guides->height()/2}));
+    QMetaObject::invokeMethod(guides,"pressAndHold",Qt::DirectConnection);settle();
     if(!check(visible("toolFamilyRail")&&evaluate(window,"familyMembers.length").toInt()==9,
               "nine grouped entries in Guides")||!capture("01-grouped-sidebar"))return false;
     click(guides->mapToScene({guides->width()/2,guides->height()/2}));
@@ -260,12 +260,12 @@ static bool constructionVariantsTest(QQuickWindow *window, CanvasItem *canvas,
     // The offscreen wheel may retain a mouse grab briefly after it
     // closes. Enter the already tested dock branch via its button signal.
     if(!visible("toolFamilyRail")){
-        QMetaObject::invokeMethod(guides,"clicked",Qt::DirectConnection);
+        QMetaObject::invokeMethod(guides,"pressAndHold",Qt::DirectConnection);
         settle();
     }
     auto *lineFamily=qobject_cast<QQuickItem*>(find("familyTool-phenix.geometry.construct.line"));
     if(!check(lineFamily&&lineFamily->isVisible(),"Line family tile opens compact settings"))return false;
-    QMetaObject::invokeMethod(lineFamily,"clicked",Qt::DirectConnection);
+    QMetaObject::invokeMethod(lineFamily,"pressAndHold",Qt::DirectConnection);
     settle();
     auto *directAngle=qobject_cast<QQuickItem*>(find("direct-curve_angle"));
     auto *angleButton=qobject_cast<QQuickItem*>(find("quick-curve_angle"));

@@ -300,7 +300,7 @@ mouse and pen dynamics. No unchanged preview packet is sent twice.
 | `hybrid_scene.cpp`, `canvas_painting.cpp` | The page with and without a GPU |
 | `prepared_scene.h`, `coverage_fills.h`, `ribbon_raster.h` | Content as Qt can paint it |
 | `Main.qml` | The window, its state and what connects the panels |
-| `SidebarPresenter.qml`, `SidebarEntries.js` | The tool rail, and what is pinned to it |
+| `SidebarPresenter.qml`, `PinnedToolRail.qml`, `DockItemButton.qml`, `SidebarEntries.js` | The tool rail, and what is pinned to it |
 | `NotebookPanel.qml`, `PageBubble.qml` | Pages, and the settings of one page |
 | `*Panel.qml` | One panel of the sidebar each |
 | `verification/` | Checks that drive the finished app, one file per area |
@@ -313,13 +313,20 @@ On first use the hand in the drawing tip enables finger drawing. The
 sidebar hand shows **Pan** or **Draw** while a brush is selected.
 **Settings → Tips** reopens the gesture guide and the same switch.
 
-The sidebar shows single tools and groups. Tapping a single tool selects it and
-opens its Quick settings; tapping it again folds them. Tapping a group shows its
-tools. In **Tools**, **Pin to** chooses where pins go: the sidebar itself, one of
-its groups, or a new group with a name of its own and any tools. **Arrange**
-orders the sidebar; dragging a tool in or out of a group works there too.
-Hold a tool in a group for
-Quick settings. Tap the arrow on the sidebar edge to open the next
+The sidebar shows single tools and groups. A tap selects the tool, or the one
+last used in a group, and leaves a folded sidebar folded. Holding also opens what
+is behind it: the settings of a tool, or the content of a group. The same goes
+for the items of an open group, which can be groups again; the arrow above them
+leads back. While the sidebar is open it follows the tapped item, and a tap on
+the item in use folds it.
+
+In **Tools**, **Pin to** chooses where pins go: the sidebar itself, one of its
+groups, or a new group with a name of its own and any tools. While **Tools** is
+open, drag the items of the sidebar itself: between two others to move one, or
+onto the middle of another to make a group or add to it. Hold a group to arrange
+what is in it, and drop something on the arrow to take it out. When the items do
+not all fit, a drag scrolls and holding an item lifts it. **Arrange** shows
+the whole sidebar as one list. Tap the arrow on the sidebar edge to open the next
 available layout. At full width, tap again to return to Quick. Drag the sidebar's
 canvas-side divider to reveal or fold columns without changing tools.
 The icon columns stay narrow; when settings have enough room, the same

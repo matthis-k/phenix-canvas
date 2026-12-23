@@ -214,7 +214,7 @@ qt_add_qml_module(phenix-canvas
         "${REPO}/plugins/diagram/qt/mermaid_clipboard.h"
     QML_FILES Main.qml SectionCard.qml NotebookCloseGuard.qml NotebookExplorer.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js SidebarEntries.js CanvasReorderList.qml CanvasReorderGrip.qml SidebarEditorPanel.qml
         WheelPresenter.qml ToolPopupPresenterHost.qml CanvasToolIcon.qml CanvasChoiceIcon.qml CanvasStrokePreview.qml
-        SidebarNavigation.qml CanvasSidebarGrip.qml SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasDrawingTips.qml CanvasSemanticTrack.qml
+        SidebarNavigation.qml CanvasSidebarGrip.qml SidebarPresenter.qml PinnedToolRail.qml DockItemButton.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasDrawingTips.qml CanvasSemanticTrack.qml
         CanvasPenScroll.qml CanvasScrollView.qml CanvasListView.qml CanvasFlickable.qml CanvasStylusSlider.qml GuideAngleDial.qml
         CanvasSettingRow.qml CanvasRange.qml CanvasOptionCard.qml CanvasParameterHelp.qml CanvasPaletteSelector.qml
         CanvasDockPanel.qml CanvasUtilityRow.qml CanvasUtilitySection.qml CanvasViewStat.qml CanvasDialRing.qml
@@ -276,6 +276,7 @@ if(NOT ANDROID AND CANVAS_BUILD_VERIFICATION)
         add_test(NAME canvas-qt-setting-field COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_setting_field.qml")
         add_test(NAME canvas-qt-notebook-explorer COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_notebook_explorer.qml")
         add_test(NAME canvas-qt-tool-labels COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_tool_labels.qml")
+        add_test(NAME canvas-qt-sidebar-entries COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_sidebar_entries.qml")
         add_test(NAME canvas-qt-sidebar-grip COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_sidebar_grip.qml")
         add_test(NAME canvas-qt-multimedia-frame COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_multimedia_frame.qml")
         add_test(NAME canvas-qt-pdf-frame-ui COMMAND "${CANVAS_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_pdf_frame.qml")

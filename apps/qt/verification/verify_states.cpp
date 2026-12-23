@@ -91,7 +91,8 @@ int ShellTest::states() {
     };
     if(!pointerSwipe("dockTool-phenix.ink.pen",{QPointF(18,0),QPointF(42,0),QPointF(72,0)})||
        visible("toolFamilyRail")||visible("compactSettingsPanel")||
-       !pointerClick("dockTool-phenix.ink.pen")||!visible("toolFamilyRail")||
+       !pointerClick("dockTool-phenix.ink.pen")||visible("toolFamilyRail")||
+       !pointerHold("dockTool-phenix.ink.pen")||!visible("toolFamilyRail")||
        visible("compactSettingsPanel")||canvas->tool()!="phenix.ink.pen"||
        !capture("qt-dock-tap-family")){
         std::fprintf(stderr,"Tap navigation or swipe separation failed\n");return 8;
@@ -164,20 +165,19 @@ int ShellTest::states() {
        graphiteLabel->mapToItem(graphiteTile,QPointF(0,graphiteLabel->height())).y()>graphiteTile->height()){
         std::fprintf(stderr,"Stacked variant tile label geometry invalid\n");return 8;
     }
-    if(!pointerClick("familyTool-phenix.ink.pencil")||canvas->tool()!="phenix.ink.pencil"||
+    if(!pointerHold("familyTool-phenix.ink.pencil")||canvas->tool()!="phenix.ink.pencil"||
        !visible("toolFamilyRail")||!visible("compactSettingsPanel")||!capture("qt-dock-graphite-quick")||
        !pointerClick("familyTool-phenix.ink.highlighter")||canvas->tool()!="phenix.ink.highlighter"||
        !visible("toolFamilyRail")||!visible("compactSettingsPanel")||!capture("qt-dock-highlighter-quick"))return 8;
-    // The construction family remains discoverable without selecting a guide.
     if(visible("interactionProfileButton")||!visible("dockTool-phenix.geometry.construct.line")||
-       !pointerClick("dockTool-phenix.geometry.construct.line")||canvas->tool()!="phenix.ink.highlighter"||
+       !pointerClick("dockTool-phenix.geometry.construct.line")||canvas->tool()!="phenix.geometry.construct.line"||
        !visible("familyTool-phenix.geometry.construct.point")||visible("compactSettingsPanel")||
        !pointerClick("familyTool-phenix.geometry.construct.point")||
        canvas->tool()!="phenix.geometry.construct.point"||!capture("qt-dock-construction-family")||
        !pointerClick("dockTool-phenix.ink.pen")||canvas->tool()!="phenix.ink.highlighter"||
-       !pointerClick("familyTool-phenix.ink.pen")||
+       !pointerHold("familyTool-phenix.ink.pen")||
        canvas->tool()!="phenix.ink.pen"||!visible("compactSettingsPanel"))return 8;
-    if(!pointerHold("familyTool-phenix.ink.pen")||visible("compactSettingsPanel")||
+    if(!pointerClick("familyTool-phenix.ink.pen")||visible("compactSettingsPanel")||
        !visible("toolFamilyRail")||!pointerHold("familyTool-phenix.ink.pen")||
        !visible("compactSettingsPanel")||!capture("qt-dock-pointer-hold"))return 8;
     // A width gesture must never commit a canvas stroke.
@@ -214,7 +214,7 @@ int ShellTest::states() {
     }
     if(!closeDock()||visible("toolFamilyRail")||visible("compactSettingsPanel")||
        canvas->tool()!="phenix.ink.pen"||!capture("qt-dock-branch-closed")||
-       !pointerClick("dockTool-phenix.ink.pen")||!pointerClick("familyTool-phenix.ink.pen")||
+       !pointerHold("dockTool-phenix.ink.pen")||!pointerHold("familyTool-phenix.ink.pen")||
        !visible("toolFamilyRail")||!visible("compactSettingsPanel"))return 8;
     auto checkTouchTarget=[&](const char *name){
         auto *item=findUi(name);
@@ -815,7 +815,7 @@ int ShellTest::states() {
     if(!canvas->setParameter("phenix.ink.pen","width",beforeRadialWidth))return 8;
     settle();
     if(visible("compactSettingsPanel")||visible("toolFamilyRail")||visible("toolSettingsPanel")||
-       !pointerHold("dockTool-phenix.ink.pen")||!visible("compactSettingsPanel")||
+       !pointerHold("dockTool-phenix.ink.pen")||!pointerHold("familyTool-phenix.ink.pen")||!visible("compactSettingsPanel")||
        !visible("toolFamilyRail")||visible("toolSettingsPanel")||canvas->tool()!="phenix.ink.pen"){
         std::fprintf(stderr,"Could not restore compact pen dock after radial test\n");return 8;
     }

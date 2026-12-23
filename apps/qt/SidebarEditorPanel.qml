@@ -41,7 +41,7 @@ CanvasDockPanel {
                 required property var modelData
                 required property int index
                 readonly property var tool:modelData.tool?sidebarEditor.descriptor(modelData.tool):null
-                readonly property var group:modelData.header?sidebarEditor.services.sidebarEntries.find(e=>e.id===modelData.header):null
+                readonly property var group:modelData.header?SidebarEntries.find(sidebarEditor.services.sidebarEntries,modelData.header):null
                 readonly property string caption:tool?ToolLabels.name(tool):modelData.tool||(group?SidebarEntries.name(group,sidebarEditor.editor.tools):"")
                 readonly property bool lifted:entryList.reordering&&entryList.dragSource===index
                 objectName:"sidebarEntry-"+modelData.id
@@ -50,12 +50,13 @@ CanvasDockPanel {
                 z:lifted?10:0
                 // Only a group opens something.
                 hoverEnabled:!!modelData.header||!!modelData.end
-                leftPadding:modelData.group||modelData.end?20:0
+                readonly property real indent:20*modelData.depth
+                leftPadding:indent
                 rightPadding:0;topPadding:0;bottomPadding:0
                 onClicked:if(modelData.header||modelData.end)sidebarEditor.services.openLibrary(modelData.header||modelData.end)
                 transform:Translate{y:entryList.previewShift(entryRow.index,entryRow.y)}
                 background:Rectangle {
-                    x:entryRow.modelData.group||entryRow.modelData.end?16:0
+                    x:Math.max(0,entryRow.indent-4)
                     width:parent.width-x;radius:8
                     color:entryRow.lifted?sidebarEditor.services.uiSelected:
                         entryRow.modelData.header||entryRow.down?sidebarEditor.services.uiContainer:"transparent"

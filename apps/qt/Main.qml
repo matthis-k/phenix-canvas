@@ -150,19 +150,33 @@ ApplicationWindow {
             sectors:extra.map(parameter=>({parameter})).concat((radial.sectors||[]).filter(e=>!polygon||e.parameter.key!==nativePolygonSidesKey))
         })})
     }
-    // An item of the rail is its first tool, plus which entry it stands for.
-    function dockItem(entry) {
-        const group=SidebarEntries.isGroup(entry)
-        const members=SidebarEntries.toolIds(entry,sidebarTools).map(id=>sidebarTools.find(t=>t.id===id)).filter(t=>t)
-        if(!members.length)return null
-        const first=group&&!entry.tools&&members.find(t=>t.default_pin)||members[0]
-        return Object.assign({},first,{directShortcut:!group,dock:{
-            key:group?"group:"+entry.id:"tool:"+entry,
-            label:group?SidebarEntries.name(entry,canvas.tools):ToolLabels.name(first),
-            catalog:group&&!entry.tools?entry.id:"",
-            members:members.map(t=>t.id)
+    // An item of a rail is its first tool, plus the entry it stands for: a tool,
+    // or a group with items of its own.
+    function dockItem(entry,inside) {
+        if(!SidebarEntries.isGroup(entry)){
+            const tool=sidebarTools.find(t=>t.id===entry)
+            return tool?Object.assign({},tool,{directShortcut:true,dock:{key:"tool:"+entry,label:ToolLabels.name(tool),
+                group:"",inside:inside||"",catalog:"",opens:false,members:[entry],items:[]}}):null
+        }
+        const items=SidebarEntries.content(entry,sidebarTools).map(e=>dockItem(e,entry.id)).filter(item=>item)
+        if(!items.length)return null
+        const catalog=entry.tools?"":entry.id
+        // Presets of a catalog tool share its place, the last one used is shown.
+        if(catalog)for(const item of items)item.directShortcut=false
+        // A catalog group keeps its usual tool, also with something added.
+        const first=!entry.id.startsWith("custom-")&&items.find(t=>t.default_pin)||items[0]
+        return Object.assign({},first,{directShortcut:false,dock:{
+            key:"group:"+entry.id,label:SidebarEntries.name(entry,canvas.tools),
+            group:entry.id,inside:inside||"",catalog,
+            opens:items.length>1||!!items[0].dock.group,
+            members:items.reduce((all,item)=>all.concat(item.dock.members),[]),items
         }})
     }
+    function dockGroups(items) {
+        return items.filter(item=>item.dock.group).reduce((all,item)=>all.concat(item,dockGroups(item.dock.items)),[])
+    }
+    // Everything a branch can be: the items of the sidebar, and groups in them.
+    readonly property var dockItems:dockModel.concat(dockGroups(dockModel).filter(item=>item.dock.inside))
     function dockItemHolds(item,t,exactly) {
         if(item.dock.members.includes(t.id))return true
         if(exactly)return false
@@ -172,25 +186,36 @@ ApplicationWindow {
     // A tool can be in several places. Stay where it was picked.
     function dockItemOf(t) {
         if(!t?.id)return null
-        if(t.dock)return t
-        const items=dockModel.filter(item=>dockItemHolds(item,t,true))
-        const near=items.length?items:dockModel.filter(item=>dockItemHolds(item,t,false))
+        const items=dockItems.filter(item=>dockItemHolds(item,t,true))
+        const near=items.length?items:dockItems.filter(item=>dockItemHolds(item,t,false))
         return near.find(item=>item.dock.key===openDockBranch)||near[0]||null
     }
-    function dockMembers(t) {
-        const item=dockItemOf(t)
-        return item?item.dock.members.map(id=>canvas.tools.find(x=>x.id===id)).filter(x=>x):[]
-    }
     function dockKey(t) { return dockItemOf(t)?.dock.key||"" }
+    // The item of the sidebar that a group in it belongs to.
+    function dockRoot(item) {
+        while(item?.dock.inside){
+            const outer=dockItems.find(x=>x.dock.group===item.dock.inside)
+            if(!outer)break
+            item=outer
+        }
+        return item
+    }
+    // The active tool is in this item, and was not picked at another place.
+    function dockActive(item) {
+        const active=dockItemOf(activeToolDescriptor)
+        if(!active||!dockItemHolds(item,activeToolDescriptor,false))return false
+        return item.dock.group||!item.dock.inside?dockRoot(active).dock.key===dockRoot(item).dock.key:true
+    }
     function branchState(key) { return sidebarNavigation.branchState(key) }
     readonly property string currentBranch:openDockBranch||dockKey(activeToolDescriptor)
-    readonly property var currentDockItem:dockModel.find(item=>item.dock.key===currentBranch)||null
-    readonly property var allFamilyMembers:currentDockItem?dockMembers(currentDockItem):[]
+    readonly property var currentDockItem:dockItems.find(item=>item.dock.key===currentBranch)||null
+    readonly property var allFamilyMembers:currentDockItem?currentDockItem.dock.items:[]
     // A group put together by hand shows exactly what is in it.
     readonly property var familyGeometryModes:currentDockItem?.dock.catalog?ToolLabels.geometryModes(allFamilyMembers):[]
     readonly property var familyMembers:familyGeometryModes.length>1
         ? allFamilyMembers.filter(t=>ToolLabels.geometry(t)===geometryMode) : allFamilyMembers
-    readonly property bool familyAvailable:allFamilyMembers.length>1&&sidebarHost.hasToolLayouts
+    // Inside another group there is always the way back to show.
+    readonly property bool familyAvailable:!!currentDockItem&&(currentDockItem.dock.opens||!!currentDockItem.dock.inside)&&sidebarHost.hasToolLayouts
     readonly property real familyInset:familyAvailable?familyRailWidth:0
     readonly property bool inspectorAvailable:sidebarHost.hasToolLayouts&&supportsSidebar(activeToolDescriptor)&&!!activeToolDescriptor.menu&&
         dockKey(activeToolDescriptor)===currentBranch
@@ -257,20 +282,17 @@ ApplicationWindow {
         }
     }
     function rememberDockTool(t) {
-        const key=dockKey(t)
-        if(key&&branchState(key).tool!==t.id)sidebarNavigation.remember(key,{tool:t.id})
+        const root=dockRoot(dockItemOf(t))
+        if(!root)return
+        for(const item of [root].concat(dockGroups(root.dock.items)))
+            if(dockItemHolds(item,t,false)&&branchState(item.dock.key).tool!==t.id)sidebarNavigation.remember(item.dock.key,{tool:t.id})
     }
-    function recalledDockMember(t,state) {
-        const item=dockItemOf(t)
-        const member=item&&!item.directShortcut&&canvas.tools.find(x=>x.id===state.tool)
-        return member&&member.gesture&&!member.file_input?.length&&supportsSidebar(member)&&
-            dockItemHolds(item,member,false)?member:null
-    }
-    function rememberedMember(t,state) {
-        if(t.directShortcut)return t
-        const active=activeToolDescriptor
-        return active.id&&dockKey(active)===dockKey(t) ? active
-            : recalledDockMember(t,state)||t
+    // The tool an item stands for: the active one, the one used last, or its first.
+    function rememberedMember(item) {
+        if(!item.dock.group)return preferredVariant(item)
+        if(dockActive(item))return activeToolDescriptor
+        const last=canvas.tools.find(x=>x.id===branchState(item.dock.key).tool)
+        return last&&last.gesture&&!last.file_input?.length&&supportsSidebar(last)&&dockItemHolds(item,last,false)?last:item
     }
     function closeSidebarUtility() { if(sidebarUtility)sidebarUtility.close() }
     // Show a panel in place of the tool settings; false while there is no room.
@@ -288,37 +310,44 @@ ApplicationWindow {
         resizeSidebar(toolSidebarSpan)
     }
     function focusCanvas() { if(canvas.enabled)canvas.forceActiveFocus() }
-    function selectDockRoot(t) {
+    // Tap: use the tool, and only that while the sidebar is folded. Hold: also
+    // open what is behind it, the content of a group or the settings of a tool.
+    // The same goes for the sidebar and for every group in it. With something
+    // open, a tap shows it for the new item, and on the item in use folds it.
+    function pickDockItem(item,hold) {
+        const tool=rememberedMember(item),nested=!!item.dock.inside
+        const again=dockActive(item)&&!sidebarUtility
         closeSidebarUtility()
-        if(!t.gesture || (t.file_input && t.file_input.length)){openTool(t);return}
-        const key=dockKey(t)
-        if(dockMembers(t).length>1){
-            const member=dockKey(activeToolDescriptor)!==key ? recalledDockMember(t,branchState(key)) : null
-            const close=!member&&openDockBranch===key&&familyVisible
-            if(member)activateDockMember(member)
-            sidebarNavigation.selectFamily(key,close,familyRailWidth)
-        }else{
-            // One tool needs no picker: its settings open, and fold on the next tap.
-            const fold=settingsVisible&&currentBranch===key&&dockKey(activeToolDescriptor)===key
-            activateDockMember(t)
-            sidebarNavigation.selectRoot(key,!!t.menu&&!fold)
+        const open=familyVisible||settingsVisible
+        const keepFull=fullSettings,withSettings=settingsVisible
+        if(!tool.gesture||tool.file_input?.length){
+            if(!hold||!item.dock.opens){openTool(tool);return}
+        }else activateDockMember(tool)
+        const hasMenu=!!tool.menu
+        if(item.dock.opens&&(hold||!nested)){
+            if(hold||open&&!again)sidebarNavigation.selectFamily(item.dock.key,familyRailWidth)
+            else sidebarNavigation.fold()
+        }else if(!nested){
+            if(hold||open&&!again)sidebarNavigation.selectRoot(item.dock.key,hasMenu)
+            else sidebarNavigation.fold()
+        }else if(hold||withSettings){
+            if(!hold&&again)sidebarNavigation.toggleSettings(currentBranch,true,familyInset)
+            else sidebarNavigation.selectMember(currentBranch,hasMenu,keepFull)
         }
         syncToolSettings()
         canvas.forceActiveFocus()
     }
-    function selectDockLeaf(t) {
-        if(!t.gesture || (t.file_input && t.file_input.length)){openTool(t);return}
-        const keepFull=fullSettings
-        const key=dockKey(t)
-        activateDockMember(t)
-        sidebarNavigation.selectMember(key,!!t.menu,keepFull)
+    // From a group in a group back to the outer one.
+    function leaveDockGroup() {
+        const outer=dockItems.find(item=>item.dock.group===currentDockItem?.dock.inside)
+        if(outer)sidebarNavigation.selectFamily(outer.dock.key,familyRailWidth)
         syncToolSettings()
-        canvas.forceActiveFocus()
     }
     function toggleDockSettings(t, fromRoot, toggle) {
         if(!t.gesture || (t.file_input && t.file_input.length))return
         const key=dockKey(t)
-        const member=fromRoot?rememberedMember(t,branchState(key)):t
+        const item=fromRoot&&dockItemOf(t)
+        const member=item?rememberedMember(item):t
         if(!member.menu)return
         const fold=toggle&&settingsVisible&&canvas.tool===member.id
         closeSidebarUtility()
@@ -567,6 +596,16 @@ ApplicationWindow {
         arrangeSidebar(sidebarEntries.concat({id,name:qsTr("My tools"),tools:[]}))
         return id
     }
+    // The group whose content the sidebar shows while it is arranged.
+    property string arrangedGroup:""
+    readonly property var arrangedItem:dockItems.find(item=>item.dock.group&&item.dock.group===arrangedGroup)||null
+    function arrangeGroup(group) { arrangedGroup=group;toolLibrary.target=group }
+    function dropDockItem(source,target,where) {
+        const created="custom-"+Date.now()
+        arrangeSidebar(SidebarEntries.dropped(sidebarEntries,arrangedItem?.dock.group||"",source,target,where,sidebarTools,created))
+        // Offer the new group's name right where it was made.
+        if(SidebarEntries.find(sidebarEntries,created))toolLibrary.target=created
+    }
     // Replacing a Repeater's array destroys its delegates, including a
     // pending double-click recognizer. Keep the root model stable on
     // ordinary tool activation within pinned families.
@@ -577,7 +616,7 @@ ApplicationWindow {
         if(JSON.stringify(next)!==JSON.stringify(dockModel))dockModel=next
     }
     function computeDockTools() {
-        const items=sidebarEntries.map(dockItem).filter(item=>item)
+        const items=sidebarEntries.map(entry=>dockItem(entry)).filter(item=>item)
         const active=sidebarTools.find(t=>t.id===canvas.tool)
         // A tool picked elsewhere stays in reach while it is in use.
         if(active&&!items.some(item=>dockItemHolds(item,active,false)))items.push(dockItem(active.id))
@@ -1071,7 +1110,7 @@ ApplicationWindow {
     function openLibrary(group) {
         let active=canvas.tools.find(t=>t.id===canvas.tool)
         toolGroup=!group && active && active.group ? active.group.label : "All"
-        toolLibrary.target=group||""
+        arrangeGroup(group||"")
         toolLibrary.query=""
         toolLibrary.open()
     }
@@ -1548,18 +1587,16 @@ ApplicationWindow {
         function previewResize(width){sidebarNavigation.preview(width)}
         function cancelResize(){root.sidebarResizing=false}
         function dockTools(){return root.dockTools()}
-        function dockMembers(tool){return root.dockMembers(tool)}
+        function dropDockItem(source,target,where){root.dropDockItem(source,target,where)}
+        readonly property var arrangedItem:root.arrangedItem
+        function arrangeGroup(group){root.arrangeGroup(group)}
+        readonly property var currentDockItem:root.currentDockItem
+        function pickDockItem(item,hold){root.pickDockItem(item,hold)}
+        function leaveDockGroup(){root.leaveDockGroup()}
+        function dockActive(item){return root.dockActive(item)}
         function familyLabel(tool){return root.familyLabel(tool)}
-        function preferredVariant(tool){return root.preferredVariant(tool)}
-        function activeFamilyMember(tool) {
-            return tool.id===canvas.tool||!!tool.variant &&
-                tool.variant.family===root.activeToolDescriptor.variant?.family
-        }
-        function activateFamily(tool){root.selectDockLeaf(root.preferredVariant(tool))}
         function branchState(key){return root.branchState(key)}
-        function dockKey(tool){return root.dockKey(tool)}
-        function rememberedMember(tool,branch){return root.rememberedMember(tool,branch)}
-        function recalledDockMember(tool,branch){return root.recalledDockMember(tool,branch)}
+        function rememberedMember(item){return root.rememberedMember(item)}
         function applyParameter(id,key,value){return root.applyParameter(id,key,value)}
         function textSizeParameter(id,key){return id==="phenix.text.edit" && key==="size"}
     function queueParameter(id,key,value){return root.queueParameter(id,key,value)}
@@ -1577,9 +1614,6 @@ ApplicationWindow {
         function sliderStops(p){return root.sliderStops(p)}
         function toolColor(id,revision){return root.toolColor(id,revision)}
         function preferredSettingsWidth(menu){return root.preferredSettingsWidth(menu)}
-        function selectDockRoot(tool){return root.selectDockRoot(tool)}
-        function selectDockLeaf(tool){return root.selectDockLeaf(tool)}
-        function toggleDockSettings(tool,fromRoot,toggle){return root.toggleDockSettings(tool,fromRoot,toggle)}
         function resizeSidebar(width){return root.resizeSidebar(width)}
         function finishSidebarResize(width,dragged){return root.finishSidebarResize(width,dragged)}
         function dockInward(dx){return root.dockInward(dx)}
