@@ -19,7 +19,7 @@ CanvasScrollView {
     readonly property bool arranging:adaptive.toolLibraryOpen
     // Shapes to draw with and to construct with share a group.
     readonly property var modes:arranging?[]:area.modes||[]
-    readonly property var items:modes.length>1?area.items.filter(t=>t.group?.mode===adaptive.geometryMode):area.items
+    readonly property var items:modes.length>1?area.items.filter(t=>!t.group?.mode||t.group.mode===adaptive.geometryMode):area.items
     // Kept apart from `items`, whose identity changes with every other choice.
     readonly property string shown:area.group
     readonly property bool fits:contentHeight<=height

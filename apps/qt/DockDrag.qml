@@ -4,14 +4,16 @@ import QtQuick
 QtObject {
     id:drag
     required property var services
-    required property list<PinnedToolRail> rails
-    property PinnedToolRail from:null
+    // The areas, each a PinnedToolRail. Naming that type here would be a cycle,
+    // which Qt before 6.11 does not load.
+    required property var rails
+    property var from:null
     property int index:-1
     // Where the pointer is in the scene.
     property point at:Qt.point(0,0)
     readonly property var item:from?.items[index]||null
     // Beside the sidebar the nearest area still counts.
-    readonly property PinnedToolRail over:{
+    readonly property var over:{
         if(!item)return null
         const away=rail=>Math.abs(rail.mapToItem(null,rail.width/2,0).x-at.x)
         return rails.filter(rail=>rail.visible).sort((a,b)=>away(a)-away(b))[0]
