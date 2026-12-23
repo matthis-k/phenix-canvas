@@ -22,7 +22,7 @@ int ShellTest::framesIndex() {
             window,t+=30,p,QPointF(window->mapToGlobal(p.toPoint())),Qt::NoButton,Qt::LeftButton,QEvent::MouseButtonRelease,Qt::NoModifier);
         settle();return true;
     };
-    auto enter=[&]{return click("notebooksActionsButton")&&click("openFramesIndex")&&visible("framesIndexPanel");};
+    auto enter=[&]{return click("notebooksActionsButton")&&click("moreNotebookActionsButton")&&click("openFramesIndex")&&visible("framesIndexPanel");};
     auto rows=[&]{return canvas->indexPlacements({board,diagram});};
     auto shot=[&](const char *name){return artifacts.isEmpty()||capture(name);};
     settle();
@@ -305,7 +305,7 @@ int ShellTest::liveViewports() {
     if(!check(canvas->frameRows("phenix.ink.stroke").size()==6,"source artwork authored with real pointer input"))return 8;
 #include "notebook_regression_test.inc"
     if(!canvas->saveViewportDestination("Roof study",QRectF(477,152,360,260)))return 8;
-    if(!click("notebooksActionsButton")||!click("openFramesIndex"))return 8;
+    if(!click("notebooksActionsButton")||!click("moreNotebookActionsButton")||!click("openFramesIndex"))return 8;
     auto *picker=findUi("frameTypePicker");
     if(!picker||!picker->setProperty("currentIndex",1)||!click("addIndexedFrame"))return 8;
     auto *source=findUi("viewportSourcePicker");
@@ -535,7 +535,7 @@ int ShellTest::liveViewports() {
         std::fprintf(stderr,"Live viewports: atlas request and worker elapsed %lld ms\n",
             static_cast<long long>(atlasTimer.elapsed()));
         for(int i=0;i<30;++i){QCoreApplication::processEvents();QThread::msleep(10);}
-        if(!click("notebooksActionsButton")||!click("openFramesIndex")||!shot("qt-viewport-index"))return 8;
+        if(!click("notebooksActionsButton")||!click("moreNotebookActionsButton")||!click("openFramesIndex")||!shot("qt-viewport-index"))return 8;
         if(!canvas->save())return 8;
     }
     return 0;

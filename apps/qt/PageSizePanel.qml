@@ -8,7 +8,6 @@ import "SettingsSpacing.js" as SettingGap
 CanvasDockPanel {
     id:pageSize
     required property var editor
-    required property var notebookMenu
     required property var pages
     objectName:"notebookPageSizeDialog"
     title:!adding?qsTr("Change page size"):
@@ -18,7 +17,7 @@ CanvasDockPanel {
     desiredWidth:390
     function begin(add) {
         returnToNotebook=pageSize.pages.opened
-        if(returnToNotebook)pageSize.notebookMenu.close()
+        if(returnToNotebook)pageSize.pages.close()
         adding=add
         const current=(pageSize.editor.notebookPages.pages||[]).find(p=>p.id===pageSize.editor.notebookPages.active)
         sheetSize.currentIndex=add?5:current&&current.width_mm>0?12:0
@@ -32,7 +31,7 @@ CanvasDockPanel {
         const reopen=returnToNotebook
         returnToNotebook=false
         if(reopen)Qt.callLater(()=>{
-            if(!pageSize.services.sidebarUtility)pageSize.notebookMenu.openSection("notebook")
+            if(!pageSize.services.sidebarUtility)pageSize.pages.toggle(false)
         })
     }
     contentItem:CanvasScrollView {

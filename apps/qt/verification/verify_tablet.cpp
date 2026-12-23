@@ -187,7 +187,7 @@ int ShellTest::tabletUx() {
     if(!canvas->renameNotebookPage("3","Diagram")||!canvas->save())return 8;
     if(!check(click("notebooksActionsButton")&&visible("currentNotebookName")&&shot("tablet-ux-notebook"),
               "notebook title and document actions are visible")||
-       !check(visible("notebookPagePicker")&&visible("addNotebookPageButton"),"page controls are in the first Notebook view"))return 8;
+       !check(visible("notebookPageList")&&visible("quickNotebookPage"),"page controls are in the first Notebook view"))return 8;
     const auto pageView=[&]{
         return canvas_detail::object(canvas_scene("phenix.ink.pen")).value("view").toObject();
     };
@@ -202,7 +202,7 @@ int ShellTest::tabletUx() {
         return qAbs(paper.left()-edge("guidanceLeft")-16.)<1.&&
                qAbs(paper.right()-edge("guidanceRight")+16.)<1.;
     };
-    if(!check(click("fitNotebookPage")&&widthMatches(projectedPaper(594.,420.))&&
+    if(!check(click("moreNotebookActionsButton")&&click("fitNotebookPage")&&widthMatches(projectedPaper(594.,420.))&&
               projectedPaper(594.,420.).bottom()<canvas->height(),
               "Fit page contains an A2 landscape page in the dock-adjusted canvas"))return 8;
     if(!canvas->selectNotebookPage("1"))return 8;
@@ -225,12 +225,12 @@ int ShellTest::tabletUx() {
               "Fit width leaves the top of a tall page visible at reading width")||
        !shot("tablet-ux-fit-width"))return 8;
     const auto a4ReadingView=pageView();
-    if(!click("nextNotebookPage")||
+    if(!canvas->stepNotebookPage(1)||
        !check(!visible("fitNotebookPage")&&!visible("fitNotebookWidth"),
               "Infinite pages offer neither finite-paper action")||
-       !click("previousNotebookPage")||
+       !canvas->stepNotebookPage(-1)||
        !check(pageView()==a4ReadingView,"Fitted viewport is restored when revisiting its page")||
-       !canvas->selectNotebookPage("3"))return 8;
+       !click("keepPagesOpen")||!click("backToPages")||!canvas->selectNotebookPage("3"))return 8;
     settle();
     for(int i=0;i<20;++i){
         auto *one=findUi("notebookThumbnail-1");
@@ -246,10 +246,10 @@ int ShellTest::tabletUx() {
     if(!check(first.startsWith("data:image/png")&&second.startsWith("data:image/png")&&first!=second,
               "stored pages have distinct thumbnail images")||
        !check(canvas->notebookPages().value("active").toString()=="3","thumbnails do not switch pages"))return 8;
-    if(!click("keepPagesOpen")||!click("notebookPage-2")||
-       !check(visible("notebookPagePicker")&&canvas->notebookPages().value("active").toString()=="2",
+    if(!click("notebookPage-2")||
+       !check(visible("notebookPageList")&&canvas->notebookPages().value("active").toString()=="2",
               "wide sidebar stays open while navigating")||!shot("tablet-ux-pages")||
-       !invoke("notebookPagePicker","close"))return 8;
+       !invoke("notebookSidebar","close"))return 8;
     if(!click("notebooksActionsButton")||!click("shareNotebookButton")||
        !check(visible("shareNotebookPanel")&&shot("tablet-ux-share"),"Share is in the Notebook panel"))return 8;
     if(!click("chooseExportRegion")||!visible("exportFrameArea"))return 8;
@@ -358,7 +358,7 @@ int ShellTest::tabletUx() {
        !click("createNotebookButton")||!check(canvas->notebookName()==title&&canvas->recentNotebooks().size()>0,
                                             "new notebook is independent and previous notebook is recent"))return 8;
     if(!click("notebooksActionsButton")||!click("openNotebookSidebarButton")||
-       !check(visible("notebookExplorer")&&!visible("notebookPagePicker")&&
+       !check(visible("notebookExplorer")&&!visible("notebookPageList")&&
               visible("explorerCurrentNotebook")&&shot("tablet-ux-notebook-explorer"),
               "the notebook explorer is separate from the current page order"))return 8;
     const auto previousBook=point("notebookSearchResult-Design notebook");
@@ -407,76 +407,94 @@ int ShellTest::tabletUx() {
     if(!canvas->selectNotebookPage("1")||!click("notebooksActionsButton")||!click("quickNotebookPage")||
         !check(ids()==QStringList{"1","4","2","3"}&&active()=="4"&&canvas->pagePaperStyle().value("pattern")==1,
                "one-tap matching page preserves ruled layout and inserts after current"))return 8;
-    if((!visible("notebookPagePicker")&&!click("notebooksActionsButton"))||
-        !click("previousNotebookPage")||!check(active()=="1"&&visible("notebookPagePicker"),"previous page keeps page navigation in place")||
-        !click("nextNotebookPage")||!check(active()=="4","next page follows the displayed order")||
-        !click("previousNotebookPage")||!click("duplicateNotebookPage")||
-        !check(ids()==QStringList{"1","5","4","2","3"}&&active()=="5"&&canvas->pageTitle("5")=="Lecture notes (copy)",
-               "duplicate selects an independent copy after the original"))return 8;
+    const auto pageMenu=[&](const QString &id,const char *entry){
+        return (visible("notebookPageList")||click("notebooksActionsButton"))&&
+            click(qPrintable("notebookPageMenu-"+id))&&visible("pageBubble")&&click(entry);
+    };
+    if(!check(pageMenu("1","pageMenuDuplicate")&&
+              ids()==QStringList{"1","5","4","2","3"}&&active()=="5"&&canvas->pageTitle("5")=="Lecture notes (copy)",
+              "duplicate selects an independent copy after the original"))return 8;
     if(!shot("tablet-ux-ordered-pages"))return 8;
     auto from=point("notebookPageGrip-5"),to=point("notebookPageGrip-2");
     if(from.x()<0||to.x()<0)return 8;
     drag(from,to);
     if(!check(ids()==QStringList{"1","4","2","5","3"}&&active()=="5",
               "dragging the grip changes order without losing the active page")||
-       !invoke("notebookPagePicker","close")||!canvas->openRecentNotebook(fixture)||
+       !invoke("notebookSidebar","close")||!canvas->openRecentNotebook(fixture)||
        !check(ids()==QStringList{"1","4","2","5","3"}&&active()=="5",
               "order, local labels and active page survive reopening"))return 8;
-    if(!click("notebooksActionsButton")||
-       !click("showBookmarkedPages")||
-       !check(visible("emptyPageBookmarks"),"empty bookmarks filter explains how to add one")||
-       !click("bookmarkCurrentPage")||
-       !check(!visible("emptyPageBookmarks")&&visible("notebookPage-5")&&
-              !visible("notebookPage-4"),"bookmark filter shows only the bookmarked page"))return 8;
-    if(!click("previousNotebookPage")||
-       !check(active()=="2"&&visible("notebookPage-5"),"previous page still follows notebook order while filtering"))return 8;
-    if(!shot("tablet-ux-bookmarked-pages")||
-       !click("notebookPage-5")||!check(active()=="5","tapping a bookmark jumps to its page"))return 8;
-    if(!invoke("notebookPagePicker","close")||!canvas->open(fixture)||
-       !click("notebooksActionsButton")||
-       !click("showBookmarkedPages")||
-       !check(visible("notebookPage-5"),"bookmark survives reopening the notebook")||
-       !click("bookmarkCurrentPage")||
-       !check(visible("emptyPageBookmarks"),"removing a bookmark updates the filtered list")||
-       !click("showBookmarkedPages")||
-       !check(visible("notebookPage-5"),"clearing the bookmark filter shows all pages again"))return 8;
-    // Add enough pages that the destination cannot be reached on the visible list.
+    const auto filter=[&](const char *entry){return click("filterNotebookPages")&&click(entry);};
+    if(!click("notebooksActionsButton")||!filter("showBookmarkedPages")||
+       !check(visible("emptyPageList"),"empty bookmarks filter explains how to add one")||
+       !filter("showBookmarkedPages")||!click("notebookPageMenu-5")||!click("pageMenuBookmark")||
+       !check(shot("tablet-ux-page-menu"),"page menu")||!invoke("pageBubble","close")||!filter("showBookmarkedPages")||
+       !check(!visible("emptyPageList")&&visible("notebookPage-5")&&!visible("notebookPage-4"),
+              "bookmark filter shows only the bookmarked page")||!shot("tablet-ux-bookmarked-pages")||
+       !filter("showBookmarkedPages"))return 8;
+    // Color, pattern and size open the page they are for and act at once.
+    if(!check(click("notebookPageMenu-2")&&click("pageMenuPattern")&&active()=="2"&&click("pagePattern-2")&&
+              canvas->pagePaperStyle().value("pattern").toInt()==2&&shot("tablet-ux-page-pattern")&&invoke("pageBubble","close"),
+              "a page's pattern changes from its menu")||
+       !check(click("notebookPageMenu-2")&&click("pageMenuColor")&&click("pageColor-2")&&
+              canvas->documentPaint().value("paper_rgb").toList()==QVariantList{244,236,216}&&
+              shot("tablet-ux-page-color")&&click("pageColorAutomatic")&&
+              canvas->documentPaint().value("paper_rgb").toList().isEmpty()&&invoke("pageBubble","close"),
+              "a page's color changes from its menu and can follow the theme again")||
+       !check(click("notebookPageMenu-2")&&click("pageMenuSize")&&click("pageSize-A5")&&click("pageLandscape")&&
+              canvas->notebookPages().value("pages").toList()[2].toMap().value("width_mm")==210.&&
+              canvas->notebookPages().value("pages").toList()[2].toMap().value("height_mm")==148.&&
+              shot("tablet-ux-page-size")&&click("pageSize-Infinite")&&invoke("pageBubble","close"),
+              "a page's size changes from its menu"))return 8;
+    // Narrow: the same settings for the open page only.
+    const auto pattern=[&]{return canvas->pagePaperStyle();};
+    if(!check(click("showPageQuickMenu")&&visible("pageQuickMenu")&&!visible("notebookPageList")&&shot("tablet-ux-page-quick")&&
+              click("quickPatternColor")&&click("pageColor-3")&&!pattern().value("ink").toList().isEmpty()&&
+              pattern().value("mark").toString()==QColor(pattern().value("ink").toList()[0].toInt(),
+                  pattern().value("ink").toList()[1].toInt(),pattern().value("ink").toList()[2].toInt()).name()&&
+              shot("tablet-ux-pattern-color")&&invoke("pageBubble","close"),
+              "the pattern has a color of its own"))return 8;
+    const auto spacing=pattern().value("x").toDouble();
+    const auto slider=point("quickPatternScale");
+    m(QEvent::MouseButtonPress,slider,Qt::LeftButton,Qt::LeftButton);
+    for(int i=1;i<=6;++i)m(QEvent::MouseMove,slider-QPointF(0,i*6),Qt::NoButton,Qt::LeftButton);
+    settle();
+    const auto during=pattern().value("x").toDouble();
+    m(QEvent::MouseButtonRelease,slider-QPointF(0,36),Qt::LeftButton,Qt::NoButton);
+    settle();
+    if(!check(during>spacing&&pattern().value("x").toDouble()>=during&&shot("tablet-ux-pattern-scale")&&
+              click("showNotebookPages")&&visible("notebookPageList"),
+              "the page follows the scale slider while it moves"))return 8;
+    // Several pages at once, with a way back.
+    const auto beforeCut=ids();
+    if(!check(click("notebookPageGrip-1")&&click("notebookPage-2")&&visible("pageSelectionBar")&&shot("tablet-ux-page-selection")&&
+              click("cutSelectedPages")&&ids()==QStringList{"4","5","3"}&&visible("removedPagesNotice")&&shot("tablet-ux-pages-cut")&&
+              click("restoreNotebookPages")&&ids().size()==5&&ids().first()!="1"&&
+              canvas->pageTitle(ids().first())=="Lecture notes"&&!visible("removedPagesNotice"),
+              "cut pages leave together and undo brings them back with their names"))return 8;
+    if(!check(canvas->pasteNotebookPages("3")&&ids().size()==7&&canvas->pageTitle(ids()[5])=="Lecture notes"&&
+              canvas->removeNotebookPages({ids()[5],ids()[6]})&&ids().size()==5&&canvas->error().isEmpty(),
+              "cut pages can also be pasted elsewhere"))return 8;
+    if(!check(canvas->setNotebookPagesHidden({"5"},true)&&canvas->selectNotebookPage("4")&&!visible("notebookPage-5")&&
+              canvas->stepNotebookPage(1)&&active()!="5"&&filter("showHiddenPages")&&visible("notebookPage-5")&&
+              shot("tablet-ux-hidden-page")&&filter("showHiddenPages")&&canvas->setNotebookPagesHidden({"5"},false),
+              "a hidden page is skipped until hidden pages are shown"))return 8;
+    // Enough pages that the destination cannot be reached on the visible list.
     for(int i=0;i<10;++i)if(!canvas->addNotebookPage({{"size","infinite"}}))return 8;
     const auto destination=ids().last();
-    if(!canvas->selectNotebookPage("5")||!click("bookmarkCurrentPage")||
-       !click("showBookmarkedPages")||!click("openPageJump"))return 8;
-    auto *jumpInput=findUi("pageNumberInput");
-    auto *jumpConfirm=findUi("confirmPageJump");
-    if(!jumpInput||!jumpConfirm||!jumpInput->property("activeFocus").toBool())return 8;
-    QKeyEvent pageDown(QEvent::KeyPress,Qt::Key_PageDown,Qt::NoModifier);
-    QCoreApplication::sendEvent(window,&pageDown);
-    if(!check(active()=="5"&&jumpInput->property("activeFocus").toBool(),
-              "page keys do not hijack a focused number field"))return 8;
-    typeSearch("0");
-    if(!check(!jumpConfirm->property("enabled").toBool()&&active()=="5",
-              "invalid page number cannot navigate"))return 8;
-    QKeyEvent backspace(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);
-    QCoreApplication::sendEvent(window,&backspace);
+    if(!canvas->selectNotebookPage("5")||!click("pageSearch"))return 8;
     typeSearch("15");
-    if(!check(jumpConfirm->property("enabled").toBool()&&shot("tablet-ux-page-jump"),
-              "page count opens a numeric jump with the correct range"))return 8;
+    if(!check(shot("tablet-ux-page-search")&&!visible("notebookPage-5"),"a number finds that page"))return 8;
     QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
     QCoreApplication::sendEvent(window,&enter);
     settle();
-    if(!check(active()==destination&&visible("notebookPage-5")&&
-              visible("returnFromPageJump")&&!visible("pageNumberInput"),
-              "Enter jumps to an offscreen page without losing the Bookmarks filter"))return 8;
-    if(!canvas->moveNotebookPage("5","1"))return 8;
+    if(!check(active()==destination,"Enter opens the page that was found"))return 8;
+    if(!canvas->selectNotebookPage(ids().first()))return 8;
     settle();
-    auto *jumpBack=findUi("returnFromPageJump");
-    if(!check(jumpBack&&jumpBack->property("text").toString()=="Back to page 1"&&
-              click("returnFromPageJump")&&active()=="5"&&!visible("returnFromPageJump"),
-              "one-tap return follows the original page after reorder"))return 8;
     const auto originalOrder=ids();
     const auto originalActive=active();
     const auto originalPaper=canvas->pagePaperStyle();
     const auto editablePath=dir.filePath("Portable review notes.canvas");
-    if(!invoke("notebookPagePicker","close")||!click("notebooksActionsButton")||!click("shareNotebookButton")||
+    if(!invoke("notebookSidebar","close")||!click("notebooksActionsButton")||!click("shareNotebookButton")||
        !check(click("saveNotebookCopyButton")&&visible("notebookCopyFileDialog"),
               "editable notebook copy is available from Share / Export")||
        !invoke("notebookCopyFileDialog","reject"))return 8;
@@ -502,7 +520,7 @@ int ShellTest::tabletUx() {
     window->resize(800,600);
     if(!window->setProperty("dockX",1.))return 8;
     settle();
-    if(!click("notebooksActionsButton"))return 8;
+    if(!click("notebooksActionsButton")||!click("moreNotebookActionsButton"))return 8;
     auto *fitWidth=findUi("fitNotebookWidth");
     if(!check(fitWidth&&visible("fitNotebookWidth")&&
               fitWidth->property("width").toDouble()>=48.&&
@@ -511,7 +529,7 @@ int ShellTest::tabletUx() {
        !check(tap("fitNotebookWidth")&&widthMatches(projectedPaper(210.,297.))&&
               projectedPaper(210.,297.).right()<edge("guidanceRight"),
               "touch fits the sheet in the visible area when the sidebar is on the right")||
-       !shot("tablet-ux-fit-width-compact")||!invoke("notebookPagePicker","close"))return 8;
+       !shot("tablet-ux-fit-width-compact")||!invoke("notebookSidebar","close"))return 8;
     const auto corrupt=dir.filePath("Not a notebook.canvas");
     {QFile invalid(corrupt);if(!invalid.open(QIODevice::WriteOnly)||invalid.write("invalid")!=7)return 8;}
     if(!canvas->openNotebookFile(QUrl::fromLocalFile(corrupt),true)||!waitImport()||

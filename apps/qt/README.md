@@ -78,13 +78,14 @@ Qt license compliance and a persistent release signing key.
 
 ## Everyday notebook workflows
 
-**Notebook → Pages** opens page thumbnails, previous/next, add, duplicate,
-rename, and drag reordering. A single notebook can mix infinite canvases
+**Notebook** lists the pages: tap to open, drag to move, tap the handle to
+select several, **…** for one page and **+** for a new one. Narrow, it holds the
+settings of the open page. A single notebook can mix infinite canvases
 and bounded paper. Paper patterns, viewport and authored marks are page-local.
 With page swipes enabled, a deliberate three-finger swipe left goes to the next
 page and right goes to the previous one. At the last page, a left swipe opens
-Add page without inserting anything until you confirm. Previous/Next remains
-available without the gesture.
+Add page without inserting anything until you confirm. See
+[notebook storage](../../docs/notebook-storage.md).
 
 **Notebook → Import PDF** accepts all pages, one page, or a range. Import at
 source paper sizes or arrange selected sheets together on an infinite page.
@@ -298,6 +299,11 @@ mouse and pen dynamics. No unchanged preview packet is sent twice.
 | `canvas_scene_sync.cpp` | Changes arriving from the core |
 | `hybrid_scene.cpp`, `canvas_painting.cpp` | The page with and without a GPU |
 | `prepared_scene.h`, `coverage_fills.h`, `ribbon_raster.h` | Content as Qt can paint it |
+| `Main.qml` | The window, its state and what connects the panels |
+| `SidebarPresenter.qml`, `SidebarEntries.js` | The tool rail, and what is pinned to it |
+| `NotebookPanel.qml`, `PageBubble.qml` | Pages, and the settings of one page |
+| `*Panel.qml` | One panel of the sidebar each |
+| `verification/` | Checks that drive the finished app, one file per area |
 
 How a frame is built: [docs/rendering.md](../../docs/rendering.md).
 
@@ -307,7 +313,12 @@ On first use the hand in the drawing tip enables finger drawing. The
 sidebar hand shows **Pan** or **Draw** while a brush is selected.
 **Settings → Tips** reopens the gesture guide and the same switch.
 
-Tap to navigate into an icon family or choose a tool. Hold a tool for
+The sidebar shows single tools and groups. Tapping a single tool selects it and
+opens its Quick settings; tapping it again folds them. Tapping a group shows its
+tools. In **Tools**, **Pin to** chooses where pins go: the sidebar itself, one of
+its groups, or a new group with a name of its own and any tools. **Arrange**
+orders the sidebar; dragging a tool in or out of a group works there too.
+Hold a tool in a group for
 Quick settings. Tap the arrow on the sidebar edge to open the next
 available layout. At full width, tap again to return to Quick. Drag the sidebar's
 canvas-side divider to reveal or fold columns without changing tools.
@@ -322,10 +333,8 @@ Right to step between layouts.
 The **Colors** rail button opens swatches for the active tool without
 changing that tool. **Manage swatches…** opens the editor in the sidebar.
 
-The folder button opens the attached **Notebook** panel. **Open notebook**
-stays in the sidebar until **Browse files** launches the system picker.
-**Notebook pages** shows each page’s size and paper pattern without loading
-offscreen page artwork. Open **All tools** to find and pin tools, or select
+The **Notebook** button opens the page list; hold it to browse notebooks.
+Select
 **Layers** to reorder with a grip. Keyboard users can focus a grip and press
 Up or Down. Holding on an object opens the available context actions beside it.
 The sliders icon opens **App settings** directly. Recording and pending
@@ -340,9 +349,10 @@ changes existing literal ink colors or the application theme.
 
 ### Canvas paper
 
-Open **Notebook → Canvas paper** to choose plain, ruled, rectangular
-grid (equal spacings give squares), hexagonal grid, or dot grid, and optionally
-enter a custom paper color. Spacings are in canvas units; hex uses side length.
+The narrow **Notebook** panel sets the open page's color, pattern, pattern color
+and scale. **Pattern → Exact spacing…** opens all options: plain, ruled,
+rectangular grid (equal spacings give squares), hexagonal grid, or dot grid, and
+a custom paper color. Spacings are in canvas units; hex uses side length.
 Paper color is stored per page; a new page starts from the selected app
 appearance or an explicit device paper preference. Patterns follow canvas pan,
 zoom, and rotation but are not document objects, so they are not selected,

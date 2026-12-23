@@ -132,8 +132,8 @@ Pane {
             services:settings.services
             objectName:"inspectorPin"
             visible:!settings.contextual&&!!settings.toolDescriptor.id
-            glyph:settings.services.pins.includes(settings.toolId)?settings.services.glyphSet.pushPin:settings.services.glyphSet.add
-            label:settings.services.pins.includes(settings.toolId)?"Unpin tool":"Pin tool"
+            glyph:settings.services.pinned(settings.toolId)?settings.services.glyphSet.pushPin:settings.services.glyphSet.add
+            label:settings.services.pinned(settings.toolId)?"Unpin tool":"Pin tool"
             onClicked:settings.services.togglePin(settings.toolId)
         }
         CanvasRailButton {

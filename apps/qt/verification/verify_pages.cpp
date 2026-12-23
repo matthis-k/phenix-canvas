@@ -601,8 +601,8 @@ int ShellTest::notebook() {
         std::fprintf(stderr,"Notebook %s: %s\n",what,ok?"PASS":"FAIL");return ok;
     };
     auto picker=[&]{
-        return visible("notebookPagePicker")||
-            (invoke("notebooksActionsButton","clicked")&&visible("notebookPagePicker"));
+        return visible("notebookPageList")||
+            (invoke("notebooksActionsButton","clicked")&&visible("notebookPageList"));
     };
     auto menu=[&](const char *name){return picker()&&invoke(name,"clicked");};
     auto select=[&](const char *id){return picker()&&invoke(id,"clicked");};
@@ -623,7 +623,10 @@ int ShellTest::notebook() {
         return type&&x&&type->setProperty("currentIndex",pattern)&&x->setProperty("value",spacing)&&invoke("applyPaperSettings","clicked");
     };
     auto size=[&](const char *button,int index,int orientation){
-        if(!picker()||!invoke(button,"clicked"))return false;
+        const bool add=QByteArray(button)=="addNotebookPageButton";
+        if(!picker()||!(add?invoke(button,"triggered"):
+           QMetaObject::invokeMethod(findUi("notebookPageSizeDialog"),"begin",Q_ARG(QVariant,QVariant(false)))))return false;
+        settle();
         auto *model=findUi("notebookSheetSize"),*direction=findUi("notebookSheetOrientation");
         return model&&direction&&model->setProperty("currentIndex",index)&&direction->setProperty("currentIndex",orientation)&&invoke("applyNotebookSheetSize","clicked");
     };

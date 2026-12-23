@@ -8,6 +8,7 @@ import Phenix.Canvas 1.0
 import "ThemePalette.js" as Colors
 import "SettingsSpacing.js" as SettingGap
 import "ToolLabels.js" as ToolLabels
+import "SidebarEntries.js" as SidebarEntries
 
 import "SidebarLayout.js" as SidebarLayout
 
@@ -88,17 +89,6 @@ ApplicationWindow {
     function supportsSidebar(t) {
         return sidebarHost.supports(t)
     }
-    // Browse one item per family, but keep the actual tools reachable by name.
-    function groupedTools(tools) {
-        const seen=new Set()
-        return tools.filter(t=>{
-            const family=t.variant?.family
-            if(!family)return true
-            if(seen.has(family))return false
-            seen.add(family)
-            return true
-        })
-    }
     function familyLabel(tool) {
         return ToolLabels.family(tool)
     }
@@ -160,24 +150,50 @@ ApplicationWindow {
             sectors:extra.map(parameter=>({parameter})).concat((radial.sectors||[]).filter(e=>!polygon||e.parameter.key!==nativePolygonSidesKey))
         })})
     }
-    function dockMembers(t) { if(t?.directShortcut)return [t];return groupedTools(related(t).filter(x=>x.gesture&&supportsSidebar(x))) }
-    function dockKey(t) {
-        return t && t.id ? (t.directShortcut ? "shortcut:"+t.id : t.gesture && t.group && dockMembers(t).length>1 ? "group:"+t.group.id : "tool:"+t.id) : ""
+    // An item of the rail is its first tool, plus which entry it stands for.
+    function dockItem(entry) {
+        const group=SidebarEntries.isGroup(entry)
+        const members=SidebarEntries.toolIds(entry,sidebarTools).map(id=>sidebarTools.find(t=>t.id===id)).filter(t=>t)
+        if(!members.length)return null
+        const first=group&&!entry.tools&&members.find(t=>t.default_pin)||members[0]
+        return Object.assign({},first,{directShortcut:!group,dock:{
+            key:group?"group:"+entry.id:"tool:"+entry,
+            label:group?SidebarEntries.name(entry,canvas.tools):ToolLabels.name(first),
+            catalog:group&&!entry.tools?entry.id:"",
+            members:members.map(t=>t.id)
+        }})
     }
+    function dockItemHolds(item,t,exactly) {
+        if(item.dock.members.includes(t.id))return true
+        if(exactly)return false
+        return item.dock.catalog?item.dock.catalog===t.group?.id
+            :!!t.variant&&item.dock.members.some(id=>canvas.tools.find(x=>x.id===id)?.variant?.family===t.variant.family)
+    }
+    // A tool can be in several places. Stay where it was picked.
+    function dockItemOf(t) {
+        if(!t?.id)return null
+        if(t.dock)return t
+        const items=dockModel.filter(item=>dockItemHolds(item,t,true))
+        const near=items.length?items:dockModel.filter(item=>dockItemHolds(item,t,false))
+        return near.find(item=>item.dock.key===openDockBranch)||near[0]||null
+    }
+    function dockMembers(t) {
+        const item=dockItemOf(t)
+        return item?item.dock.members.map(id=>canvas.tools.find(x=>x.id===id)).filter(x=>x):[]
+    }
+    function dockKey(t) { return dockItemOf(t)?.dock.key||"" }
     function branchState(key) { return sidebarNavigation.branchState(key) }
     readonly property string currentBranch:openDockBranch||dockKey(activeToolDescriptor)
-    readonly property var allFamilyMembers: {
-        const representative=canvas.tools.find(t=>currentBranch==="tool:"+t.id||
-            (t.group&&currentBranch==="group:"+t.group.id))
-        return representative?dockMembers(representative):[]
-    }
-    readonly property var familyGeometryModes:ToolLabels.geometryModes(allFamilyMembers)
+    readonly property var currentDockItem:dockModel.find(item=>item.dock.key===currentBranch)||null
+    readonly property var allFamilyMembers:currentDockItem?dockMembers(currentDockItem):[]
+    // A group put together by hand shows exactly what is in it.
+    readonly property var familyGeometryModes:currentDockItem?.dock.catalog?ToolLabels.geometryModes(allFamilyMembers):[]
     readonly property var familyMembers:familyGeometryModes.length>1
         ? allFamilyMembers.filter(t=>ToolLabels.geometry(t)===geometryMode) : allFamilyMembers
     readonly property bool familyAvailable:allFamilyMembers.length>1&&sidebarHost.hasToolLayouts
     readonly property real familyInset:familyAvailable?familyRailWidth:0
     readonly property bool inspectorAvailable:sidebarHost.hasToolLayouts&&supportsSidebar(activeToolDescriptor)&&!!activeToolDescriptor.menu&&
-        (dockKey(activeToolDescriptor)===currentBranch||currentBranch==="shortcut:"+activeToolDescriptor.id)
+        dockKey(activeToolDescriptor)===currentBranch
     readonly property real sidebarCapacity:Math.max(0,width-compactRailWidth-Math.min(180,Math.max(96,width*0.32)))
     readonly property var sidebarLayouts:SidebarLayout.compose(
         sidebarUtility ? [sidebarUtility.layouts] : [
@@ -245,13 +261,10 @@ ApplicationWindow {
         if(key&&branchState(key).tool!==t.id)sidebarNavigation.remember(key,{tool:t.id})
     }
     function recalledDockMember(t,state) {
-        const key=dockKey(t)
-        if(!state.tool||!key.startsWith("group:"))return null
-        const member=canvas.tools.find(x=>x.id===state.tool)
-        // Hidden presets can still be selected deliberately via search or a
-        // shortcut. Restore those just like any other remembered family member.
-        return member?.gesture&&!(member.file_input?.length)&&supportsSidebar(member)&&
-            dockKey(member)===key ? member : null
+        const item=dockItemOf(t)
+        const member=item&&!item.directShortcut&&canvas.tools.find(x=>x.id===state.tool)
+        return member&&member.gesture&&!member.file_input?.length&&supportsSidebar(member)&&
+            dockItemHolds(item,member,false)?member:null
     }
     function rememberedMember(t,state) {
         if(t.directShortcut)return t
@@ -285,14 +298,16 @@ ApplicationWindow {
             if(member)activateDockMember(member)
             sidebarNavigation.selectFamily(key,close,familyRailWidth)
         }else{
+            // One tool needs no picker: its settings open, and fold on the next tap.
+            const fold=settingsVisible&&currentBranch===key&&dockKey(activeToolDescriptor)===key
             activateDockMember(t)
-            sidebarNavigation.selectRoot(key,!!t.menu)
+            sidebarNavigation.selectRoot(key,!!t.menu&&!fold)
         }
         syncToolSettings()
         canvas.forceActiveFocus()
     }
     function selectDockLeaf(t) {
-        if(t.file_input && t.file_input.length){openTool(t);return}
+        if(!t.gesture || (t.file_input && t.file_input.length)){openTool(t);return}
         const keepFull=fullSettings
         const key=dockKey(t)
         activateDockMember(t)
@@ -354,7 +369,9 @@ ApplicationWindow {
         dockX=dockX>0.5?0:1
         canvas.setUiPreference("dockX",dockX)
     }
-    property var pins: []
+    property var sidebarEntries: []
+    // Tools the sidebar can show.
+    readonly property var sidebarTools:canvas.tools.filter(t=>supportsSidebar(t))
     property var recentColors: []
     // Palette collections are shared; selected colors live only in tool settings.
     property int colorRevision:0
@@ -433,6 +450,23 @@ ApplicationWindow {
     function documentSlot(key) {
         return Object.prototype.hasOwnProperty.call(documentSlots,key)?documentSlots[key]:null
     }
+    // Swatches for paper or its pattern: papers first, then the palette in use.
+    function pageColors(pattern) {
+        const papers=pattern?[]:["#ffffff","#faf9f4","#f4ecd8","#e8eef5","#2b2b33","#11111b"]
+        const seen=new Set(papers)
+        const own=paletteEntries(null,activePaletteName)
+        return papers.map(c=>[c,parsePaintHex(c)]).concat((own.length?own:paletteEntries(null,Colors.defaultSwatches))
+            .map(entry=>[root.hex(entry[1]),entry[1]]).filter(entry=>!seen.has(entry[0])&&seen.add(entry[0])))
+    }
+    function rgbOf(text) { return parsePaintHex(String(text)) }
+    // Ask for any color; `chosen` receives it as [r,g,b].
+    function pickColor(rgb,box,chosen) {
+        loadColor(rgb)
+        advancedColor.before=root.rgb(rgb)
+        advancedColor.chosen=chosen
+        advancedColor.anchorBox=box
+        advancedColor.open()
+    }
     function resolvedBrushColor(values,key) {
         const slot=values&&key==="color"?documentSlot(values.color_slot||""):null
         return slot?slot.rgb:values?values[key]:null
@@ -491,7 +525,8 @@ ApplicationWindow {
         if (preferencesReady || canvas.tools.length === 0) return
         // The notebook is added to recents after the first successful open.
         firstDrawing=canvas.uiPreference("recentNotebooks",[]).length===0
-        pins=canvas.sidebarPins()
+        sidebarEntries=SidebarEntries.parse(canvas.uiPreference("sidebar",""))||
+            SidebarEntries.fromPins(canvas.sidebarPins(),canvas.tools)
         recentColors=JSON.parse(String(canvas.uiPreference("recentColors","[]")))
         variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
         try {
@@ -514,14 +549,23 @@ ApplicationWindow {
         preferencesReady=true
         syncDockGestureEdge()
         refreshDockModel()
+        rememberDockTool(activeToolDescriptor)
         Qt.callLater(root.syncToolSettings)
     }
-    function togglePin(id) {
-        let next=pins.slice()
-        if(next.includes(id)) next=next.filter(x=>x!==id); else next.push(id)
-        pins=next
+    function arrangeSidebar(entries) {
+        sidebarEntries=entries
         refreshDockModel()
-        canvas.saveSidebarPins(pins)
+        canvas.setUiPreference("sidebar",JSON.stringify(entries))
+    }
+    // Without a group these act on the sidebar itself.
+    function pinned(id,group) { return SidebarEntries.holds(sidebarEntries,id,group||"",sidebarTools) }
+    function togglePin(id,group) { arrangeSidebar(SidebarEntries.toggled(sidebarEntries,id,group||"",sidebarTools)) }
+    function toggleGroupPin(group) { arrangeSidebar(SidebarEntries.groupToggled(sidebarEntries,group)) }
+    function renameSidebarGroup(group,name) { arrangeSidebar(SidebarEntries.renamed(sidebarEntries,group,name)) }
+    function addSidebarGroup() {
+        const id="custom-"+Date.now()
+        arrangeSidebar(sidebarEntries.concat({id,name:qsTr("My tools"),tools:[]}))
+        return id
     }
     // Replacing a Repeater's array destroys its delegates, including a
     // pending double-click recognizer. Keep the root model stable on
@@ -533,20 +577,11 @@ ApplicationWindow {
         if(JSON.stringify(next)!==JSON.stringify(dockModel))dockModel=next
     }
     function computeDockTools() {
-        let ids=pins.slice()
-        if(canvas.tool && !ids.includes(canvas.tool)) ids.push(canvas.tool)
-        let seen=new Set()
-        return ids.map(id=>{
-            const t=canvas.tools.find(t=>t.id===id)
-            return t?.variant && pins.includes(id) && !t.variant.group_pin
-                ? Object.assign({},t,{directShortcut:true}) : t
-        }).filter(t=>{
-            if(!supportsSidebar(t))return false
-            let key=dockKey(t)
-            if(seen.has(key))return false
-            seen.add(key)
-            return true
-        })
+        const items=sidebarEntries.map(dockItem).filter(item=>item)
+        const active=sidebarTools.find(t=>t.id===canvas.tool)
+        // A tool picked elsewhere stays in reach while it is in use.
+        if(active&&!items.some(item=>dockItemHolds(item,active,false)))items.push(dockItem(active.id))
+        return items
     }
     function related(t) {
         if (!t || !t.id) return []
@@ -745,6 +780,17 @@ ApplicationWindow {
         readonly property string save:"M 5 4 H 17 L 20 7 V 20 H 4 V 4 Z M 8 4 V 10 H 16 V 4 M 8 20 V 14 H 16 V 20"
         readonly property string share:"M 6 12 V 20 H 18 V 12 M 12 15 V 4 M 8 8 L 12 4 L 16 8"
         readonly property string more:"M 6 12 H 6.5 M 11.75 12 H 12.25 M 17.5 12 H 18"
+        readonly property string search:"M 10.5 4.5 A 6 6 0 1 1 10.4 4.5 Z M 15 15 L 20 20"
+        readonly property string filter:"M 4 7 H 20 M 7 12 H 17 M 10 17 H 14"
+        readonly property string select:"M 5 4 H 19 Q 20 4 20 5 V 19 Q 20 20 19 20 H 5 Q 4 20 4 19 V 5 Q 4 4 5 4 Z M 8 12 L 11 15 L 16 9"
+        readonly property string unselected:"M 5 4 H 19 Q 20 4 20 5 V 19 Q 20 20 19 20 H 5 Q 4 20 4 19 V 5 Q 4 4 5 4 Z"
+        readonly property string copy:"M 9 8 H 19 Q 20 8 20 9 V 20 Q 20 21 19 21 H 9 Q 8 21 8 20 V 9 Q 8 8 9 8 Z M 5 16 Q 4 16 4 15 V 4 Q 4 3 5 3 H 15 Q 16 3 16 4"
+        readonly property string cut:"M 8.5 8 L 19 19 M 8.5 16 L 19 5 M 6.5 3.5 A 2.75 2.75 0 1 1 6.4 3.5 Z M 6.5 15 A 2.75 2.75 0 1 1 6.4 15 Z"
+        readonly property string trash:"M 4.5 7 H 19.5 M 9.5 7 V 4.5 H 14.5 V 7 M 6.5 7 L 7.5 20 H 16.5 L 17.5 7 M 10.5 11 V 16 M 13.5 11 V 16"
+        readonly property string visible:"M 2.5 12 C 6 5.5 18 5.5 21.5 12 C 18 18.5 6 18.5 2.5 12 Z M 12 9 A 3 3 0 1 1 11.9 9 Z"
+        readonly property string hidden:"M 2.5 12 C 6 5.5 18 5.5 21.5 12 C 18 18.5 6 18.5 2.5 12 Z M 4.5 19.5 L 19.5 4.5"
+        readonly property string pages:"M 4 5 H 8 V 9 H 4 Z M 12 7 H 20 M 4 14 H 8 V 18 H 4 Z M 12 16 H 20"
+        readonly property string resize:"M 14 4 H 20 V 10 M 20 4 L 13.5 10.5 M 10 20 H 4 V 14 M 4 20 L 10.5 13.5"
     }
     component ToolGlyph: CanvasToolIcon { theme:root }
 
@@ -971,8 +1017,8 @@ ApplicationWindow {
         function onToolChanged() {
             inlineText.previewSize=NaN
             toolPopupHost.dismiss()
-            root.followExternalTool()
             root.refreshDockModel()
+            root.followExternalTool()
             root.refreshQuick()
             // Reconcile after the active descriptor and visible branch bindings settle.
             Qt.callLater(root.syncToolSettings)
@@ -1020,11 +1066,12 @@ ApplicationWindow {
             if(toolGroup==="All")return true
             return category===toolGroup&&(!ToolLabels.geometry(t)||ToolLabels.geometry(t)===mode)
         })
-        return term ? matches : groupedTools(matches)
+        return term ? matches : SidebarEntries.onePerFamily(matches)
     }
-    function openLibrary() {
+    function openLibrary(group) {
         let active=canvas.tools.find(t=>t.id===canvas.tool)
-        toolGroup=active && active.group ? active.group.label : "All"
+        toolGroup=!group && active && active.group ? active.group.label : "All"
+        toolLibrary.target=group||""
         toolLibrary.query=""
         toolLibrary.open()
     }
@@ -1073,7 +1120,7 @@ ApplicationWindow {
         }
         extensionPasteHandler:function(tool){root.pasteOnCanvas(tool)}
         onNotebookPageSwiped:{
-            if(pagePicker.opened)pagePicker.revealActivePage()
+            if(notebookPanel.opened)notebookPanel.reveal()
             pageTurnNoticeTimer.restart()
         }
         onNotebookAddPageRequested:pageSize.begin(true)
@@ -1099,8 +1146,8 @@ ApplicationWindow {
         inlineHiddenObject:inlineText.visible ? inlineText.displayed?.object || "" : ""
         Accessible.role: Accessible.Pane
         Accessible.name: "Drawing surface"
-        Accessible.description:pagePicker.pages.length>1 ? qsTr("Page Up and Page Down move between notebook pages.") : ""
-        enabled: !openDialog.visible && !notebookCopyFile.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !contextBubble.opened && !mediaDialog.visible && !framePresenters.dialogVisible && !rowAction.opened && !advancedColor.opened && !toolPopupHost.opened && !exportFile.visible && !root.framingExport && !newNotebook.opened && !renamePage.opened && !paperSnapMenu.opened && !paperSettings.opened
+        Accessible.description:notebookPanel.pages.length>1 ? qsTr("Page Up and Page Down move between notebook pages.") : ""
+        enabled: !openDialog.visible && !notebookCopyFile.visible && !diagnosticSave.visible && !diagnosticConsent.opened && !diagnosticDiscard.opened && !contextBubble.opened && !mediaDialog.visible && !framePresenters.dialogVisible && !rowAction.opened && !advancedColor.opened && !toolPopupHost.opened && !exportFile.visible && !root.framingExport && !newNotebook.opened && !renamePage.opened && !paperSnapMenu.opened && !paperSettings.opened && !pageBubble.opened
         focus: true
         // Use the focused drawing surface, not a window shortcut: text
         // fields and tool bindings keep their own keyboard behavior.
@@ -1108,7 +1155,7 @@ ApplicationWindow {
         Keys.onPressed:event=>{
             if(event.modifiers!==Qt.NoModifier ||
                (event.key!==Qt.Key_PageUp && event.key!==Qt.Key_PageDown))return
-            if(!event.isAutoRepeat && pagePicker.step(event.key===Qt.Key_PageUp ? -1 : 1)){
+            if(!event.isAutoRepeat && notebookPanel.step(event.key===Qt.Key_PageUp ? -1 : 1)){
                 pageTurnNoticeTimer.restart()
                 event.accepted=true
             }
@@ -1468,10 +1515,10 @@ ApplicationWindow {
         readonly property string activeTool:canvas.tool
         readonly property var tools:canvas.tools.filter(t=>sidebarHost.supports(t))
         readonly property bool fingerDrawing:canvas.fingerDraw
-        readonly property bool notebookOpen:fileMenu.opened&&fileMenu.notebookSection||notebookExplorerPanel.opened
-        readonly property bool toolLibraryOpen:toolLibrary.opened
+        readonly property bool notebookOpen:notebookPanel.opened||notebookExplorerPanel.opened
+        readonly property bool toolLibraryOpen:toolLibrary.opened||sidebarEditor.opened
         readonly property bool colorsOpen:colorsPanel.opened||paletteManager.opened||documentPalette.opened
-        readonly property bool appSettingsOpen:fileMenu.opened&&!fileMenu.notebookSection
+        readonly property bool appSettingsOpen:appSettings.opened
         function activateTool(id){
             const tool=tools.find(t=>t.id===id)
             if(tool)root.activateDockMember(tool)
@@ -1482,13 +1529,14 @@ ApplicationWindow {
         readonly property bool canRedo:canvas.canRedo
         function undo(){canvas.undo()}
         function redo(){canvas.redo()}
-        function toggleNotebook(){fileMenu.openSection("notebook")}
+        function toggleNotebook(){notebookPanel.toggle()}
         function toggleNotebookExplorer(){notebookExplorerPanel.showExplorer()}
-        function toggleAppSettings(){fileMenu.openSection("settings")}
+        function toggleAppSettings(){appSettings.toggle()}
         function toggleColors(){if(colorsPanel.opened)colorsPanel.close();else colorsPanel.open()}
         function toggleToolLibrary(){
             if(toolLibrary.opened)toolLibrary.close()
-            else {if(settings.opened)settings.close();fileMenu.close();root.openLibrary()}
+            else if(sidebarEditor.opened)sidebarEditor.close()
+            else {if(settings.opened)settings.close();root.openLibrary()}
         }
         function toolMenu(id){return tools.some(t=>t.id===id)?root.menuWithVariants(id):({})}
         function invokeToolAction(id,action){
@@ -1572,6 +1620,12 @@ ApplicationWindow {
         const spec=controls.find(parameter=>parameter.key==="snap_to_paper")
         return spec&&spec.kind.choices ? spec.kind.choices : []
     }
+    // Where a page is placed: also clear of the controls at the top.
+    function pageArea() {
+        const area=visibleViewArea()
+        const top=Math.max(area.y,guidanceTop+(interactionStrip.visible?interactionStrip.height+guidanceContentInset:0))
+        return Qt.rect(area.x,top,area.width,Math.max(1,area.y+area.height-top))
+    }
     function visibleViewArea() {
         return Qt.rect(root.guidanceLeft,root.safeMargin,
             Math.max(1,root.guidanceRight-root.guidanceLeft),
@@ -1608,14 +1662,14 @@ ApplicationWindow {
             readonly property bool allowInteractiveOverlay:!root.sidebarUtility&&!root.sidebarResizing&&
                 !toolPopupHost.opened&&!quickPopup.opened&&!contextBubble.opened&&!root.framingExport&&
                 !openDialog.visible&&!mediaDialog.visible&&!exportFile.visible&&!newNotebook.opened&&
-                !renamePage.opened&&!pageSize.opened&&!advancedColor.opened&&
+                !renamePage.opened&&!pageSize.opened&&!pageBubble.opened&&!advancedColor.opened&&
                 !diagnosticConsent.opened&&!diagnosticDiscard.opened
             function requestInsertMenu(at,slot){
                 if(!allowInteractiveOverlay||!canvas.enabled) return
                 const entries=framePresenters.insertionSections(slot)
                 if(entries.length)contextBubble.openAt(entries,at)
             }
-            function dismissNotebook(){fileMenu.close()}
+            function dismissNotebook(){notebookPanel.close()}
             function resourceChoices(){return framePresenters.resourceChoices()}
             function resourceTextType(source){return framePresenters.resourceTextType(source)}
             function resourceFormat(mime){return framePresenters.resourceFormat(mime)?.format ?? null}
@@ -1653,7 +1707,7 @@ ApplicationWindow {
     Label {
         objectName:"pageTurnNotice"
         visible:pageTurnNoticeTimer.running
-        text:pagePicker.positionLabel
+        text:notebookPanel.positionLabel
         x:(root.guidanceLeft+root.guidanceRight-width)/2
         y:parent.height-root.safeBottomMargin-height-12
         z:6
@@ -2201,7 +2255,7 @@ ApplicationWindow {
                 text:qsTr("Create");highlighted:true;implicitHeight:root.touchTarget
                 enabled:!!notebookNameInput.text.trim()
                 onClicked:{
-                    if(canvas.createNotebook(notebookNameInput.text)){newNotebook.close();notebookExplorerPanel.close();fileMenu.close()}
+                    if(canvas.createNotebook(notebookNameInput.text)){newNotebook.close();notebookExplorerPanel.close();notebookPanel.close()}
                     else newNotebook.problem=canvas.error
                 }
             }
@@ -2214,340 +2268,54 @@ ApplicationWindow {
         editor:canvas
         newDialog:newNotebook
         fileDialog:openDialog
-        notebookMenu:fileMenu
+        notebookMenu:notebookPanel
         library:toolLibrary
     }
 
-    DockUtilityPanel {
-        id:fileMenu
-        objectName:"notebookSidebar"
-        property string section:"notebook"
-        readonly property bool notebookHome:section==="notebook"&&notebookTabs.currentIndex===0
-        readonly property bool notebookTransfer:section==="notebook"&&notebookTabs.currentIndex===1
-        readonly property bool notebookResources:section==="notebook"&&notebookTabs.currentIndex===2
-        readonly property bool notebookMore:section==="notebookMore"
-        readonly property bool appSettings:section==="settings"
-        readonly property bool drawingTips:section==="tips"
-        readonly property bool diagnostics:section==="diagnostics"
-        readonly property bool notebookSection:section==="notebook"||notebookMore
-        function openSection(target) {
-            if(opened&&section===target){close();return}
-            if(settings.opened)settings.close()
-            toolLibrary.close()
-            paletteManager.close()
-            section=target
-            if(target==="notebook")notebookTabs.currentIndex=0
-            open()
-        }
-        function showNotebookTab(){
-            if(notebookMore)section="notebook"
-            if(utilityScroll.contentItem)utilityScroll.contentItem.contentY=0
-        }
-        onSectionChanged:{
-            if(utilityScroll.contentItem)utilityScroll.contentItem.contentY=0
-        }
-        contentItem:ColumnLayout {
-            spacing:8
-            RowLayout {
-                Layout.fillWidth:true
-                IconButton {
-                    visible:fileMenu.diagnostics||fileMenu.drawingTips||fileMenu.notebookMore
-                    glyph:glyphs.arrowRight
-                    rotation:180
-                    label:fileMenu.diagnostics||fileMenu.drawingTips?"Back to app settings":"Back to notebook"
-                    onClicked:fileMenu.section=fileMenu.diagnostics||fileMenu.drawingTips?"settings":"notebook"
-                }
-                Label {
-                    text:fileMenu.notebookSection ? qsTr("Notebook") : ({
-                        settings:qsTr("App settings"),tips:qsTr("Drawing tips"),diagnostics:qsTr("Diagnostics")
-                    })[fileMenu.section]
-                    font.pixelSize:23;font.weight:Font.Medium;Layout.fillWidth:true
-                    Layout.minimumWidth:0;elide:Text.ElideRight
-                }
-                ToolButton {
-                    objectName:"openDrawingTips"
-                    visible:fileMenu.appSettings && sidebarHost.hasToolLayouts
-                    text:qsTr("Tips")
-                    Accessible.name:qsTr("Drawing tips")
-                    implicitHeight:root.touchTarget
-                    Layout.minimumWidth:root.touchTarget
-                    onClicked:fileMenu.section="tips"
-                }
-                Button {
-                    objectName:"openNotebookSidebarButton"
-                    visible:fileMenu.notebookSection
-                    text:qsTr("Notebooks")
-                    implicitHeight:root.touchTarget
-                    onClicked:notebookExplorerPanel.showExplorer()
-                }
-                IconButton{glyph:glyphs.close;label:"Close panel";onClicked:fileMenu.close()}
-            }
-            TabBar {
-                id:notebookTabs
-                objectName:"notebookTabs"
-                visible:fileMenu.notebookSection
-                Layout.fillWidth:true
-                onCurrentIndexChanged:fileMenu.showNotebookTab()
-                TabButton{objectName:"notebookPagesTab";text:qsTr("Pages");onClicked:fileMenu.showNotebookTab()}
-                TabButton{objectName:"notebookTransferTab";text:qsTr("Import/Export");onClicked:fileMenu.showNotebookTab()}
-                TabButton{objectName:"notebookResourcesTab";text:qsTr("Resources");onClicked:fileMenu.showNotebookTab()}
-            }
-            RowLayout {
-                visible:fileMenu.notebookHome
-                Layout.fillWidth:true
-                spacing:0
-                IconButton{
-                    objectName:"saveNotebookSidebarButton";glyph:glyphs.save;label:qsTr("Save notebook")
-                    onClicked:canvas.saveWithInlineEdit()
-                }
-                IconButton{
-                    objectName:"shareNotebookButton";glyph:glyphs.share;label:qsTr("Share / Export")
-                    enabled:!canvas.diagnosticRecording
-                    onClicked:{fileMenu.close();sharePanel.begin()}
-                }
-                IconButton {
-                    objectName:"openSavedViews"
-                    glyph:glyphs.bookmark
-                    label:qsTr("Saved views")
-                    onClicked:savedViewsPanel.open()
-                }
-                IconButton{
-                    objectName:"openFramesIndex"
-                    glyph:"M 4 4 H 20 V 20 H 4 Z M 8 8 H 16 V 16 H 8 Z"
-                    label:qsTr("Frames")
-                    onClicked:framesIndexPanel.begin()
-                }
-                Item{Layout.fillWidth:true}
-                IconButton{
-                    objectName:"moreNotebookActionsButton";glyph:glyphs.more;label:qsTr("More notebook actions")
-                    onClicked:fileMenu.section="notebookMore"
-                }
-            }
-            ColumnLayout {
-                visible:fileMenu.notebookHome
-                Layout.fillWidth:true
-                spacing:2
-                Label {
-                    objectName:"currentNotebookName";text:canvas.notebookName
-                    Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:18;font.weight:Font.DemiBold
-                }
-                Label {
-                    text:canvas.notebookStatus;color:root.uiOnSurfaceVariant;font.pixelSize:12
-                    Layout.fillWidth:true;elide:Text.ElideRight
-                }
-            }
-            PagePicker {
-                id:pagePicker
-                services:root
-                editor:canvas
-                renameDialog:renamePage
-                sizePanel:pageSize
-                statusStrip:interactionStrip
-                notebookMenu:fileMenu
-            }
-            Loader {
-                objectName:"notebookResourceLibrary"
-                visible:fileMenu.notebookResources
-                Layout.fillWidth:true
-                Layout.fillHeight:true
-                active:fileMenu.opened&&visible
-                sourceComponent:framePresenters.notebookResources
-            }
-            SidebarScrollView {
-                id:utilityScroll
-                visible:!fileMenu.notebookHome&&!fileMenu.notebookResources
-                Layout.fillWidth:true;Layout.fillHeight:true
-                clip:true
-                contentWidth:availableWidth
-
-                ColumnLayout {
-                    width:parent ? fileMenu.availableWidth : 0
-                    spacing:2
-                    CanvasDrawingTips {
-                        objectName:"drawingTips"
-                        visible:fileMenu.drawingTips
-                        Layout.fillWidth:true
-                        Layout.topMargin:8
-                        theme:sidebarServices
-                        fingerDrawing:canvas.fingerDraw
-                        onToggleDrawing:canvas.fingerDraw=!canvas.fingerDraw
-                        pageSwipe:canvas.threeFingerPageSwipe
-                        toolPopup:!!toolPopupHost.capability
-                    }
-                    UtilitySection{text:qsTr("IMPORT");visible:fileMenu.notebookTransfer}
-                    Repeater {
-                        model:canvas.tools.filter(t=>t.file_input && t.file_input.length)
-                        delegate:UtilityRow {
-                            required property var modelData
-                            objectName:modelData.file_input.includes("application/pdf")?"importPdfNotebookButton":""
-                            visible:fileMenu.notebookTransfer
-                            enabled:!canvas.fileImportBusy&&!canvas.pageExportBusy
-                            text:modelData.label + "…"
-                            onClicked:{fileMenu.close();root.openTool(modelData,null)}
-                        }
-                    }
-                    UtilitySection{text:qsTr("EXPORT");visible:fileMenu.notebookTransfer}
-                    UtilityRow {
-                        objectName:"exportFromNotebookTab"
-                        visible:fileMenu.notebookTransfer
-                        text:qsTr("Share / Export…")
-                        enabled:!canvas.diagnosticRecording
-                        onClicked:{fileMenu.close();sharePanel.begin()}
-                    }
-                    Repeater {
-                        model:framePresenters.actions
-                        delegate:UtilityRow {
-                            required property var modelData
-                            objectName:modelData.id
-                            visible:modelData.notebookTab!=="media"&&fileMenu.notebookMore
-                            text:modelData.label
-                            enabled:!canvas.diagnosticRecording
-                            onClicked:{fileMenu.close();framePresenters.invokeAction(modelData.slot,modelData.id)}
-                        }
-                    }
-                    UtilitySection{text:"APPEARANCE";visible:fileMenu.notebookMore}
-                    UtilityRow{objectName:"paperSettingsButton";visible:fileMenu.notebookMore;text:"Canvas paper";disclosure:true;onClicked:{fileMenu.close();paperSettings.begin()}}
-                    UtilityRow {
-                        objectName:"notebookPalettesButton"
-                        visible:fileMenu.notebookMore
-                        text:"Palettes · Manage swatches";disclosure:true
-                        onClicked:{fileMenu.close();paletteManager.begin(false)}
-                    }
-                    UtilityRow{objectName:"documentPalettesButton";visible:fileMenu.notebookMore;text:"Document colors · Linked swatches";disclosure:true;Accessible.name:"Document colors";onClicked:{fileMenu.close();documentPalette.begin()}}
-                    UtilityRow{text:"Undo";visible:fileMenu.notebookMore&&root.width<400;enabled:canvas.canUndo;onClicked:{fileMenu.close();canvas.undo()}}
-                    UtilityRow{text:"Redo";visible:fileMenu.notebookMore&&root.width<400;enabled:canvas.canRedo;onClicked:{fileMenu.close();canvas.redo()}}
-                    Label {
-                        visible:fileMenu.diagnostics
-                        Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-                        text:"Record a reproducible drawing or pen interaction for troubleshooting. The recording stays on this device until you share it."
-                        wrapMode:Text.WordWrap;color:root.uiOnSurfaceVariant
-                    }
-                    UtilityRow {
-                        objectName:"diagnosticRecordButton"
-                        visible:fileMenu.diagnostics
-                        text:canvas.diagnosticRecording?"Stop diagnostic recording":"Record diagnostic"
-                        enabled:!canvas.diagnosticAvailable
-                        onClicked:{
-                            fileMenu.close()
-                            if(canvas.diagnosticRecording){if(canvas.stopDiagnostic())diagnosticSave.open()}
-                            else diagnosticConsent.open()
-                        }
-                    }
-                    UtilityRow {
-                        text:canvas.diagnosticPartial===true?"Save partial diagnostic":"Save pending diagnostic";visible:fileMenu.diagnostics&&canvas.diagnosticAvailable
-                        onClicked:{fileMenu.close();diagnosticSave.open()}
-                    }
-                    UtilityRow {
-                        objectName:"discardDiagnosticSidebarButton"
-                        text:"Discard pending diagnostic";visible:fileMenu.diagnostics&&canvas.diagnosticAvailable
-                        onClicked:{fileMenu.close();diagnosticDiscard.open()}
-                    }
-                    UtilitySection{text:"INTERACTION";visible:fileMenu.appSettings}
-                    UtilityRow{text:root.dockX>0.5?"Move sidebar to left":"Move sidebar to right";visible:fileMenu.appSettings;onClicked:root.changeDockSide()}
-                    UtilityRow{objectName:"appInputBindings";text:"Input bindings";visible:fileMenu.appSettings;onClicked:{fileMenu.close();inputSettings.draft=JSON.parse(JSON.stringify(canvas.bindings));inputSettings.open()}}
-                    ColumnLayout {
-                        visible:fileMenu.appSettings
-                        Layout.fillWidth:true
-                        Layout.bottomMargin:SettingGap.setting
-                        spacing:SettingGap.related
-                        Switch {
-                            objectName:"quickDrawSetting"
-                            text:qsTr("Quick draw");checked:canvas.quickDraw;visible:fileMenu.appSettings
-                            enabled:!canvas.diagnosticRecording
-                            Accessible.description:quickDrawDescription.text
-                            onToggled:canvas.quickDraw=checked
-                        }
-                        Label {
-                            id:quickDrawDescription
-                            visible:fileMenu.appSettings
-                            Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-                            wrapMode:Text.WordWrap;font.pixelSize:11;color:root.uiOnSurfaceVariant
-                            text:qsTr("Skip selection after placing shapes or construction geometry. Required steps and confirmation still apply.")
-                        }
-                    }
-                    Switch {
-                        text:"Finger drawing";checked:canvas.fingerDraw;visible:fileMenu.appSettings
-                        onToggled:canvas.fingerDraw=checked
-                    }
-                    Switch {
-                        objectName:"threeFingerPageSwipe"
-                        text:qsTr("Three-finger page swipe");checked:canvas.threeFingerPageSwipe;visible:fileMenu.appSettings
-                        Accessible.description:qsTr("Swipe left or right across the canvas. Turn off if the system reserves this gesture.")
-                        onToggled:canvas.threeFingerPageSwipe=checked
-                    }
-                    Switch {
-                        text:"Allow canvas rotation";checked:canvas.rotationEnabled;visible:fileMenu.appSettings
-                        onToggled:canvas.rotationEnabled=checked
-                    }
-                    Switch {
-                        text:qsTr("Allow canvas zoom");checked:canvas.zoomEnabled;visible:fileMenu.appSettings
-                        onToggled:canvas.zoomEnabled=checked
-                    }
-                    Switch {
-                        objectName:"snapViewportRotation"
-                        text:qsTr("Snap near quarter turns");checked:canvas.snapViewRotation;visible:fileMenu.appSettings
-                        enabled:canvas.rotationEnabled
-                        Accessible.description:qsTr("Magnetically align near 0°, 90°, 180°, or 270° while leaving other angles free.")
-                        onToggled:canvas.snapViewRotation=checked
-                    }
-                    UtilityRow {
-                        text:"Reset canvas rotation";visible:fileMenu.appSettings
-                        enabled:Math.abs(canvas.viewRotation)>0.000001
-                        onClicked:{fileMenu.close();canvas.resetViewRotation()}
-                    }
-                    Switch {
-                        objectName:"snapViewportZoom"
-                        text:qsTr("Snap to common zoom levels");checked:canvas.snapViewZoom;visible:fileMenu.appSettings
-                        Accessible.description:qsTr("Gently snap near familiar zoom ratios without limiting free zoom.")
-                        onToggled:canvas.snapViewZoom=checked
-                    }
-                    Switch {
-                        objectName:"snapViewportPan"
-                        text:qsTr("Snap to page alignment");checked:canvas.snapViewPan;visible:fileMenu.appSettings
-                        Accessible.description:qsTr("Slowly align a finite page to viewport centre or edges. Infinite pages move freely.")
-                        onToggled:canvas.snapViewPan=checked
-                    }
-                    UtilitySection{text:qsTr("APPEARANCE");visible:fileMenu.appSettings}
-                    ComboBox {
-                        id:appAppearanceChoice
-                        objectName:"appAppearancePalette"
-                        visible:fileMenu.appSettings
-                        Layout.fillWidth:true
-                        Accessible.name:qsTr("App theme palette")
-                        textRole:"label";valueRole:"key"
-                        model:[{label:qsTr("System · Catppuccin"),key:""}].concat(
-                            root.themePalettes.map(p=>({label:p.name,key:p.name})))
-                        currentIndex:Math.max(0,root.themePalettes.findIndex(p=>p.name===root.themePaletteName)+1)
-                        onActivated:root.selectThemePalette(currentValue)
-                    }
-                    Label {
-                        visible:fileMenu.appSettings
-                        Layout.fillWidth:true;wrapMode:Text.WordWrap
-                        color:root.uiOnSurfaceVariant
-                        text:qsTr("%1 · %2 system mode").arg(root.currentThemeVariant)
-                            .arg(root.systemDark?qsTr("dark"):qsTr("light"))
-                    }
-                    UtilitySection{text:"TROUBLESHOOTING";visible:fileMenu.appSettings}
-                    UtilityRow {
-                        objectName:"openDiagnosticsSidebarButton"
-                        visible:fileMenu.appSettings
-                        text:canvas.diagnosticRecording?"Diagnostics · Recording":canvas.diagnosticAvailable?"Diagnostics · Unsaved recording":"Diagnostics"
-                        disclosure:true
-                        onClicked:fileMenu.section="diagnostics"
-                    }
-                    Label {
-                        Layout.fillWidth:true;visible:fileMenu.diagnostics
-                        text:canvas.rendererVersion+" · "+(canvas.gpuTexturesActive?"Accelerated":"Software")
-                        font.pixelSize:11;wrapMode:Text.WordWrap;color:root.uiOnSurfaceVariant
-                    }
-                }
-            }
-        }
+    NotebookPanel {
+        id:notebookPanel
+        services:root
+        editor:canvas
+        explorer:notebookExplorerPanel
+        bubble:pageBubble
+        sharePanel:sharePanel
+        savedViews:savedViewsPanel
+        framesIndex:framesIndexPanel
+        paletteManager:paletteManager
+        pagePalette:documentPalette
+        frames:framePresenters
+    }
+    PageBubble {
+        id:pageBubble
+        services:root
+        editor:canvas
+        notebook:notebookPanel
+        renameDialog:renamePage
+        sizePanel:pageSize
+        paperPanel:paperSettings
+    }
+    AppSettingsPanel {
+        id:appSettings
+        services:root
+        editor:canvas
+        inputPanel:inputSettings
+        saveDialog:diagnosticSave
+        consentDialog:diagnosticConsent
+        discardDialog:diagnosticDiscard
+        sidebarTips:sidebarHost.hasToolLayouts
+        toolPopup:!!toolPopupHost.capability
+        tipsTheme:sidebarServices
+    }
+    SidebarEditorPanel {
+        id:sidebarEditor
+        services:root
+        editor:canvas
     }
     ToolLibraryPanel {
         id:toolLibrary
         services:root
         editor:canvas
+        arrangePanel:sidebarEditor
     }
     // A single wheel layout consumes the same plugin parameter descriptors
     // and shared palette as the rest of the UI. Angular sectors are stable
@@ -2581,6 +2349,9 @@ ApplicationWindow {
         property rect anchorBox:Qt.rect(0,0,0,0)
         property string targetTool:""
         property string targetKey:""
+        // Set for a color that is no tool setting.
+        property var chosen:null
+        property color before:root.rgb(quickPopup.current)
         property real hue:0
         property real saturation:0.5
         property real brightness:0.5
@@ -2593,9 +2364,15 @@ ApplicationWindow {
         standardButtons:Dialog.Cancel|Dialog.Ok
         closePolicy:Popup.CloseOnEscape|Popup.CloseOnPressOutside
         onAccepted:{
-            if(targetTool&&targetKey)root.applyParameter(targetTool,targetKey,[Math.round(selected.r*255),Math.round(selected.g*255),Math.round(selected.b*255)])
+            const rgb=[Math.round(selected.r*255),Math.round(selected.g*255),Math.round(selected.b*255)]
+            if(chosen)chosen(rgb)
+            else if(targetTool&&targetKey)root.applyParameter(targetTool,targetKey,rgb)
         }
-        onClosed:if(quickPopup.opened)quickPopup.contentItem.forceActiveFocus();else canvas.forceActiveFocus()
+        onClosed:{
+            chosen=null
+            before=Qt.binding(()=>root.rgb(quickPopup.current))
+            if(quickPopup.opened)quickPopup.contentItem.forceActiveFocus();else canvas.forceActiveFocus()
+        }
         background:Rectangle{radius:root.panelRadius;color:root.uiSurface;border.color:root.uiOutline}
         contentItem:ColumnLayout {
             spacing:SettingGap.related
@@ -2624,7 +2401,7 @@ ApplicationWindow {
             RowLayout{
                 Layout.fillWidth:true
                 Layout.topMargin:SettingGap.setting
-                Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:root.rgb(quickPopup.current);border.color:root.uiOutline}
+                Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:advancedColor.before;border.color:root.uiOutline}
                 ToolGlyph{svg:glyphs.arrowRight}
                 Rectangle{Layout.fillWidth:true;implicitHeight:36;radius:8;color:advancedColor.selected;border.color:root.uiOutline}
             }
@@ -2678,8 +2455,8 @@ ApplicationWindow {
         title:qsTr("Rename page");modal:true
         standardButtons:Dialog.Ok|Dialog.Cancel
         property string pageId:""
+        function openFor(id){pageId=id;open()}
         onOpened:{
-            pageId=canvas.notebookPages.active
             renameText.text=canvas.pageTitle(pageId)
             renameText.forceActiveFocus();renameText.selectAll()
         }
@@ -2695,8 +2472,7 @@ ApplicationWindow {
         id:pageSize
         services:root
         editor:canvas
-        notebookMenu:fileMenu
-        pages:pagePicker
+        pages:notebookPanel
     }
 
     SavedViewsPanel {

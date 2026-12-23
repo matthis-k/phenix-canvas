@@ -33,7 +33,7 @@ CanvasDockPanel {
         sharePanel.exportDialog.formatKey=formatKey
         sharePanel.exportDialog.formatLabel=formatLabels[exportFormat.currentIndex]||"PNG"
         sharePanel.exportDialog.pageIds=currentOnly?[]:exportScope.currentIndex===1?selectedIds.slice():
-            (sharePanel.editor.notebookPages.pages||[]).map(page=>page.id)
+            (sharePanel.editor.notebookPages.pages||[]).filter(page=>!page.hidden).map(page=>page.id)
         sharePanel.exportDialog.region=currentOnly?frame:Qt.rect(0,0,0,0)
         sharePanel.exportDialog.includePaper=includePaper
         close()

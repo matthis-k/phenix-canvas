@@ -368,7 +368,7 @@ tap_accessible "fingerDrawButton"
 # Make the inked page inactive, then export via Qt and Android DocumentsUI.
 # A copy containing only the active page must fail the full database comparison.
 tap_accessible "Notebook"
-tap_accessible "Add matching page"
+tap_accessible "Add a page like this one"
 start_notebook_copy() {
     if ! accessible_center "Share / Export" >/dev/null 2>&1; then
         tap_accessible "Notebook"

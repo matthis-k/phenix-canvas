@@ -79,7 +79,8 @@ single in-place path to secondary options. Icon actions need accessible
 names; avoid adding another dialog solely to reveal a setting.
 
 An alternate may render the shared ordered shortcut rail via
-`services.dockTools()`, including one representative per tool family and
+`services.dockTools()`: one item per pinned tool or group, with the group's name
+and members in `dock`, and
 the active tool if it is not pinned. The active profile's supported tools
 are the separate `services.tools` inventory. Group descriptors provide a
 full `label` and may provide a shorter `compact_label`; use either or

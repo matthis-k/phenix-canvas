@@ -145,8 +145,8 @@ int Verification::presenters() {
         }
         if(mode==5){
             const QStringList expected{selection,eraser,guide,ink};
-            if(!check(orderedRail("dockTool-",expected),"legacy custom pin order keeps the visible Geometry placement"))return false;
-            QMetaObject::invokeMethod(window,"togglePin",Qt::DirectConnection,Q_ARG(QVariant,QVariant(guide)));
+            if(!check(orderedRail("dockTool-",expected),"pins from an older version keep their order and show their groups"))return false;
+            QMetaObject::invokeMethod(window,"toggleGroupPin",Qt::DirectConnection,Q_ARG(QVariant,QVariant("phenix.geometry.tools")));
             settle();
             return check(!findVisual(findVisual,window->contentItem(),"dockTool-"+guide)&&
                 orderedRail("dockTool-",{selection,eraser,ink}),"unpin removes Geometry without disturbing other pins");
@@ -233,7 +233,7 @@ int Verification::presenters() {
                      !canvas->menu("phenix.layers.manage").contains("radial"),"sidebar-only tool has no wheel data");
     };
     if(!(exercise(0)&&exercise(1)&&exercise(2)&&exercise(3)&&exercise(4)))return 8;
-    QSettings().setValue("ui/pins",R"(["phenix.selection.select","phenix.ink.eraser","phenix.geometry.construct.circle","phenix.ink.pen"])");
+    QSettings().setValue("ui/sidebarPins",R"(["phenix.selection.select","phenix.ink.eraser","phenix.geometry.construct.line","phenix.ink.pen"])");
     return exercise(5)&&exercise(6)?0:8;
 }
 

@@ -26,7 +26,7 @@ CanvasDockPanel {
                 glyph:notebookExplorerPanel.services.glyphSet.arrowRight
                 rotation:180
                 label:qsTr("Back to pages")
-                onClicked:notebookExplorerPanel.notebookMenu.openSection("notebook")
+                onClicked:notebookExplorerPanel.notebookMenu.openSection("pages")
             }
             Label {
                 text:qsTr("Notebooks")
@@ -48,7 +48,7 @@ CanvasDockPanel {
                 if(notebookExplorerPanel.editor.openRecentNotebook(book.path))notebookExplorerPanel.close()
                 else problem=notebookExplorerPanel.editor.error
             }
-            onReturnToPages:notebookExplorerPanel.notebookMenu.openSection("notebook")
+            onReturnToPages:notebookExplorerPanel.notebookMenu.openSection("pages")
             onCreateBook:notebookExplorerPanel.newDialog.open()
             onBrowseFiles:{notebookExplorerPanel.close();notebookExplorerPanel.fileDialog.open()}
             onShowFolder:book=>{

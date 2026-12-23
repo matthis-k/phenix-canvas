@@ -142,29 +142,26 @@ Rectangle {
                                 // The root uses the remembered tool's sharp vector
                                 // glyph just like the child rail; the corner cue
                                 // and group caption distinguish expandable families.
-                                readonly property var branch:adaptive.branchState(adaptive.dockKey(toolSlot.modelData))
+                                readonly property var branch:adaptive.branchState(toolSlot.modelData.dock.key)
                                 readonly property var remembered:adaptive.rememberedMember(toolSlot.modelData,branch)
                                 readonly property var recalled:hasVariants&&!checked
                                     ? adaptive.recalledDockMember(toolSlot.modelData,branch) : null
                                 glyph:remembered.icon||""
                                 glyphColorSample:remembered.icon_color_sample||""
-                                label: adaptive.dockMembers(toolSlot.modelData).length>1
-                                    ? (toolSlot.modelData.group.compact_label||toolSlot.modelData.group.label)
-                                    : ToolLabels.name(toolSlot.modelData)
+                                label:toolSlot.modelData.dock.label
                                 padding:2
                                 stackedVariantLabel:true
                                 compactRootLabel:true
                                 implicitHeight:56
-                                checked: toolSlot.modelData.directShortcut ? adaptive.activeTool===toolSlot.modelData.id
-                                    : adaptive.dockKey(adaptive.activeToolDescriptor)===adaptive.dockKey(toolSlot.modelData)
-                                hasVariants:adaptive.dockMembers(toolSlot.modelData).length>1
+                                checked:adaptive.dockKey(adaptive.activeToolDescriptor)===toolSlot.modelData.dock.key
+                                hasVariants:toolSlot.modelData.dock.members.length>1
                                 toolColor:adaptive.toolColor(remembered.id,adaptive.colorRevision)
                                 ToolTip.text:label+"\n"+Accessible.description
                                 Accessible.description:(hasVariants
                                     ? (recalled
                                        ? qsTr("Tap to select %1 and show tools").arg(recalled.label)
                                        : qsTr("Tap to show or hide tools"))
-                                    : qsTr("Tap to activate"))
+                                    : qsTr("Tap to use the tool and show its settings"))
                                     +(remembered.menu?qsTr("; hold for settings"):"")
                                     +(toolColor?qsTr("; color %1").arg(adaptive.hex(toolColor)):"")
                                 onClicked: adaptive.selectDockRoot(toolSlot.modelData)

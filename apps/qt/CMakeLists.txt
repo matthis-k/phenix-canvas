@@ -212,7 +212,7 @@ qt_add_qml_module(phenix-canvas
         "${REPO}/plugins/wireframe/qt/wireframe_clipboard.h"
         "${REPO}/plugins/frame-ui/qt/clipboard_snapshot.h"
         "${REPO}/plugins/diagram/qt/mermaid_clipboard.h"
-    QML_FILES Main.qml SectionCard.qml NotebookCloseGuard.qml NotebookExplorer.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js
+    QML_FILES Main.qml SectionCard.qml NotebookCloseGuard.qml NotebookExplorer.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js SidebarEntries.js CanvasReorderList.qml CanvasReorderGrip.qml SidebarEditorPanel.qml
         WheelPresenter.qml ToolPopupPresenterHost.qml CanvasToolIcon.qml CanvasChoiceIcon.qml CanvasStrokePreview.qml
         SidebarNavigation.qml CanvasSidebarGrip.qml SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasDrawingTips.qml CanvasSemanticTrack.qml
         CanvasPenScroll.qml CanvasScrollView.qml CanvasListView.qml CanvasFlickable.qml CanvasStylusSlider.qml GuideAngleDial.qml
@@ -220,7 +220,7 @@ qt_add_qml_module(phenix-canvas
         CanvasDockPanel.qml CanvasUtilityRow.qml CanvasUtilitySection.qml CanvasViewStat.qml CanvasDialRing.qml
         ToolSettingsPanel.qml ToolLibraryPanel.qml QuickSettingPanel.qml ContextBubble.qml ObjectInspectorPanel.qml
         ColorsPanel.qml PaletteManagerPanel.qml DocumentPalettePanel.qml PaperPanel.qml PageSizePanel.qml
-        PagePicker.qml NotebookPageList.qml NotebookExplorerPanel.qml PdfImportPanel.qml SharePanel.qml
+        NotebookPanel.qml PageBubble.qml PaperSwatch.qml PatternScaleSlider.qml PageStyle.js AppSettingsPanel.qml NotebookPageList.qml NotebookExplorerPanel.qml PdfImportPanel.qml SharePanel.qml
         SavedViewsPanel.qml FramesIndexPanel.qml InputSettingsPanel.qml
     RESOURCES presenters.json examples/ToolPopup.qml examples/Sidebar.qml
     RESOURCE_PREFIX /qt/qml

@@ -26,7 +26,7 @@ Shape {
     ]
     ShapePath {
         // Exactly the chosen color, whatever the backdrop. Only the fill color
-        // may change here: Qt 6.8's curve renderer keeps the previous color
+        // may change here: the curve renderer of Qt 6.10 keeps the previous color
         // when a path's stroke changes in the same frame.
         strokeWidth:0
         strokeColor:"transparent"

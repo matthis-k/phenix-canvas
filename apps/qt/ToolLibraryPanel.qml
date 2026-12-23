@@ -3,11 +3,18 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import "ToolLabels.js" as ToolLabels
+import "SidebarEntries.js" as SidebarEntries
 
 // Every tool, to try and to pin.
 CanvasDockPanel {
     id:toolLibrary
     required property var editor
+    required property var arrangePanel
+    // The sidebar group the pins belong to; empty for the sidebar itself.
+    property string target:""
+    readonly property var targets:[{id:"",name:qsTr("Sidebar")}].concat(toolLibrary.services.sidebarEntries
+        .filter(SidebarEntries.isGroup).map(e=>({id:e.id,name:SidebarEntries.name(e,toolLibrary.editor.tools)})))
+    readonly property var catalogGroup:toolLibrary.editor.tools.find(t=>t.gesture&&t.group?.label===toolLibrary.services.toolGroup)?.group||null
     objectName: "toolLibraryPopup"
     property string query:""
     readonly property var results:toolLibrary.services.shownTools(query)
@@ -17,6 +24,36 @@ CanvasDockPanel {
             Layout.fillWidth:true
             Label{text:"Tools";font.pixelSize:20;font.weight:Font.Medium;Layout.fillWidth:true}
             CanvasRailButton{services:toolLibrary.services;glyph:toolLibrary.services.glyphSet.close;label:"Close tools";onClicked:toolLibrary.close()}
+        }
+        RowLayout {
+            Layout.fillWidth:true
+            Label{text:qsTr("Pin to");color:toolLibrary.services.uiOnSurfaceVariant}
+            ComboBox {
+                objectName:"pinTarget"
+                Accessible.name:qsTr("Pin tools to")
+                Layout.fillWidth:true
+                textRole:"name";valueRole:"id"
+                model:toolLibrary.targets.concat({id:"+",name:qsTr("New group…")})
+                currentIndex:Math.max(0,toolLibrary.targets.findIndex(t=>t.id===toolLibrary.target))
+                onActivated:index=>{
+                    const id=model[index].id
+                    toolLibrary.target=id==="+"?toolLibrary.services.addSidebarGroup():id
+                }
+            }
+            Button {
+                objectName:"arrangeSidebar"
+                text:qsTr("Arrange");implicitHeight:toolLibrary.services.touchTarget
+                onClicked:{toolLibrary.close();toolLibrary.arrangePanel.open()}
+            }
+        }
+        TextField {
+            objectName:"sidebarGroupName"
+            visible:toolLibrary.target!==""
+            Layout.fillWidth:true
+            placeholderText:qsTr("Group name")
+            maximumLength:24
+            text:toolLibrary.targets.find(t=>t.id===toolLibrary.target)?.name||""
+            onEditingFinished:toolLibrary.services.renameSidebarGroup(toolLibrary.target,text)
         }
         RowLayout {
             Layout.fillWidth:true
@@ -108,6 +145,14 @@ CanvasDockPanel {
                     onClicked:toolLibrary.services.selectGeometryMode(modelData)
                 }
             }
+        }
+        Button {
+            objectName:"pinCatalogGroup"
+            visible:!toolLibrary.target&&!!toolLibrary.catalogGroup&&!toolLibrary.query.trim()
+            readonly property bool pinned:toolLibrary.services.sidebarEntries.some(e=>e.id===toolLibrary.catalogGroup?.id)
+            Layout.fillWidth:true;implicitHeight:toolLibrary.services.touchTarget
+            text:(pinned?qsTr("Unpin the whole group %1"):qsTr("Pin the whole group %1")).arg(toolLibrary.services.toolGroup)
+            onClicked:toolLibrary.services.toggleGroupPin(toolLibrary.catalogGroup.id)
         }
         Label {
             visible:toolLibrary.query.trim().length>0
@@ -219,12 +264,12 @@ CanvasDockPanel {
                             width:toolLibrary.services.touchTarget;height:toolLibrary.services.touchTarget
                             id:tilePin
                             objectName:"library-pin-"+toolTile.modelData.id
-                            property bool pinned:toolLibrary.services.pins.includes(toolTile.modelData.id)
+                            property bool pinned:toolLibrary.services.pinned(toolTile.modelData.id,toolLibrary.target)
                             label:pinned?qsTr("Unpin %1").arg(ToolLabels.qualified(toolTile.modelData,toolTile.caption))
                                         :qsTr("Pin %1").arg(ToolLabels.qualified(toolTile.modelData,toolTile.caption))
                             checked:pinned
                             glyph:pinned?toolLibrary.services.glyphSet.pushPin:toolLibrary.services.glyphSet.addSmall
-                            onClicked:toolLibrary.services.togglePin(toolTile.modelData.id)
+                            onClicked:toolLibrary.services.togglePin(toolTile.modelData.id,toolLibrary.target)
                         }
                     }
                 }

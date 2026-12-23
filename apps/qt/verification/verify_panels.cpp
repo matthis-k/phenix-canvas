@@ -207,7 +207,7 @@ int ShellTest::sidebar() {
               "brush touch mode follows the saved toggle and no empty hint blocks the canvas"))return 8;
     if(!check(click("appSettingsSidebarButton")&&click("openDrawingTips")&&visible("drawingTips")&&
               image("qt-drawing-tips")&&click("tipsFingerDrawing")&&canvas->fingerDraw()&&fingerCaption("Draw")&&
-              click("tipsFingerDrawing")&&!canvas->fingerDraw()&&invoke("notebookSidebar","close"),
+              click("tipsFingerDrawing")&&!canvas->fingerDraw()&&invoke("appSettingsSidebar","close"),
               "Settings reopens the guide with the same live finger drawing switch"))return 8;
     if(!check(state(false,false,false)&&click("dockTool-phenix.ink.eraser")&&
               canvas->tool()=="phenix.ink.eraser"&&click("dockTool-phenix.ink.pen")&&
@@ -618,6 +618,51 @@ int ShellTest::sidebar() {
     if(!check(openWheel()&&palette()&&clickAt(ringPoint("menu"))&&visible("quickSettingsPopup")&&
               visible("paletteSelector")&&!visible("radialQuickSettings"),
               "the radial Palette wedge opens the shared palette menu"))return 8;
+
+    // A pinned tool opens its own settings; groups hold whatever was put in.
+    const QString marker="phenix.ink.highlighter",rubber="phenix.ink.eraser";
+    window->resize(1100,900);
+    invoke("toolLibraryPopup","close");
+    canvas->setTool("phenix.ink.pen");
+    settle();
+    if(!check(click("dockTool-phenix.ink.eraser")&&canvas->tool()==rubber&&state(false,true,false)&&
+              click("dockTool-phenix.ink.eraser")&&state(false,false,false),
+              "a single pinned tool opens its settings at once and folds them again"))return 8;
+    auto entries=[&]{return QSettings().value("ui/sidebar").toString();};
+    auto shellCall=[&](const QString &code){
+        QQmlExpression call(qmlContext(window),window,code);call.evaluate();settle();
+        return !call.hasError();
+    };
+    if(!check(shellCall("openLibrary(addSidebarGroup())")&&visible("sidebarGroupName")&&
+              invoke("library-pin-phenix.ink.highlighter","clicked")&&invoke("library-pin-phenix.ink.eraser","clicked")&&
+              findUi("sidebarGroupName")->setProperty("text","Marking")&&invoke("sidebarGroupName","editingFinished")&&
+              image("qt-sidebar-group-tools")&&
+              entries().contains(R"("tools":["phenix.ink.highlighter","phenix.ink.eraser"])")&&entries().contains("Marking"),
+              "any tools can go into a named group of one's own"))return 8;
+    invoke("toolLibraryPopup","close");
+    if(!check(click("dockTool-phenix.ink.highlighter")&&state(true,false,false)&&
+              findUi("dockTool-phenix.ink.highlighter")->property("label").toString()=="Marking"&&
+              click("familyTool-phenix.ink.eraser")&&canvas->tool()==rubber&&state(true,true,false)&&
+              image("qt-sidebar-own-group")&&
+              click("familyTool-phenix.ink.highlighter")&&canvas->tool()==marker,
+              "the group shows its tools and stays open while switching between them"))return 8;
+    if(!check(shellCall("sidebarEditor.open()")&&visible("sidebarEditorPanel")&&image("qt-sidebar-arrange"),
+              "the sidebar has a place to arrange it"))return 8;
+    const auto group=entries().section(R"("id":"custom-)",1).section('"',0,0);
+    if(auto *list=findUi("sidebarEntryList"))
+        QMetaObject::invokeMethod(list,"positionViewAtEnd",Qt::DirectConnection);
+    settle();
+    const auto grip=point(qPrintable("sidebarEntryGrip-custom-"+group+":phenix.ink.eraser"));
+    const auto end=point(qPrintable("sidebarEntry-end:custom-"+group));
+    if(!check(grip.x()>0&&end.x()>0,"grips are visible"))return 8;
+    event(QEvent::MouseButtonPress,grip,Qt::LeftButton,Qt::LeftButton);
+    for(int i=1;i<=6;++i){pause(20);event(QEvent::MouseMove,grip+QPointF(0,(end.y()-grip.y())*i/6.),Qt::NoButton,Qt::LeftButton);}
+    pause(150);
+    if(!check(image("qt-sidebar-arrange-drag"),"drag preview"))return 8;
+    event(QEvent::MouseButtonRelease,QPointF(grip.x(),end.y()),Qt::LeftButton,Qt::NoButton);
+    settle();
+    if(!check(entries().contains(R"("tools":["phenix.ink.highlighter"])"),"dragging a tool past the end of a group takes it out"))return 8;
+    invoke("sidebarEditorPanel","close");
     return 0;
 }
 
@@ -712,7 +757,7 @@ int ShellTest::menus() {
         for(int i=0;i<20&&resources->resourceBusy();++i)settle();
         if(!check(!resources->resourceBusy()&&QFile::remove(source)&&
                   resources->addResourceLink("https://example.com/notes")&&resources->resources().size()==2&&
-                  click("notebooksActionsButton")&&click("notebookResourcesTab")&&visible("resourceSearch"),
+                  click("notebooksActionsButton")&&click("moreNotebookActionsButton")&&click("notebookResourcesTab")&&visible("resourceSearch"),
                   "resource rows include saved files and separate links"))return 8;
         const auto imageEntry=resources->resources().at(1).toMap();
         if(!check(imageEntry.value("mime")=="image/png",
@@ -793,7 +838,7 @@ int ShellTest::menus() {
         const QString diagram="flowchart LR\nStart[Capture] --> End[Reuse]";
         auto *clipboard=QGuiApplication::clipboard();
         clipboard->setText(diagram);
-        if(!check(click("notebooksActionsButton")&&click("notebookResourcesTab")&&
+        if(!check(click("notebooksActionsButton")&&click("moreNotebookActionsButton")&&click("notebookResourcesTab")&&
                   visible("resourceAdd")&&!visible("resourceAddFile")&&!visible("resourceAddLink")&&
                   image("qt-resources-add-button")&&click("resourceAdd")&&
                   visible("resourceSourcePicker")&&visible("resourceBrowseFile"),
@@ -854,7 +899,7 @@ int ShellTest::menus() {
         if(!check(fromFile.value("name")=="Mermaid without extension"&&fromFile.value("mime")=="text/x-mermaid",
                   "file source automatically selects Mermaid over its plain text fallback"))return 8;
         clipboard->setImage(sample);
-        if(!check(click("notebooksActionsButton")&&click("notebookResourcesTab")&&click("resourceAdd")&&
+        if(!check(click("notebooksActionsButton")&&click("moreNotebookActionsButton")&&click("notebookResourcesTab")&&click("resourceAdd")&&
                   visible("resourceClipboardChoice-image")&&click("resourceClipboardChoice-image"),
                   "choose the image interpretation of a clipboard bitmap"))return 8;
         for(int i=0;i<20&&resources->resourceBusy();++i)settle();
@@ -885,30 +930,29 @@ int ShellTest::menus() {
               visible("shareNotebookButton")&&
               previewSource("notebookThumbnail-3").startsWith("data:image/png")&&image("qt-notebook-sidebar"),
               "notebook is attached with quick file actions and rendered page previews")||
-       !check(click("notebookTransferTab")&&visible("notebookTabs")&&
-              visible("exportFromNotebookTab")&&!visible("notebookPagePicker")&&image("qt-notebook-import-export")&&
-              click("notebookResourcesTab")&&visible("notebookTabs")&&visible("notebookResourceLibrary")&&visible("resourceSearch")&&
-              !visible("exportFromNotebookTab")&&image("qt-notebook-resources")&&
-              click("notebookPagesTab")&&visible("notebookPagePicker"),
-              "notebook tabs retain their shell while switching pages, transfer, and resources")||
+       !check(click("moreNotebookActionsButton")&&visible("importPdfNotebookButton")&&!visible("notebookPageList")&&
+              image("qt-notebook-more")&&click("notebookResourcesTab")&&visible("notebookResourceLibrary")&&
+              visible("resourceSearch")&&image("qt-notebook-resources")&&click("backToPages")&&click("backToPages")&&
+              visible("notebookPageList"),
+              "imports and resources are one level below the pages")||
        !check(click("notebookPage-1")&&canvas->notebookPages().value("active").toString()=="1"&&
               !visible("notebookSidebar")&&click("notebooksActionsButton"),
               "the unified Notebook list switches pages directly")||
        !check(click("openNotebookSidebarButton")&&visible("notebookExplorer")&&visible("browseNotebookButton")&&
-              !visible("notebookPagePicker")&&image("qt-open-notebook-sidebar")&&
+              !visible("notebookPageList")&&image("qt-open-notebook-sidebar")&&
               invoke("notebookExplorer","close"),"the explorer has its own attached sidebar until Browse")||
-       !check(click("notebooksActionsButton")&&attached("notebookSidebar",false)&&visible("notebookPagePicker")&&
+       !check(click("notebooksActionsButton")&&attached("notebookSidebar",false)&&visible("notebookPageList")&&
               image("qt-notebook-pages-sidebar")&&click("notebookPage-2"),"page list is attached")||
        !check(window->property("activePaletteName").toString()=="@system","system palette is the clean default")||
        !check(click("notebooksActionsButton")&&click("moreNotebookActionsButton"),"open More notebook actions")||
        !check(click("notebookPalettesButton")&&attached("paletteManager",false)&&
               image("qt-swatches-sidebar")&&invoke("paletteManager","close"),"starter swatches are discoverable from Notebook")||
        !check(click("appSettingsSidebarButton")&&
-              attached("notebookSidebar",false)&&!visible("diagnosticRecordButton")&&image("qt-app-settings-sidebar")&&
-              invoke("notebookSidebar","close"),"app settings have a dedicated section")||
+              attached("appSettingsSidebar",false)&&!visible("diagnosticRecordButton")&&image("qt-app-settings-sidebar")&&
+              invoke("appSettingsSidebar","close"),"app settings have a dedicated section")||
        !check(click("appSettingsSidebarButton")&&click("openDiagnosticsSidebarButton")&&
               visible("diagnosticRecordButton")&&image("qt-diagnostics-sidebar")&&
-              invoke("notebookSidebar","close"),"diagnostics have a dedicated section")||
+              invoke("appSettingsSidebar","close"),"diagnostics have a dedicated section")||
        !check(click("allToolsButton")&&attached("toolLibraryPopup",false)&&image("qt-tools-sidebar")&&
               invoke("toolLibraryPopup","close"),"tools are attached"))return 8;
     const auto diagnostics=[&]{
@@ -927,7 +971,7 @@ int ShellTest::menus() {
     auto *lockedPage=findUi("notebookPage-1");
     if(!check(lockedPage&&!lockedPage->property("enabled").toBool()&&
               canvas->notebookPages().value("active").toString()=="2"&&
-              invoke("notebookPagePicker","close"),"active recording preserves the page baseline"))return 8;
+              invoke("notebookSidebar","close"),"active recording preserves the page baseline"))return 8;
     canvas->setTool("phenix.ink.pen");
     drag({600,230},{700,230});
     if(!check(stopRecording(),"cancelling Save keeps the stopped recording pending")||

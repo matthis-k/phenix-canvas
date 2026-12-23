@@ -8,6 +8,11 @@ ItemDelegate {
     id:utility
     required property var services
     property bool disclosure:false
+    // A setting that is on or off. The owner changes `ticked`.
+    property bool boxed:false
+    property bool ticked:false
+    Accessible.checkable:boxed
+    Accessible.checked:ticked
     implicitHeight:utility.services.touchTarget
     font.pixelSize:15
     Layout.fillWidth:true
@@ -31,6 +36,17 @@ ItemDelegate {
             svg:utility.services.glyphSet.chevronRight
             ink:utility.services.uiOnSurfaceVariant
             width:18;height:18
+        }
+        Rectangle {
+            visible:utility.boxed
+            implicitWidth:20;implicitHeight:20;radius:4
+            color:utility.ticked?utility.services.uiPrimary:"transparent"
+            border.width:2;border.color:utility.ticked?utility.services.uiPrimary:utility.services.uiOnSurfaceVariant
+            CanvasToolIcon {
+                theme:utility.services;visible:utility.ticked
+                anchors.centerIn:parent;width:18;height:18
+                svg:utility.services.glyphSet.check;ink:utility.services.uiSurface
+            }
         }
     }
 }
