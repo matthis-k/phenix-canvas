@@ -114,26 +114,20 @@ inline void paintUniform(QPainter &p,const Geometry &geometry,const QColor &rgb)
     QColor color=rgb;color.setAlphaF(sections[0].alpha);
     p.fillPath(*geometry.nativeContour,QBrush(color));
 }
-inline void paint(QPainter &p,const Geometry &geometry,const QColor &rgb,bool tightTiles=true,const QRegion *dirty=nullptr,bool cullChunks=true,bool parallel=true) {
+inline void paint(QPainter &p,const Geometry &geometry,const QColor &rgb,bool tightTiles=true,bool cullChunks=true,bool parallel=true) {
     if (geometry.count()<2) return;
     const auto device=p.deviceTransform();
     const QRect extent(0,0,p.device()->width(),p.device()->height());
-    if (extent.isEmpty()||(dirty&&dirty->isEmpty())) return;
-    // Dirty regions are supplied in physical device pixels, just like the
-    // retained raster. Never evaluate coverage outside their bounding box.
-    const QRect work=dirty?extent.intersected(dirty->boundingRect()):extent;
-    if(work.isEmpty())return;
-    auto *cache=(!dirty&&tightTiles&&cullChunks&&device.isAffine())?geometry.raster.get():nullptr;
+    if (extent.isEmpty()) return;
+    auto *cache=(tightTiles&&cullChunks&&device.isAffine())?geometry.raster.get():nullptr;
     if(cache)cache->begin(device,extent,rgb);
-    std::vector<CanvasCoverageTile> dirtyRects;
-    if(dirty)for(const auto &r:*dirty)dirtyRects.push_back({r.x(),r.y(),r.width(),r.height()});
     std::vector<CanvasTileKey> cachedKeys;
     const auto retainedKeys=cache?cache->tiles.keys():std::vector<canvas_tiles::Key>{};
     for(const auto &key:retainedKeys)cachedKeys.push_back({int32_t(key.first),int32_t(key.second)});
     std::unique_ptr<CanvasCoveragePlan,decltype(&canvas_coverage_plan_free)> plan(nullptr,canvas_coverage_plan_free);
     if(device.isAffine()){
         plan.reset(canvas_ribbon_plan(geometry.retained.get(),{device.m11(),device.m12(),device.m21(),device.m22(),device.dx(),device.dy()},
-            extent.width(),extent.height(),dirtyRects.data(),dirtyRects.size(),cachedKeys.data(),cachedKeys.size(),tightTiles,cullChunks));
+            extent.width(),extent.height(),cachedKeys.data(),cachedKeys.size(),tightTiles,cullChunks));
     }else{
         // Non-affine mapping is a native backend detail. Keep it late.
         size_t count=0;const auto *sections=geometry.sections(count);
@@ -143,7 +137,7 @@ inline void paint(QPainter &p,const Geometry &geometry,const QColor &rgb,bool ti
             const auto l=device.map(QPointF(s.left_x,s.left_y)),r=device.map(QPointF(s.right_x,s.right_y));
             mapped.push_back({l.x(),l.y(),r.x(),r.y(),s.alpha});
         }
-        plan.reset(canvas_ribbon_mapped_plan(mapped.data(),mapped.size(),extent.width(),extent.height(),dirtyRects.data(),dirtyRects.size(),tightTiles));
+        plan.reset(canvas_ribbon_mapped_plan(mapped.data(),mapped.size(),extent.width(),extent.height(),tightTiles));
     }
     if(!plan)return;
     const auto view=canvas_coverage_plan_view(plan.get());
@@ -214,7 +208,7 @@ inline void paint(QPainter &p,const Geometry &geometry,const QColor &rgb,bool ti
     }
     p.restore();
 }
-inline void paint(QPainter &p,const QJsonArray &sections,const QColor &rgb,bool tightTiles=true,const QRegion *dirty=nullptr){
-    paint(p,prepare(sections),rgb,tightTiles,dirty);
+inline void paint(QPainter &p,const QJsonArray &sections,const QColor &rgb,bool tightTiles=true){
+    paint(p,prepare(sections),rgb,tightTiles);
 }
 }

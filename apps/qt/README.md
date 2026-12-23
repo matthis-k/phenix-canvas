@@ -178,8 +178,8 @@ new touch sequences may navigate normally. Mixed scenarios verify these rules.
 
 The installed app accepts `--benchmark` with `CANVAS_RENDER_ARTIFACT_DIR`.
 CI records per-workload p50/p95/max CPU milliseconds and notebook/ribbon PNGs.
-The comparison uses the old full-tile raster and unconditionally serialized
-input route as same-process references; optimized output must match exactly.
+Where a faster and a direct way exist, both run in the same process and must
+give the same pixels.
 Real plugin ink is exercised at 100/1000/4000 committed strokes, with 32/256/1024
 sample previews and 1080p cold/warm raster. These are CPU-stage measurements,
 not end-to-end display latency or physical tablet FPS. No wall-time threshold
@@ -286,189 +286,20 @@ uses one typed builder and one renderer for both paths, avoiding JSON encoding
 and two decodes per preview. A parity test covers all six brush presets with
 mouse and pen dynamics. No unchanged preview packet is sent twice.
 
-Committed Qt groups now retain decoded painter paths, point batches, uniform
-ribbon contours and style values. Rebuild them only for scene deltas; dynamic
-images, labels and variable-opacity ribbons remain transform-dependent.
-Benchmark rows compare retained geometry with fresh decoding under identical
-culling, checking pixel equality. Ink decoding borrows the JSON tree rather
-than cloning it; tessellation reuses its segment scratch buffer.
+## Sources
 
-Integer device-pixel panning (including pan-tool previews) now shifts the
-retained premultiplied raster in-place and redraws only exposed strips. Dirty
-strips use conservative bounds and original paint order. Zoom, fractional
-pan, scene changes and oversized shifts still fully redraw. The render test
-compares shifted and fresh pixels in multiple directions and tests fractional
-fallback. Mixed pan benchmarks measure the full-redraw and strip paths using
-the same viewport sequence, and require matching final pixels.
+| File | Responsibility |
+| --- | --- |
+| `canvas_item.h` | The canvas as QML sees it, and its state |
+| `canvas_gesture.cpp`, `canvas_input_events.cpp` | Input and the gesture of the current tool |
+| `canvas_navigation.cpp` | Pan, zoom and rotation with their snapping |
+| `canvas_parameters.cpp` | Tool settings, previews and paper-dependent colors |
+| `canvas_pages.cpp`, `canvas_notebook_io.cpp`, `canvas_saved_views.cpp` | Notebooks, pages and views |
+| `canvas_scene_sync.cpp` | Changes arriving from the core |
+| `hybrid_scene.cpp`, `canvas_painting.cpp` | The page with and without a GPU |
+| `prepared_scene.h`, `coverage_fills.h`, `ribbon_raster.h` | Content as Qt can paint it |
 
-Committed scene revisions advance on transactions and undo/redo. Unchanged
-revisions reuse published order and live-ID metadata and skip all document
-object comparisons; Qt requests compact deltas that omit unchanged arrays.
-The full-array C API remains available to the existing Android adapter, with
-the same revision-aware backend. Overlay and interaction are regenerated.
-Benchmarks compare full metadata and compact packets on identical scenes.
-
-Transaction validation now compares unchanged object-order prefixes directly,
-building an ID lookup only for displaced objects. Validation membership sets
-use hash lookups, and pure viewport/selection/settings transactions bypass
-layout reconciliation and document validation when the document is exactly
-unchanged. The mixed and large-notebook benchmarks include actual pan-tool
-commits in addition to the native viewport adapter.
-
-## Core optimization composition
-
-`DocumentChanges` is derived from successful document transactions and undo/redo.
-It feeds geometry/bounds invalidation, revision-aware scene deltas and speculative
-control previews. A revision-scoped shared bounds hierarchy accelerates exact
-point, swept and region queries without any plugin-specific registrations.
-Mutable/speculative contexts retain exhaustive queries. The first hierarchy is
-rebuilt lazily on revision changes; incremental maintenance is future work.
-
-Preview damage derives automatically from hidden-object IDs, replacement
-transforms and conservative bounds already supplied by scene primitives.
-The compositor retains pixels outside old/new extents and renders a clipped
-patch in original stacking order. Unknown or large damage falls back to a
-full transparent layer. Mixed selection/erase benchmarks compare both paths
-and require equal pixels when localized rendering is exercised.
-
-History now retains reversible document changes rather than complete snapshots.
-Objects retain their original positions, resources are Arc-backed, and layer
-and measurement states are retained only when changed. Undo/redo publish the
-same change contract as a forward edit and preserve monotonically allocated
-IDs. Tests round-trip insert/delete/reorder, media assets and layer changes.
-The transaction's temporary validation copy still exists; future work can
-replace that with a mutation journal after measuring the new baseline.
-
-The release benchmark now exercises real rectangle geometry at 1k, 10k and
-100k objects, separately recording cold index construction and warm indexed
-versus exhaustive exact hits. Every timed query must match the reference
-and hit an actual rectangle. Normal tool contexts automatically use the
-index; the exhaustive adapter is a diagnostic reference, not a plugin flag.
-
-Spatial indexes now retain a bounded overlay of additions, transforms and
-suffix deletions from DocumentChanges. Structural reordering, layer changes
-or too many pending changes trigger a lazy rebuild. The post-edit benchmark
-requires exact hits after append and undo at 1k, 10k and 100k objects.
-
-The generic LocalSequence stage reuses a common input prefix with a declared
-right-context dependency window. BrushTool transports typed PreviewState
-through the existing gesture history; plugins do not manage its lifetime.
-Ink composes smoothing and curve generation stages, including all six brush
-presets. The full renderer still receives complete geometry so no compositing
-semantics are weakened. Long-stroke benchmarks discover freehand tools and
-compare full versus incremental preview at 128, 1024 and 4096 samples with
-16 newly appended samples and exact equality of the resulting primitives.
-The spatial and live geometry scaling results are included in CI summaries.
-
-Adaptive ribbon subdivision now caches independent curve pieces using the same
-local sequence mechanism as smoothing and curve generation. The compact
-preview wire protocol automatically derives shared prefixes of path commands,
-ribbon sections and point batches, reconstructing the ordinary scene at the
-host. The Android Java full-packet adapter remains unchanged. Exact packet
-round-trip tests cover append, replacement, truncation and style changes.
-The current protocol still builds full Rust primitives and compares arrays;
-this saves transfer bytes rather than eliminating all serialization work.
-
-Texture deposition now caches local station contributions using the generic
-LocalSequence mechanism. The ordered optical accumulation still folds all
-contributions, including overlapping deposits, and the stateless renderer
-uses a reusable scratch buffer rather than retaining preview state. The Qt
-wire benchmark compares full versus compact updates after the same prefix,
-recording latency and transmitted byte counts with exact scene equality.
-
-Committed scene changes now derive tile damage from old/new retained bounds.
-The 128px physical-pixel tile regions are cleared and repainted in original
-stacking order; append-only draws retain their cheaper path. Unknown bounds,
-relative stacking changes or large damage fall back to a full raster rebuild.
-Paired CI benchmarks exercise real append/undo transactions, scene updates
-and paint at 100, 1000 and 4000 objects, requiring identical final pixels and
-actual localized repair. The raster remains viewport-sized, not a global
-multi-resolution document tile cache.
-
-Pure independent sequence stages now use a bounded ordered execution policy.
-Adaptive curve flattening and retained texture station generation inherit it;
-large changed batches can use up to four available CPU workers, while small
-suffixes remain serial. The serial fold and paint order are unchanged.
-This is a first scheduling mechanism, not a persistent worker pool or a
-parallelization of every document operation. Tests force both serial and
-parallel execution and check output order and short-tail reuse.
-
-The core KeyedFold adapter derives exact incremental keyed reductions from
-LocalSequence's retained prefix. It journals old keyed values and replays
-only the changed suffix, without assuming associative or reversible
-floating-point operations. Graphite accumulation uses it automatically.
-The ordered map is still cloned for immutable history and complete primitive
-emission remains necessary; future persistent structures can replace the
-map without changing the plugin contract.
-
-Exact-transform raster views are retained in a bounded 24 MiB / eight-entry
-LRU, in addition to the active viewport. Revisited zooms can restore pixels
-without recomputation or approximate scaling. Any committed scene change
-invalidates the other views; navigation and overlays preserve them. Integer
-pan keeps its existing strip path. CI compares alternating zoom views with
-fresh rendering and checks pixel equality. This is deliberately a bounded
-viewport cache, not yet a spatially persistent document tile pyramid.
-
-Compact preview encoding now compares retained typed primitives before JSON
-allocation. Only the changed command, point-pair or ribbon-section suffix is
-serialized; full packets use the same encoder. The retained state is a typed
-Scene rather than a deeply cloned JSON tree. Tests expand typed deltas and
-compare with full packets for append, replacement, truncation, style change
-and an early modification that requires a full fallback. Bounds and complete
-primitive emission still require full geometry traversal.
-
-Dirty-region ribbon rendering now propagates physical-pixel damage through
-prepared primitives to the coverage rasterizer. Triangle bounds and tile
-work are clipped before rasterization; each shared section is transformed
-only once. No change is made to sample coverage, maximum-alpha blending or
-stored geometry. CI compares identical painter clips with and without
-internal culling, including disjoint regions and fractional transforms.
-
-Varying-alpha ribbons now retain decoded typed sections with conservative
-32-segment bounds. The renderer culls entire offscreen or undamaged chunks
-before transforming their vertices. This composes with the viewport,
-committed dirty tiles and preview damage paths without brush-specific
-logic. Full coverage remains unchanged, and projective transforms use the
-exhaustive fallback. Benchmarks compare prepared/exhaustive and
-prepared/chunked rendering, including reflected and rotated geometry.
-
-Image primitives now use a shared memory-budgeted decoded-image/LOD cache.
-It retains at most 48 MiB instead of clearing an arbitrary 16-image cache.
-Minification selects a directly filtered level that retains at least two
-texels per projected device pixel on each image axis. Magnification and
-non-affine transforms use the original bounded decoded image; stored
-assets and exports are untouched. The Qt benchmark compares full-resolution
-and adaptive minification on a smooth synthetic fixture, checks a bounded
-channel error, rotated and anisotropic level selection, and eviction.
-This is an image-only approximation, not a vector path simplification.
-
-Independent ribbon coverage tiles share a persistent bounded renderer worker
-pool. Large batches dispatch automatically; small, nested or concurrent
-batches remain serial. QPainter stays exclusively on the calling thread,
-and tile images are composited in order with unchanged coverage semantics.
-Temporary tile images are bounded to sixteen at a time. A standalone C++17
-scheduler test checks repeatability, nested calls, concurrent callers and
-exception recovery without Qt or Rust. The Qt benchmark compares a wide
-pressure ribbon with serial and parallel coverage, requiring exact pixels.
-
-Sparse committed raster tiles can now survive viewport departure at the
-same affine scale and integer pixel phase. Only complete interior tiles
-are retained, with an 8 MiB LRU; the ordinary strip repaint restores
-cached pixels before drawing missing regions. A scene change clears the
-sparse cache, and incompatible transforms fall back to exact rendering.
-The standalone lattice/LRU test is dependency-free. Qt benchmarks compare
-revisited nonidentical views with full redraw and verify exact pixels and
-actual tile reuse. This is a first document-space cache, not a multiscale
-pyramid or selective invalidation of offscreen tiles across document edits.
-
-Active viewport repair and offscreen sparse-tile invalidation now derive
-from the same committed scene classification. Insertions, deletions and
-replacements invalidate tiles intersecting either old or new transformed
-bounds, while unaffected offscreen pixels survive. Relative stacking changes,
-unknown bounds and reset still conservatively clear the cache. Tests cover
-half-open lattice edges, negative coordinates, disjoint old/new bounds and
-byte accounting. The Qt benchmark edits an offscreen stroke, returns to the
-cached region, compares with a full redraw and repeats through undo.
+How a frame is built: [docs/rendering.md](../../docs/rendering.md).
 
 ### Notebook and tools sidebar
 

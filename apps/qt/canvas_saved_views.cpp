@@ -161,10 +161,6 @@ void CanvasItem::publishPlacementRaster(const QString &id,const QImage &image) {
     if(preview->placementRaster.cacheKey()==image.cacheKey())return;
     preview->placementRaster=image;
     entry->generation=++m_hybridGroupGeneration;
-    ++m_hybridSerial;
-    m_cache={};m_cachedCount=0;m_viewCache.clear();
-    std::vector<canvas_tiles::Damage> damage;
-    if(addTileDamage(id,damage))m_worldTileInvalidations+=m_worldTiles.invalidate(damage);
-    else{m_worldTiles.clear();m_tileAnchorValid=false;}
+    ++m_sceneRevision;
     repaintDocumentPaint();
 }

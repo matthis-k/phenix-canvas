@@ -155,8 +155,6 @@ bool canvas_ordered_bounds_should_rebuild(const CanvasOrderedBounds *index);
 CanvasOrderedQuery *canvas_ordered_bounds_query(const CanvasOrderedBounds *index,CanvasDamageRect bounds,const size_t *required,size_t count);
 CanvasOrderedQueryView canvas_ordered_query_view(const CanvasOrderedQuery *query);
 void canvas_ordered_query_free(CanvasOrderedQuery *query);
-typedef struct CanvasDamagePixels { int32_t x,y,width,height; bool full; } CanvasDamagePixels;
-CanvasDamagePixels canvas_render_damage(const CanvasDamageRect *rects,size_t count,bool known,double width,double height,double padding);
 // Physical-pixel lattice: 256px interior plus 4px gutter on each edge.
 enum { CANVAS_RASTER_TILE_SIDE=256, CANVAS_RASTER_TILE_GUTTER=4, CANVAS_RASTER_MAX_TILES=256 };
 typedef struct CanvasRasterTile { int64_t key_x,key_y; double screen_x,screen_y; } CanvasRasterTile;
@@ -169,12 +167,20 @@ typedef struct CanvasRasterBatchView { const CanvasRasterBatch *work; size_t cou
 CanvasRasterPlan *canvas_raster_plan(CanvasDamageRect extent,double x,double y,const CanvasDamageRect *objects,size_t count);
 CanvasRasterPlanView canvas_raster_plan_view(const CanvasRasterPlan *plan);
 void canvas_raster_plan_free(CanvasRasterPlan *plan);
+// Tiles to prepare: visible ones in plan order, then the others by distance.
+size_t canvas_raster_plan_priority(const CanvasRasterPlan *plan,CanvasDamageRect visible,double x,double y,size_t *order,size_t count);
 CanvasRasterBatches *canvas_raster_batches(const CanvasRasterPlan *plan,const uint8_t *cold,size_t count);
 CanvasRasterBatchView canvas_raster_batches_view(const CanvasRasterBatches *batches);
 void canvas_raster_batches_free(CanvasRasterBatches *batches);
-enum { CANVAS_RETAINED_TILE_SIDE=128 };
-size_t canvas_render_complete_tiles(int64_t x,int64_t y,int32_t w,int32_t h,CanvasRasterTile *out,size_t capacity);
-bool canvas_render_tile_contained(int64_t x,int64_t y,int64_t tx,int64_t ty,int32_t w,int32_t h);
+// Whole pixels move a tile, the rest is part of its identity.
+typedef struct CanvasPhase { double grid,phase; } CanvasPhase;
+CanvasPhase canvas_render_phase(double pixels);
+typedef struct CanvasTileMember { CanvasDamageRect bounds; uint64_t identity; } CanvasTileMember;
+typedef struct CanvasTilePatch { int32_t x,y,width,height; } CanvasTilePatch;
+// The part of a tile to repaint after an edit; false for the whole tile.
+bool canvas_render_patch(const CanvasTileMember *before,size_t before_count,const CanvasTileMember *after,size_t after_count,int64_t key_x,int64_t key_y,CanvasTilePatch *out);
+// Number groups of touching rectangles. Unknown bounds join everything.
+bool canvas_render_touching(const CanvasDamageRect *bounds,size_t count,size_t *out);
 // Thread-confined native resource cache. The core releases each resource
 // via its backend destructor, including rejected insertions.
 typedef struct CanvasTileCache CanvasTileCache;
@@ -243,6 +249,15 @@ bool canvas_ribbon_changed_bounds(const CanvasRibbonGeometry *ribbon,const Canva
 // A CPU coverage plan is created at paint time, not during scene preparation.
 typedef struct CanvasCoveragePlan CanvasCoveragePlan;
 typedef struct CanvasRenderAffine { double xx,xy,yx,yy,tx,ty; } CanvasRenderAffine;
+// What stays painted while the camera moves. Areas are in the space of the
+// frozen camera: shown in logical units, prepare in physical pixels.
+typedef struct CanvasCamera CanvasCamera;
+typedef struct CanvasCameraRequest { CanvasRenderAffine view; double width,height,pixel_ratio; bool moving,changed,ahead; } CanvasCameraRequest;
+typedef struct CanvasCameraFrame { CanvasRenderAffine frozen,drift; CanvasDamageRect shown,prepare; double ahead_x,ahead_y; bool reuse; } CanvasCameraFrame;
+CanvasCamera *canvas_camera_new(void);
+void canvas_camera_free(CanvasCamera *camera);
+CanvasCameraFrame canvas_camera_frame(CanvasCamera *camera,CanvasCameraRequest request);
+void canvas_camera_painted(CanvasCamera *camera,bool reusable);
 // Ordered CPU contact paint; initialized premultiplied RGBA float pixels.
 // Pixel coordinates map to local paper via paper_from_pixel.
 bool canvas_contact_chunk_paint_tile(const CanvasContactChunk *chunk,CanvasRenderAffine paper_from_pixel,size_t width,size_t height,float (*rgba)[4],size_t pixel_count);
@@ -260,8 +275,8 @@ typedef struct CanvasCoveragePlanView {
     const CanvasTileWork *tiles;
     size_t tile_count;
 } CanvasCoveragePlanView;
-CanvasCoveragePlan *canvas_ribbon_plan(const CanvasRibbonGeometry *ribbon,CanvasRenderAffine transform,int32_t width,int32_t height,const CanvasCoverageTile *dirty,size_t dirty_count,const CanvasTileKey *cached,size_t cached_count,bool tight,bool cull);
-CanvasCoveragePlan *canvas_ribbon_mapped_plan(const CanvasRibbonSection *sections,size_t count,int32_t width,int32_t height,const CanvasCoverageTile *dirty,size_t dirty_count,bool tight);
+CanvasCoveragePlan *canvas_ribbon_plan(const CanvasRibbonGeometry *ribbon,CanvasRenderAffine transform,int32_t width,int32_t height,const CanvasTileKey *cached,size_t cached_count,bool tight,bool cull);
+CanvasCoveragePlan *canvas_ribbon_mapped_plan(const CanvasRibbonSection *sections,size_t count,int32_t width,int32_t height,bool tight);
 CanvasCoveragePlanView canvas_coverage_plan_view(const CanvasCoveragePlan *plan);
 void canvas_coverage_plan_free(CanvasCoveragePlan *plan);
 // Immutable local geometry, independent of native path and polygon objects.

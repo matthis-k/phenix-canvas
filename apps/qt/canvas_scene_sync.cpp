@@ -55,86 +55,11 @@ void CanvasItem::reload(bool reset) {
         fail("Scene update failed");return;
     }
     const auto nextOrder = appendPacket?QJsonArray{}:(scene.contains("order")?scene.value("order").toArray():m_order);
-    // Saved raster views are only valid for the same committed scene.
-    // Overlay/settings/viewport updates never invalidate them.
     bool sceneChanged=reset||appendPacket||nextOrder!=m_order;
     for(const auto &value:scene.value("groups").toArray()){
         if(!value.toObject().value("object").isNull()){sceneChanged=true;break;}
     }
-    if(sceneChanged){m_viewCache.clear();++m_hybridSerial;}
-    // Append-only scene deltas can extend the existing raster. Any
-    // reordering, deletion or change to an existing object invalidates it.
-    bool appendOnly = !reset && (appendPacket||nextOrder.size()>=oldCount);
-    // On unchanged order there is no prefix scan. Existing-group
-    // membership is already represented by the retained group map.
-    if(appendOnly && !appendPacket && nextOrder!=m_order) {
-        for(qsizetype i=0;i<m_order.size();++i) {
-            if(m_order.at(i)!=nextOrder.at(i)){appendOnly=false;break;}
-        }
-    }
-    if(appendOnly) for(const auto &value:scene.value("groups").toArray()) {
-        const auto id=value.toObject().value("object");
-        if(!id.isNull() && m_preparedGroups.contains(key(id))) {appendOnly=false;break;}
-    }
-    // Derive damage from the old and new retained scene. A relative
-    // stacking change of surviving objects is deliberately conservative.
-    // An append-only update still uses the cheaper append painter.
-    // Coverage paths participate in a layer-wide union, but an
-    // ordinary pen edit on a highlighted page does not change that
-    // union. Only invalidate all tiles when coverage itself changes.
-    bool coverageChange=false;
-    if(sceneChanged){
-        if(!appendPacket){
-            const QSet<QString> nextIds=[&]{QSet<QString> result;for(const auto &id:nextOrder)result.insert(key(id));return result;}();
-            for(const auto &id:m_order){
-                const auto k=key(id);const auto old=m_preparedGroups.constFind(k);
-                if(old!=m_preparedGroups.cend()&&old->coverageCount&&!nextIds.contains(k)){coverageChange=true;break;}
-            }
-        }
-        for(qsizetype i=0;!coverageChange&&i<groups.size();++i){
-            const auto id=groups.at(i).toObject().value("object");
-            if(id.isNull())continue;
-            const auto old=m_preparedGroups.constFind(key(id));
-            coverageChange=incoming[size_t(i)].coverageCount||(old!=m_preparedGroups.cend()&&old->coverageCount);
-        }
-        // Even a plain appended mark belongs underneath the layer's
-        // highlighter union, so the simple append painter is unsafe.
-        if(m_uniformCoverage||coverageChange)appendOnly=false;
-    }
-    bool repair=!coverageChange&&!appendOnly&&!reset&&m_repairCommitted&&!m_cache.isNull()&&m_cachedCount==m_order.size();
-    QRegion damage;
-    QSet<QString> changedIds;
-    // Classify once for both the active viewport and offscreen tiles.
-    // Relative stacking changes conservatively invalidate all retained
-    // pixels; insertion, deletion and replacement share local bounds.
-    bool preserveTiles=!coverageChange&&sceneChanged&&!reset&&m_tileAnchorValid&&m_worldTiles.bytes()>0;
-    std::vector<canvas_tiles::Damage> tileDamage;
-    QSet<QString> newIds;
-    if((repair||preserveTiles)&&appendPacket){
-        // Known suffix: no surviving object moved or disappeared.
-        changedIds=appendedIds;newIds=appendedIds;
-    }else if(repair||preserveTiles){
-        QSet<QString> oldIds;
-        for(const auto &v:m_order)oldIds.insert(key(v));
-        for(const auto &v:nextOrder)newIds.insert(key(v));
-        QJsonArray oldCommon,newCommon;
-        for(const auto &v:m_order)if(newIds.contains(key(v)))oldCommon.append(v);else changedIds.insert(key(v));
-        for(const auto &v:nextOrder)if(oldIds.contains(key(v)))newCommon.append(v);else changedIds.insert(key(v));
-        const bool orderStable=oldCommon==newCommon;
-        repair=repair&&orderStable;preserveTiles=preserveTiles&&orderStable;
-        for(const auto &value:scene.value("groups").toArray()){
-            const auto id=value.toObject().value("object");
-            if(!id.isNull())changedIds.insert(key(id));
-        }
-        for(const auto &id:changedIds){
-            if(!oldIds.contains(id))continue;
-            if(repair&&!addCommittedDamage(id,damage))repair=false;
-            if(preserveTiles&&!addTileDamage(id,tileDamage))preserveTiles=false;
-        }
-    }
-    if (!appendOnly&&!repair) {
-        m_cache={}; m_cachedCount=0;
-    }
+    if(sceneChanged)++m_sceneRevision;
     if (reset) m_preparedGroups.clear();
     const auto previousOrder=appendPacket?QJsonArray{}:m_order;
     m_sceneWireRevision=revision;
@@ -182,30 +107,9 @@ void CanvasItem::reload(bool reset) {
         }
     }
     if(sceneChanged){
-        m_uniformCoverage=appendPacket?(m_uniformCoverage||coverageChange):coverageDocument();
         // The GUI thread owns index mutation. Qt's scene sync runs
         // while that thread is blocked, so the renderer sees one snapshot.
         updateSceneBounds(previousOrder,groups,reset,appendPacket?oldCount:-1);
-    }
-    if(repair||preserveTiles){
-        for(const auto &id:changedIds){
-            if(!newIds.contains(id))continue;
-            if(repair&&!addCommittedDamage(id,damage))repair=false;
-            if(preserveTiles&&!addTileDamage(id,tileDamage))preserveTiles=false;
-        }
-    }
-    if(sceneChanged){
-        if(preserveTiles)m_worldTileInvalidations+=m_worldTiles.invalidate(tileDamage);
-        else{m_worldTiles.clear();m_tileAnchorValid=false;}
-    }
-    if(repair){
-        const auto area=damage.boundingRect();
-        if(qint64(area.width())*area.height()>qint64(m_cache.width())*m_cache.height()/2)repair=false;
-        if(repair){
-            repaintCommittedDamage(damage);
-            m_cachedCount=m_order.size();
-            ++m_committedRepairs;
-        }else{m_cache={};m_cachedCount=0;}
     }
     const double oldScale=viewScale(),oldRotation=viewRotation();
     const auto nextView=scene.value("view").toObject();
@@ -224,10 +128,7 @@ void CanvasItem::reload(bool reset) {
     const auto requested = scene.value("requested_tool").toString();
     if (!requested.isEmpty() && isGesture(requested) && requested != m_tool) { m_tool = requested; emit toolChanged(); }
     m_hover = {};
-    // An implicit full QQuickPaintedItem update can be narrowed by
-    // subsequent cursor damage before Qt syncs. Commit a real rectangle
-    // for scene/view changes; hover-only updates still stay local.
-    if(cameraOnly&&!hadExtras&&!extras()&&m_hybrid)QQuickPaintedItem::update();
-    else if(sceneChanged||viewChanged)repaintDocumentPaint();
+    // A moved camera alone keeps the prepared scene.
+    if(cameraOnly&&!hadExtras&&!extras())QQuickPaintedItem::update();
     else update();
 }

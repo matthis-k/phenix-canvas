@@ -1,5 +1,5 @@
 //! Narrow native presentation ABI. All computation lives in canvas-render.
-use canvas_render::{coverage::{self,Tile,Triangle},damage::{self,Pixels,Rect},sampling};
+use canvas_render::{coverage::{self,Tile,Triangle},damage::Rect,sampling};
 /// # Safety
 /// For a nonempty buffer passing the guards, the caller must keep one allocation
 /// of initialized elements readable and immutable for the returned lifetime.
@@ -12,22 +12,6 @@ unsafe fn slice<'a,T>(ptr:*const T,len:usize)->Option<&'a [T]>{
         std::slice::from_raw_parts(ptr,len)
     })
 }
-/// # Safety
-/// A non-null rects array must contain count initialized records readable for the call.
-/// A null array with nonzero count requests the full-damage fallback.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_render_damage(rects:*const Rect,count:usize,known:bool,width:f64,height:f64,padding:f64)->Pixels{
-    let full=Pixels{full:true,..Pixels::default()};
-    super::guard(full,||{
-        let Some(rects)=(unsafe {
-            // SAFETY: The host keeps count damage rectangles readable until frame damage is
-            // computed.
-            slice(rects,count)
-        })else{return Ok(full);};
-        Ok(damage::frame_damage(rects,known,width,height,padding))
-    })
-}
-
 use canvas_render::bounds::OrderedBounds;
 /// # Safety
 /// For nonzero `count`, `bounds` must cover `count` aligned, initialized rectangles in one
@@ -126,7 +110,7 @@ pub unsafe extern "C" fn canvas_ordered_query_free(query:*mut OrderedQuery){
     });}
 }
 
-use canvas_render::tiles::{self,CacheKey,RasterTile,RasterPlan,RasterWork,RasterBatches,RasterBatch};
+use canvas_render::tiles::{self,CacheKey,RasterPlan,RasterWork,RasterBatches,RasterBatch};
 #[repr(C)]
 pub struct RasterPlanView{work:*const RasterWork,count:usize,members:*const usize,member_count:usize}
 #[repr(C)]
@@ -200,6 +184,86 @@ pub unsafe extern "C" fn canvas_raster_batches_free(batches:*mut RasterBatches){
         // SAFETY: The owner returns the original batch Box once after all array views expire.
         Box::from_raw(batches)
     });}
+}
+/// Order in which to prepare the plan's tiles; returns how many are visible.
+///
+/// # Safety
+/// `plan` must be null or a live raster plan. `order` must be null or cover `count` aligned
+/// slots in one exclusively writable allocation. It is written only if `count` is the number
+/// of tiles in the plan.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_raster_plan_priority(plan:*const RasterPlan,visible:Rect,x:f64,y:f64,order:*mut usize,count:usize)->usize{
+    super::guard(0,||{
+        let Some(plan)=(unsafe {
+            // SAFETY: The host keeps the plan alive and unchanged for the call.
+            plan.as_ref()
+        })else{return Ok(0);};
+        if order.is_null()||!order.is_aligned()||count!=plan.work.len(){return Ok(0);}
+        let (sorted,shown)=tiles::priority(plan,visible,x,y);
+        // SAFETY: The order holds one entry per tile, which is exactly the caller's capacity.
+        unsafe{std::ptr::copy_nonoverlapping(sorted.as_ptr(),order,sorted.len());}
+        Ok(shown)
+    })
+}
+use canvas_render::camera::{self,Camera,Frame,Patch,Phase,Request};
+#[no_mangle]
+pub extern "C" fn canvas_camera_new()->*mut Camera{Box::into_raw(Box::default())}
+/// # Safety
+/// Pass null or an original camera from `canvas_camera_new`, once, after its last use.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_camera_free(camera:*mut Camera){
+    if !camera.is_null(){drop(unsafe {
+        // SAFETY: The owner returns the original camera Box exactly once.
+        Box::from_raw(camera)
+    });}
+}
+/// # Safety
+/// `camera` must be a live camera, exclusively accessible for the call.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_camera_frame(camera:&mut Camera,request:Request)->Frame{camera.frame(&request)}
+/// # Safety
+/// `camera` must be a live camera, exclusively accessible for the call.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_camera_painted(camera:&mut Camera,reusable:bool){camera.painted(reusable);}
+#[no_mangle]
+pub extern "C" fn canvas_render_phase(pixels:f64)->Phase{Phase::of(pixels)}
+/// Returns false when the whole tile must be painted.
+///
+/// # Safety
+/// For nonzero counts, `before` and `after` must each cover that many aligned, initialized
+/// members, readable and unchanged throughout the call.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_render_patch(before:*const camera::Member,before_count:usize,after:*const camera::Member,after_count:usize,key_x:i64,key_y:i64,out:&mut Patch)->bool{
+    super::guard(false,||{
+        let Some((before,after))=unsafe {
+            // SAFETY: The caller lends before_count initialized members.
+            slice(before,before_count)
+        }.zip(unsafe {
+            // SAFETY: The caller lends after_count initialized members.
+            slice(after,after_count)
+        })else{return Ok(false);};
+        Ok(camera::patch(before,after,key_x,key_y).map(|patch|*out=patch).is_some())
+    })
+}
+/// Number the groups of touching rectangles, in order of first appearance.
+///
+/// # Safety
+/// For nonzero `count`, `bounds` must cover `count` aligned, initialized rectangles and `out`
+/// as many aligned slots in a separate, exclusively writable allocation.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_render_touching(bounds:*const Rect,count:usize,out:*mut usize)->bool{
+    super::guard(false,||{
+        let Some(bounds)=(unsafe {
+            // SAFETY: The caller lends count initialized rectangles.
+            slice(bounds,count)
+        })else{return Ok(false);};
+        if count==0{return Ok(true);}
+        if out.is_null()||!out.is_aligned(){return Ok(false);}
+        let groups=camera::touching(bounds);
+        // SAFETY: There is one group number per rectangle, and as many separate output slots.
+        unsafe{std::ptr::copy_nonoverlapping(groups.as_ptr(),out,groups.len());}
+        Ok(true)
+    })
 }
 /// Native backend resource. Its destructor remains backend-defined; all
 /// lifetime transitions are synchronous on the calling cache-owner thread.
@@ -541,27 +605,6 @@ pub unsafe extern "C" fn canvas_tile_cache_invalidate(cache:*mut NativeTileCache
         Ok(c.invalidate(scope,damage))
     })
 }
-/// Returns required record count, writing only when capacity is sufficient.
-///
-/// # Safety
-/// Pass null for a size query or provide `capacity` aligned raster tile slots in a single
-/// exclusively writable allocation.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_render_complete_tiles(x:i64,y:i64,w:i32,h:i32,out:*mut RasterTile,capacity:usize)->usize{
-    super::guard(0,||{
-        let Some(tiles)=tiles::complete(x,y,w,h)else{return Ok(0);};
-        if tiles.len()<=capacity&&!tiles.is_empty()&&!out.is_null()&&out.is_aligned(){
-            // SAFETY: The capacity check covers every owned tile and the caller grants separate
-            // writable output slots.
-            unsafe{std::ptr::copy_nonoverlapping(tiles.as_ptr(),out,tiles.len());}
-        }
-        Ok(tiles.len())
-    })
-}
-#[no_mangle]
-pub extern "C" fn canvas_render_tile_contained(x:i64,y:i64,tx:i64,ty:i64,w:i32,h:i32)->bool{
-    tiles::contained(x,y,tx,ty,w,h)
-}
 #[no_mangle]
 pub extern "C" fn canvas_render_preload_allowed(elapsed_ns:u64,completed:usize,idle:bool)->bool{
     use canvas_render::schedule::Budget;
@@ -709,6 +752,44 @@ mod tests{
     }
 
     #[test]
+    fn camera_and_tile_repair_match_their_rules_and_reject_missing_input() {
+        use canvas_render::{camera::{Member,Screen},plan::Affine};
+        let whole = Rect { left: 0., top: 0., right: 600., bottom: 200. };
+        let (a, b) = (Member { bounds: Rect { right: 9., bottom: 9., ..whole }, identity: 1 },
+            Member { bounds: Rect { left: 20., top: 20., right: 40., bottom: 30. }, identity: 2 });
+        let mut patch = Patch::default();
+        let mut order = [9usize; 3];
+        let mut groups = [9usize; 2];
+        // SAFETY: Arrays are passed with their exact lengths and every handle is
+        // live until its single release. The adapters reject null arrays unread.
+        unsafe {
+            let camera = canvas_camera_new();
+            let mut request = Request { view: Affine::IDENTITY, screen: Screen { width: 800., height: 600., pixel_ratio: 1. },
+                moving: false, changed: true, ahead: true };
+            assert!(!canvas_camera_frame(&mut *camera, request).reuse);
+            canvas_camera_painted(&mut *camera, true);
+            (request.moving, request.changed, request.view.tx) = (true, false, 12.);
+            assert!(canvas_camera_frame(&mut *camera, request).reuse);
+            canvas_camera_free(camera);
+
+            assert!(canvas_render_patch([a, b].as_ptr(), 2, &a, 1, 0, 0, &mut patch));
+            assert_eq!(patch, Patch { x: 24, y: 24, width: 20, height: 10 });
+            assert!(!canvas_render_patch(std::ptr::null(), 2, &a, 1, 0, 0, &mut patch));
+
+            let plan = canvas_raster_plan(whole, 0., 0., &whole, 1);
+            assert_eq!(canvas_raster_plan_priority(plan, Rect { left: 300., right: 400., ..whole }, 0., 0., order.as_mut_ptr(), 2), 0);
+            assert_eq!(order, [9; 3]);
+            assert_eq!(canvas_raster_plan_priority(plan, Rect { left: 300., right: 400., ..whole }, 0., 0., order.as_mut_ptr(), 3), 1);
+            assert_eq!(order, [1, 0, 2]);
+            canvas_raster_plan_free(plan);
+
+            assert!(canvas_render_touching([a.bounds, b.bounds].as_ptr(), 2, groups.as_mut_ptr()));
+            assert_eq!(groups, [0, 1]);
+            assert!(!canvas_render_touching(std::ptr::null(), 2, groups.as_mut_ptr()));
+        }
+    }
+
+    #[test]
     fn native_outputs_initialize_caller_storage() {
         use std::mem::MaybeUninit;
 
@@ -766,15 +847,6 @@ mod tests{
 
     #[test]
     fn native_calls_match_safe_render_api(){
-        let rect=Rect{left:1.,top:2.,right:8.,bottom:12.};
-        // SAFETY: The stack rectangle is initialized and borrowed for exactly one record.
-        let actual=unsafe{canvas_render_damage(&rect,1,true,640.,480.,4.)};
-        assert_eq!(actual,damage::frame_damage(&[rect],true,640.,480.,4.));
-        assert!(unsafe {
-            // SAFETY: The adapter rejects a nonempty null rectangle buffer before attempting a
-            // read.
-            canvas_render_damage(std::ptr::null(),1,true,640.,480.,4.)
-        }.full);
         assert_eq!(canvas_render_image_level(2048,2048,100.,100.),3);
         let tile=Tile{x:0,y:0,width:2,height:2};
         let t=Triangle{vertices:[
@@ -877,34 +949,28 @@ pub unsafe extern "C" fn canvas_ribbon_changed_bounds(ribbon:*const Ribbon,prior
 /// # Safety
 /// The geometry handle and all input arrays must be readable for the call.
 #[no_mangle]
-pub unsafe extern "C" fn canvas_ribbon_plan(ribbon:*const Ribbon,transform:Affine,width:i32,height:i32,dirty:*const Tile,dirty_count:usize,cached:*const TileKey,cached_count:usize,tight:bool,cull:bool)->*mut CoveragePlan{
+pub unsafe extern "C" fn canvas_ribbon_plan(ribbon:*const Ribbon,transform:Affine,width:i32,height:i32,cached:*const TileKey,cached_count:usize,tight:bool,cull:bool)->*mut CoveragePlan{
     super::guard(std::ptr::null_mut(),||{
-        let (Some(r),Some(dirty),Some(cached))=(unsafe {
+        let (Some(r),Some(cached))=(unsafe {
             // SAFETY: The host holds the ribbon live while planning.
             ribbon.as_ref()
-        },unsafe {
-            // SAFETY: The dirty list has dirty_count stable tile records.
-            slice(dirty,dirty_count)
         },unsafe {
             // SAFETY: The cache list has cached_count stable tile keys.
             slice(cached,cached_count)
         })else{return Ok(std::ptr::null_mut());};
-        Ok(Box::into_raw(Box::new(plan::ribbon_plan(r,transform,width,height,dirty,cached,tight,cull))))
+        Ok(Box::into_raw(Box::new(plan::ribbon_plan(r,transform,width,height,cached,tight,cull))))
     })
 }
 /// # Safety
-/// The mapped section and dirty arrays must be readable for the call.
+/// The mapped sections must be readable for the call.
 #[no_mangle]
-pub unsafe extern "C" fn canvas_ribbon_mapped_plan(sections:*const Section,count:usize,width:i32,height:i32,dirty:*const Tile,dirty_count:usize,tight:bool)->*mut CoveragePlan{
+pub unsafe extern "C" fn canvas_ribbon_mapped_plan(sections:*const Section,count:usize,width:i32,height:i32,tight:bool)->*mut CoveragePlan{
     super::guard(std::ptr::null_mut(),||{
-        let (Some(sections),Some(dirty))=(unsafe {
+        let Some(sections)=(unsafe {
             // SAFETY: The host supplies count initialized mapped sections.
             slice(sections,count)
-        },unsafe {
-            // SAFETY: The dirty list is readable for dirty_count tiles during planning.
-            slice(dirty,dirty_count)
         })else{return Ok(std::ptr::null_mut());};
-        Ok(Box::into_raw(Box::new(plan::mapped_plan(sections,width,height,dirty,tight))))
+        Ok(Box::into_raw(Box::new(plan::mapped_plan(sections,width,height,tight))))
     })
 }
 #[repr(C)]

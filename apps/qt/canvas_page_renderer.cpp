@@ -124,12 +124,12 @@ QImage CanvasItem::renderPage(CanvasPageOutput *snapshot,QColor fallback,int lon
             p.restore();
         }
         p.save();p.setWorldTransform(g.transform,true);
-        if(g.contact&&!paintContactWith(&p,g,nullptr,nullptr)){p.restore();return {};}
+        if(g.contact&&!paintContact(&p,g)){p.restore();return {};}
         for(size_t i=0;i<g.primitives.size();++i){
             const auto &primitive=g.primitives[i];
             if(i<g.coverageCount&&collectCoverage(primitive,g.transform,coverage))continue;
             if(primitive.kind==PreparedPrimitive::Kind::Dynamic && primitive.dynamic.contains("label"))continue;
-            paintPreparedWith(&p,primitive,nullptr,true,media,loadAsset,false);
+            paintPreparedWith(&p,primitive,true,media,loadAsset,false);
         }
         p.restore();
     }

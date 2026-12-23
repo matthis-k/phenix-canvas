@@ -4,10 +4,6 @@
 //! composition barriers, hidden replacements, or preview transforms.
 use crate::damage::Rect;
 use std::collections::BTreeMap;
-
-fn intersects(a:Rect,b:Rect)->bool{
-    a.left<=b.right&&a.right>=b.left&&a.top<=b.bottom&&a.bottom>=b.top
-}
 #[derive(Clone,Copy)]
 struct Entry<T>{bounds:Rect,value:T}
 enum Node<T>{Leaf{bounds:Rect,entries:Vec<Entry<T>>},Branch{bounds:Rect,left:Box<Node<T>>,right:Box<Node<T>>}}
@@ -25,10 +21,10 @@ impl<T:Copy> Node<T>{
     }
     fn query(&self,b:Rect,valid:bool,out:&mut Vec<T>){
         match self{
-            Self::Leaf{bounds,entries}=>if !valid||intersects(*bounds,b){
-                out.extend(entries.iter().filter(|e|!valid||intersects(e.bounds,b)).map(|e|e.value));
+            Self::Leaf{bounds,entries}=>if !valid||bounds.intersects(b){
+                out.extend(entries.iter().filter(|e|!valid||e.bounds.intersects(b)).map(|e|e.value));
             },
-            Self::Branch{bounds,left,right}=>if !valid||intersects(*bounds,b){
+            Self::Branch{bounds,left,right}=>if !valid||bounds.intersects(b){
                 left.query(b,valid,out);right.query(b,valid,out);
             }
         }
@@ -83,7 +79,7 @@ impl OrderedBounds{
         self.tree.query(bounds,out);
         out.retain(|i|!self.delta.contains_key(i));
         out.extend(self.delta.iter().filter_map(|(&i,b)|{
-            b.filter(|b|!bounds.valid()||!b.valid()||intersects(*b,bounds)).map(|_|i)
+            b.filter(|b|!bounds.valid()||!b.valid()||b.intersects(bounds)).map(|_|i)
         }));
         out.extend_from_slice(required);
         out.sort_unstable();out.dedup();
@@ -109,7 +105,7 @@ mod tests{
             let required=[100_001,100_128,100_001];
             index.query(query,&required,&mut out);
             let want:Vec<_>=expected.iter().enumerate().filter_map(|(i,b)|b.filter(|b|
-                required.contains(&i)||!query.valid()||!b.valid()||intersects(*b,query)).map(|_|i)).collect();
+                required.contains(&i)||!query.valid()||!b.valid()||b.intersects(query)).map(|_|i)).collect();
             assert_eq!(out,want);
         }
         assert!(!index.should_rebuild());

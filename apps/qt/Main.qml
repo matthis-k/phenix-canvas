@@ -723,6 +723,7 @@ ApplicationWindow {
         advancedColor.saturation=hi===0?0:delta/hi
         advancedColor.brightness=hi
     }
+    readonly property alias glyphSet:glyphs
     // Shared application chrome; tool and mode glyphs stay plugin-owned.
     QtObject {
         id:glyphs
@@ -750,7 +751,6 @@ ApplicationWindow {
     }
     component ToolGlyph: CanvasToolIcon { theme:root }
 
-    // Plugin-provided semantic help, usable by hover or a touch tap.
     // A single live reference stroke and optional help sweeps use the
     // document renderer. Slider tracks are purely semantic illustrations.
     // At most one detached native render batch; while it runs, retain
@@ -834,99 +834,9 @@ ApplicationWindow {
             }
         }
     }
-    // Plugin-provided semantic help, usable by hover or a touch tap.
-    component SettingField: CanvasSettingField {
-        surface:root.uiContainer
-        outline:root.uiOutline
-        focusOutline:root.uiFocus
-        muted:root.uiOnSurfaceVariant
-        foreground:root.uiOnSurface
-        targetHeight:root.touchTarget
-    }
-    // Use the same card for plugin-provided method and variant choices.
-    // Labels determine row height; a narrow panel never trades a name for “…”.
-    component SettingOptionCard: ToolButton {
-        id:optionCard
-        required property var presentation
-        property string glyphObjectName:""
-        Layout.fillWidth:true
-        Layout.fillHeight:true
-        Layout.minimumWidth:root.touchTarget
-        Layout.preferredWidth:1
-        Layout.minimumHeight:72
-        Layout.preferredHeight:Math.max(72, contentItem.implicitHeight+topPadding+bottomPadding)
-        padding:6
-        topInset:0
-        bottomInset:0
-        Accessible.name:text
-        Accessible.checkable:true
-        Accessible.checked:checked
-        ToolTip.visible:hovered
-        ToolTip.text:text
-        background:Rectangle {
-            radius:8
-            color:optionCard.checked?root.uiSelected:optionCard.down||optionCard.hovered?root.uiContainer:"transparent"
-            border.color:optionCard.checked||optionCard.visualFocus?root.uiPrimary:root.uiOutline
-            border.width:optionCard.checked||optionCard.visualFocus?2:1
-        }
-        contentItem:ColumnLayout {
-            spacing:SettingGap.related
-            ChoiceGlyph {
-                objectName:optionCard.glyphObjectName
-                Layout.alignment:Qt.AlignHCenter
-                Layout.preferredWidth:32
-                Layout.preferredHeight:32
-                presentation:optionCard.presentation
-            }
-            Label {
-                Layout.fillWidth:true
-                Layout.minimumWidth:0
-                text:optionCard.text
-                horizontalAlignment:Text.AlignHCenter
-                wrapMode:Text.Wrap
-                font.pixelSize:12
-                color:root.uiOnSurface
-            }
-        }
-    }
-    component ParameterHelp: ToolButton {
-        id:help
-        property string description:""
-        visible:description.length>0
-        Layout.preferredWidth:26;Layout.preferredHeight:26
-        padding:0;text:"?";font.pixelSize:13
-        focusPolicy:Qt.NoFocus
-        Accessible.name:description
-        property bool disclosed:false
-        hoverEnabled:true
-        onClicked:disclosed=!disclosed
-        onHoveredChanged:if(!hovered)disclosed=false
-        property var descriptor:({})
-        property var values:({})
-        property string toolId:""
-        objectName:"parameter-help-"+(descriptor.key||"")
-        ToolTip {
-            id:helpTip
-            visible:help.visible&&(help.hovered||help.disclosed)
-            delay:help.disclosed?0:350
-            timeout:6000
-            width:240
-            contentItem:ColumnLayout {
-                Label {Layout.fillWidth:true;text:help.description;wrapMode:Text.WordWrap;color:root.uiOnSurface}
-                PreviewTrack {
-                    objectName:"help-preview-"+(help.descriptor.key||"")
-                    helpIllustration:true
-                    Layout.fillWidth:true;Layout.preferredHeight:44
-                    visible:help.descriptor.kind && (help.descriptor.kind.type==="number"||help.descriptor.kind.type==="range")
-                    sample:help.descriptor.kind && help.descriptor.kind.type==="range"
-                    toolId:help.toolId;descriptor:help.descriptor;values:help.values
-                    previewEnabled:helpTip.visible
-                }
-                Label {visible:help.descriptor.kind && (help.descriptor.kind.type==="number"||help.descriptor.kind.type==="range");text:help.descriptor.kind.type==="range"?"Current pressure response":"Minimum → maximum";font.pixelSize:11;color:root.uiOnSurfaceVariant}
-            }
-            background:Rectangle{radius:8;color:root.uiSurface;border.color:root.uiOutline}
-        }
-    }
+    component SettingField: CanvasSettingField { services:root }
+    component SettingOptionCard: CanvasOptionCard { services:root }
+
     component PreviewTrack: CanvasStrokePreview { services:root }
 
     component SemanticTrack: CanvasSemanticTrack { services:root }
@@ -2391,39 +2301,7 @@ ApplicationWindow {
         padding:8
         background:Rectangle{radius:8;color:"#fff1f0"}
     }
-    component SwatchPaletteSelector: ComboBox {
-        id:selector
-        signal palettePicked()
-        Layout.fillWidth:true
-        Layout.minimumWidth:0
-        Layout.preferredHeight:root.touchTarget
-        model:root.paletteChoices
-        textRole:"label";valueRole:"key"
-        currentIndex:Math.max(0,root.paletteChoices.findIndex(p=>p.key===root.activePaletteName))
-        displayText:root.paletteChoices[currentIndex]?.shortLabel || currentText
-        Accessible.name:qsTr("Color palette")
-        contentItem:Label {
-            text:selector.displayText
-            color:root.uiOnSurface
-            leftPadding:8
-            verticalAlignment:Text.AlignVCenter
-            elide:Text.ElideRight
-            font.pixelSize:13
-        }
-        // Keep full names readable over the swatch grid, including
-        // on the software backend where elevation effects can disappear.
-        popup.width:Math.max(selector.width,Math.min(264,root.width-24))
-        popup.y:selector.height+4
-        popup.background:Rectangle {
-            radius:8
-            color:root.uiSurface
-            border.color:root.uiOutline
-        }
-        onActivated:index=>{
-            root.selectSwatchPalette(valueAt(index))
-            palettePicked()
-        }
-    }
+    component SwatchPaletteSelector: CanvasPaletteSelector { services:root }
     // A real layout child, not a popup positioned beside the dock.
     // It reserves canvas space exactly like the tool columns.
     component DockUtilityPanel: Pane {
@@ -4439,8 +4317,7 @@ ApplicationWindow {
                     Layout.topMargin:SettingGap.section
                     Layout.bottomMargin:SettingGap.section
                     paletteEntry:paletteManager.selected
-                    surface:root.uiSurface; muted:root.uiOnSurfaceVariant; outline:root.uiOutline
-                    foreground:root.uiOnSurface; focusOutline:root.uiFocus; container:root.uiContainer
+                    services:root
                     onSaveTheme:appearance=>{
                         if(paletteManager.selected)root.setPaletteTheme(paletteManager.selected.name,appearance)
                     }
@@ -5717,9 +5594,16 @@ ApplicationWindow {
                         font.pixelSize:11
                     }
                 }
+                component SettingRow: CanvasSettingRow {
+                    services:root
+                    toolId:settings.toolId
+                    values:settings.values
+                    siblings:settings.menuData.panel?.parameters
+                    divided:settings.brushBasics.length===3&&modelData.key===settings.brushBasics[2].key&&settings.orderedParameters.length>3
+                }
                 Repeater {
                     model:settings.definingParameters
-                    delegate:settingsParameterRow
+                    delegate:SettingRow {}
                 }
                 Label {
                     visible:settings.constructionModes.length>0
@@ -5801,400 +5685,7 @@ ApplicationWindow {
                 }
                 Repeater {
                     model:settings.orderedParameters
-                    delegate:settingsParameterRow
-                }
-                Component {
-                    id:settingsParameterRow
-                    ColumnLayout {
-                        id:parameter
-                        required property var modelData
-                        required property int index
-                        property var value:settings.values[modelData.key]
-                        property var kind:modelData.kind
-                        Layout.fillWidth:true
-                        spacing:SettingGap.related
-                        Layout.bottomMargin:SettingGap.setting
-                        readonly property bool marked:(modelData.marks||[]).length>0
-                        readonly property bool angle:modelData.slider_style==="angle"
-                        readonly property bool valueInHeader:angle||marked
-                        visible:root.parameterVisible(parameter.modelData,settings.values,settings.menuData.panel?.parameters)
-                        RowLayout {
-                            visible:!root.isToggle(parameter.modelData)
-                            Layout.fillWidth:true
-                            spacing:SettingGap.inline
-                            Label {
-                                objectName:"full-label-"+parameter.modelData.key
-                                text:parameter.modelData.label
-                                Layout.minimumWidth:0
-                                Layout.fillWidth:true
-                                wrapMode:Text.Wrap
-                                font.weight:Font.Medium
-                                color:root.uiOnSurface
-                            }
-                            ParameterHelp {description:parameter.modelData.description||"";descriptor:parameter.modelData;toolId:settings.toolId;values:settings.values}
-                            SwatchPaletteSelector {
-                                visible:parameter.kind.type==="color"
-                                objectName:"full-color-palette-"+parameter.modelData.key
-                            }
-                            IconButton {
-                                id:fullPalette
-                                visible:parameter.kind.type==="color"
-                                objectName:"full-palette-"+parameter.modelData.key
-                                glyph:glyphs.add
-                                label:qsTr("More color options")
-                                implicitWidth:root.touchTarget;implicitHeight:root.touchTarget
-                                onClicked:root.openParameter(settings.toolId,parameter.modelData,fullPalette,true)
-                            }
-                            Item {
-                                id:headerValueSlot
-                                objectName:"full-header-value-box-"+parameter.modelData.key
-                                visible:parameter.kind.type==="number"&&parameter.valueInHeader
-                                Layout.preferredWidth:Math.max(84, fullInput.implicitWidth)
-                                Layout.preferredHeight:fullInput.implicitHeight
-                                Layout.minimumHeight:fullInput.implicitHeight
-                            }
-                            Label {
-                                visible:parameter.kind.type==="range"
-                                text:parameter.kind.type==="range"?root.parameterLabel(parameter.modelData,parameter.value):""
-                                color:root.uiOnSurface; font.pixelSize:12
-                            }
-                        }
-                        RowLayout {
-                            visible:root.isToggle(parameter.modelData)
-                            Layout.fillWidth:true
-                            Label {
-                                Layout.fillWidth:true
-                                wrapMode:Text.WordWrap
-                                text:parameter.modelData.label
-                                color:root.uiOnSurface
-                            }
-                            ParameterHelp {description:parameter.modelData.description||"";descriptor:parameter.modelData;toolId:settings.toolId;values:settings.values}
-                            Switch {
-                                objectName:"full-toggle-"+parameter.modelData.key
-                                checked:parameter.value===true
-                                Accessible.name:parameter.modelData.label
-                                onToggled:settings.applyParameter(parameter.modelData.key,checked)
-                            }
-                        }
-                        Button {
-                            id:fullChoice
-                            objectName:"full-choice-"+parameter.modelData.key
-                            Layout.fillWidth:true
-                            visible:parameter.kind.type==="choice" && !root.isToggle(parameter.modelData) && !parameter.kind.icons
-                            text:root.parameterLabel(parameter.modelData,parameter.value)
-                            Accessible.name:parameter.modelData.label+": "+text
-                            contentItem:RowLayout {
-                                ChoiceGlyph{visible:!!parameter.kind.icons;presentation:root.choiceIcon(parameter.modelData,parameter.value)}
-                                Label{Layout.fillWidth:true;elide:Text.ElideRight;text:fullChoice.text}
-                                ToolGlyph{svg:glyphs.smallDown}
-                            }
-                            // The existing parameter popup excludes canvas input across its entire extent.
-                            onClicked:root.openParameter(settings.toolId,parameter.modelData,fullChoice,true)
-                        }
-                        GridLayout {
-                            objectName:"full-choice-grid-"+parameter.modelData.key
-                            visible:parameter.kind.type==="choice" && !!parameter.kind.icons
-                            Layout.fillWidth:true
-                            columns:SettingGap.choiceColumns((parameter.kind.choices||[]).length,width)
-                            columnSpacing:SettingGap.inline
-                            rowSpacing:SettingGap.inline
-                            uniformCellHeights:true
-                            Repeater {
-                                model:parameter.kind.icons?parameter.kind.choices:[]
-                                delegate:SettingOptionCard {
-                                    required property var modelData
-                                    required property int index
-                                    objectName:"full-icon-choice-"+parameter.modelData.key+"-"+index
-                                    text:modelData[0]
-                                    presentation:parameter.kind.icons[index]
-                                    checked:JSON.stringify(parameter.value)===JSON.stringify(modelData[1])
-                                    onClicked:settings.applyParameter(parameter.modelData.key,modelData[1])
-                                }
-                            }
-                        }
-                        SettingField {
-                            id:numberListInput
-                            visible:parameter.kind.type==="number_list"
-                            objectName:"full-list-"+parameter.modelData.key
-                            Layout.fillWidth:true
-                            placeholderText:"Comma-separated values"
-                            selectByMouse:true
-                            Accessible.name:parameter.modelData.label
-                            readonly property string formatted:parameter.kind.type==="number_list" && parameter.value ? Array.from(parameter.value).join(", ") : ""
-                            Binding {target:numberListInput;property:"text";value:numberListInput.formatted;when:!numberListInput.activeFocus;restoreMode:Binding.RestoreNone}
-                            function submit(){
-                                if(!visible)return
-                                let parts=text.trim().length?text.split(/[,;\s]+/).filter(v=>v.length>0):[]
-                                let values=parts.map(v=>Number(v))
-                                if(values.length<=Number(parameter.kind.max_count)&&values.every(v=>Number.isFinite(v)&&v>=Number(parameter.kind.min)&&v<=Number(parameter.kind.max)))
-                                    settings.applyParameter(parameter.modelData.key,values)
-                                text=formatted
-                            }
-                            onAccepted:submit()
-                            onEditingFinished:submit()
-                        }
-                        RowLayout {
-                            visible:parameter.kind.type==="number"
-                            Layout.fillWidth:true
-                            spacing:SettingGap.inline
-                            Loader {
-                                active:parameter.modelData.slider_style==="angle"
-                                visible:active
-                                Layout.preferredWidth:root.touchTarget
-                                Layout.preferredHeight:root.touchTarget
-                                sourceComponent:GuideAngleDial {
-                                    objectName:"full-inline-angle-"+parameter.modelData.key
-                                    compact:true
-                                    services:root
-                                    descriptor:parameter.modelData
-                                    value:Number(parameter.value)||0
-                                    onEdited:next=>root.queueParameter(settings.toolId,parameter.modelData.key,next)
-                                    onFinished:root.flushParameter(settings.toolId,parameter.modelData.key)
-                                }
-                            }
-                            Item { visible:parameter.modelData.slider_style==="angle"; Layout.fillWidth:true }
-                            StylusSlider {
-                                id:numeric
-                                visible:parameter.modelData.slider_style!=="angle"
-                                onPenMoved:t=>root.queueParameter(settings.toolId,parameter.modelData.key,actual(t))
-                                onPenFinished:root.flushParameter(settings.toolId,parameter.modelData.key)
-                                objectName:"full-slider-"+parameter.modelData.key
-                                Layout.fillWidth:true
-                                Layout.minimumWidth:60;Layout.preferredHeight:48
-                                leftPadding:7;rightPadding:7
-                                background:SemanticTrack {
-                                    objectName:"preview-track-"+parameter.modelData.key
-                                    x:numeric.leftPadding+5;y:(numeric.height-height)/2
-                                    width:numeric.availableWidth-10;height:36
-                                    descriptor:parameter.modelData
-                                    fraction:numeric.displayPosition;mirrored:numeric.mirrored;tickGroup:"full";focused:numeric.visualFocus
-                                }
-                                handle:Rectangle {
-                                    x:numeric.leftPadding+(numeric.mirrored?1-numeric.displayPosition:numeric.displayPosition)*(numeric.availableWidth-width)
-                                    y:(numeric.height-height)/2
-                                    width:10;height:40;radius:3;color:"transparent"
-                                }
-                                focusPolicy:Qt.NoFocus
-                                Accessible.name:parameter.modelData.label
-                                property real lo:Number(parameter.kind.min ?? 0)
-                                property real hi:Number(parameter.kind.max ?? 1)
-                                readonly property real displayPosition:pressed?normalized(actual(value)):position
-                                function actual(t){return root.sliderValue(parameter.modelData,t)}
-                                function normalized(v){return root.sliderFraction(parameter.modelData,v)}
-                                from:0;to:1
-                                enabled:hi>lo
-                                value:normalized(Number(parameter.value)||0)
-                                function commitValue(){settings.applyParameter(parameter.modelData.key,actual(value))}
-                                onMoved:root.queueParameter(settings.toolId,parameter.modelData.key,actual(value))
-                                onPressedChanged:if(!pressed){
-                                    root.flushParameter(settings.toolId,parameter.modelData.key)
-                                    if(visible&&Math.abs(actual(value)-Number(parameter.value))>0.000001)commitValue()
-                                }
-                            }
-                            Item {
-                                id:inlineValueSlot
-                                objectName:"full-value-box-"+parameter.modelData.key
-                                visible:!parameter.valueInHeader
-                                Layout.preferredWidth:Math.max(84, fullInput.implicitWidth)
-                                Layout.preferredHeight:fullInput.implicitHeight
-                                Layout.minimumHeight:fullInput.implicitHeight
-                            }
-                            SettingField {
-                                id:fullInput
-                                // One editor, one draft, even when the presentation changes.
-                                parent:parameter.valueInHeader?headerValueSlot:inlineValueSlot
-                                anchors.fill:parent
-                                objectName:"full-input-"+parameter.modelData.key
-                                horizontalAlignment:Text.AlignRight
-                                inputMethodHints:Qt.ImhFormattedNumbersOnly
-                                unit:parameter.modelData.percentage?"%":parameter.angle?"°":""
-                                widthSample:parameter.modelData.percentage?"100.00":"−123.45"
-                                Accessible.name:parameter.modelData.label+(unit==="%"?" (percent)":unit==="°"?" (degrees)":"")
-                                readonly property string formatted:String(Number((Number(parameter.value)*(parameter.modelData.percentage?100:1)).toPrecision(5)))
-                                Binding {target:fullInput;property:"text";value:fullInput.formatted;when:!fullInput.activeFocus;restoreMode:Binding.RestoreNone}
-                                function submit(){
-                                    if(!visible)return
-                                    let v=text.trim().length?Number(text)/(parameter.modelData.percentage?100:1):NaN
-                                    if(Number.isFinite(v)&&v>=numeric.lo&&v<=numeric.hi&&(!parameter.modelData.integer||Math.round(v)===v))
-                                        settings.applyParameter(parameter.modelData.key,v)
-                                    text=formatted
-                                }
-                                onAccepted:submit()
-                                onEditingFinished:submit()
-                            }
-                            IconButton {
-                                id:fullAngleDial
-                                objectName:"full-angle-dial-"+parameter.modelData.key
-                                visible:parameter.modelData.slider_style==="angle"
-                                Layout.preferredWidth:root.touchTarget
-                                Layout.preferredHeight:root.touchTarget
-                                glyph:"M 12 3 A 9 9 0 1 1 11.99 3 M 12 12 V 4 M 12 12 L 18 17"
-                                label:qsTr("Open guide angle dial")
-                                onClicked:root.openParameter(settings.toolId,parameter.modelData,fullAngleDial,true)
-                            }
-                        }
-                        Item {
-                            visible:parameter.kind.type==="number" && parameter.modelData.slider_style!=="angle" && (parameter.modelData.marks||[]).length>0
-                            objectName:"full-marks-"+parameter.modelData.key
-                            Layout.fillWidth:true
-                            Layout.preferredHeight:24
-                            Repeater {
-                                model:parameter.modelData.marks||[]
-                                delegate:Item {
-                                    required property var modelData
-                                    readonly property real position:numeric.normalized(Number(modelData[0]))
-                                    x:numeric.leftPadding+5+position*(numeric.availableWidth-10)
-                                    width:0;height:24
-                                    Rectangle {x:-0.5;width:1;height:5;color:root.uiOnSurfaceVariant}
-                                    Label {
-                                        y:6
-                                        x:Math.max(-parent.x,Math.min(-implicitWidth/2,parent.parent.width-parent.x-implicitWidth))
-                                        text:modelData[1]
-                                        // Keep all physical marks, thinning only captions in a narrow pane.
-                                        visible:parameter.modelData.slider_style!=="angle"||numeric.availableWidth>=350||Math.abs(Number(modelData[0]))%90===0
-                                        font.pixelSize:10;color:root.uiOnSurfaceVariant
-                                    }
-                                }
-                            }
-                        }
-                        RowLayout {
-                            visible:parameter.kind.type==="range"
-                            Layout.fillWidth:true
-                            RangeSlider {
-                                id:rangeControl
-                                objectName:"full-range-"+parameter.modelData.key
-                                Layout.fillWidth:true
-                                Layout.preferredHeight:48
-                                background:SemanticTrack {
-                                    readonly property real leading:rangeControl.first.handle ? rangeControl.first.handle.width/2 : 5
-                                    readonly property real trailing:rangeControl.second.handle ? rangeControl.second.handle.width/2 : 5
-                                    x:rangeControl.leftPadding+leading
-                                    y:(rangeControl.height-height)/2
-                                    width:Math.max(0,rangeControl.availableWidth-leading-trailing)
-                                    height:36
-                                    descriptor:parameter.modelData
-                                    lowerFraction:rangeControl.first.position
-                                    fraction:rangeControl.second.position
-                                    mirrored:rangeControl.mirrored
-                                    focused:rangeControl.visualFocus
-                                }
-                                // Qt handles mouse, touch and keyboard. Tablet events
-                                // need a horizontal handler like the single-value slider.
-                                function penFraction(point) {
-                                    const inset = first.handle ? first.handle.width/2 : 8
-                                    const room = Math.max(1, availableWidth - 2*inset)
-                                    const value = Math.max(0, Math.min(1, (point.x-leftPadding-inset)/room))
-                                    return mirrored ? 1-value : value
-                                }
-                                function penEndpoint(press, next) {
-                                    const nearFirst = Math.abs(press-first.position)
-                                    const nearSecond = Math.abs(press-second.position)
-                                    if (Math.abs(nearFirst-nearSecond) <= 0.000001)
-                                        return next < (first.position+second.position)*0.5 ? 0 : 1
-                                    return nearFirst < nearSecond ? 0 : 1
-                                }
-                                function samplePen(which, fraction) {
-                                    const value = from+fraction*(to-from)
-                                    const pair = which===0
-                                        ? [Math.min(value,second.value),second.value]
-                                        : [first.value,Math.max(value,first.value)]
-                                    root.queueParameter(settings.toolId,parameter.modelData.key,pair)
-                                }
-                                DragHandler {
-                                    target:null
-                                    acceptedDevices:PointerDevice.Stylus|PointerDevice.Airbrush
-                                    acceptedPointerTypes:PointerDevice.Pen|PointerDevice.Eraser
-                                    xAxis.enabled:true
-                                    yAxis.enabled:false
-                                    property int endpoint:-1
-                                    onActiveChanged:{
-                                        if (active) {
-                                            const now = rangeControl.penFraction(centroid.position)
-                                            endpoint = rangeControl.penEndpoint(rangeControl.penFraction(centroid.pressPosition), now)
-                                            rangeControl.samplePen(endpoint, now)
-                                        } else if (endpoint>=0) {
-                                            endpoint = -1
-                                            root.flushParameter(settings.toolId,parameter.modelData.key)
-                                        }
-                                    }
-                                    onCentroidChanged:if(active&&endpoint>=0)
-                                        rangeControl.samplePen(endpoint,rangeControl.penFraction(centroid.position))
-                                }
-                                TapHandler {
-                                    acceptedDevices:PointerDevice.Stylus|PointerDevice.Airbrush
-                                    acceptedPointerTypes:PointerDevice.Pen|PointerDevice.Eraser
-                                    onTapped:point=>{
-                                        const next = rangeControl.penFraction(point.position)
-                                        rangeControl.samplePen(rangeControl.penEndpoint(next,next),next)
-                                        root.flushParameter(settings.toolId,parameter.modelData.key)
-                                    }
-                                }
-                                component RangeHit: Item {
-                                    required property real location
-                                    width:16;height:36
-                                    x:rangeControl.leftPadding+location*(rangeControl.availableWidth-width)
-                                    y:(rangeControl.height-height)/2
-                                }
-                                first.handle:RangeHit {location:rangeControl.first.visualPosition}
-                                second.handle:RangeHit {location:rangeControl.second.visualPosition}
-                                from:Number(parameter.kind.min ?? 0)
-                                to:Number(parameter.kind.max ?? 1)
-                                first.value:parameter.kind.type==="range"?Number(parameter.value?.[0] ?? from):from
-                                second.value:parameter.kind.type==="range"?Number(parameter.value?.[1] ?? to):to
-                                live:true
-                                first.onMoved:root.queueParameter(settings.toolId,parameter.modelData.key,[first.value,second.value])
-                                second.onMoved:root.queueParameter(settings.toolId,parameter.modelData.key,[first.value,second.value])
-                                first.onPressedChanged:if(!first.pressed)root.flushParameter(settings.toolId,parameter.modelData.key)
-                                second.onPressedChanged:if(!second.pressed)root.flushParameter(settings.toolId,parameter.modelData.key)
-                                Accessible.name:parameter.modelData.label
-                            }
-                        }
-                        Flow {
-                            id:fullColorRow
-                            visible:parameter.kind.type==="color"
-                            Layout.fillWidth:true
-                            spacing:3
-                            objectName:"full-color-swatches-"+parameter.modelData.key
-                            readonly property var swatches:parameter.kind.type==="color"?root.paletteEntries(parameter.modelData):[]
-                            Repeater {
-                                model:fullColorRow.swatches
-                                delegate:ToolButton {
-                                    id:fullSwatch
-                                    required property var modelData
-                                    required property int index
-                                    objectName:"full-swatch-"+parameter.modelData.key+"-"+index
-                                    width:root.touchTarget;height:root.touchTarget;focusPolicy:Qt.TabFocus
-                                    Accessible.name:modelData[0]
-                                    Accessible.checkable:true;Accessible.checked:selected
-                                    readonly property bool selected:root.hex(modelData[1])===root.hex(parameter.value)
-                                    background:Rectangle {
-                                        anchors.centerIn:parent;width:34;height:34;radius:5
-                                        color:root.rgb(fullSwatch.modelData[1])
-                                        border.color:fullSwatch.selected||fullSwatch.visualFocus?root.uiPrimary:root.uiOutline
-                                        border.width:fullSwatch.selected||fullSwatch.visualFocus?2:1
-                                    }
-                                    contentItem:Item {
-                                        ToolGlyph {
-                                            anchors.centerIn:parent
-                                            visible:fullSwatch.selected
-                                            svg:glyphs.check
-                                            ink:Number(fullSwatch.modelData[1][0])+Number(fullSwatch.modelData[1][1])+Number(fullSwatch.modelData[1][2])>480?"#182433":"white"
-                                        }
-                                    }
-                                    onClicked:settings.applyParameter(parameter.modelData.key,modelData[1])
-                                }
-                            }
-                        }
-                        Rectangle {
-                            objectName:"brushBasicSettingsDivider-"+parameter.modelData.key
-                            visible:settings.brushBasics.length===3&&
-                                parameter.modelData.key===settings.brushBasics[2].key&&settings.orderedParameters.length>3
-                            Layout.fillWidth:true
-                            Layout.topMargin:SettingGap.setting
-                            Layout.preferredHeight:1
-                            color:root.uiOutline
-                        }
-                    }
+                    delegate:SettingRow {}
                 }
                 Repeater {
                     model: settings.inlineKeys

@@ -63,10 +63,6 @@ public:
     using Mesh=CanvasContactChunk;
     struct Chunks{
         size_t contacts=0;
-        // Process-local immutable identities; never reuse an address as a cache key.
-        uint64_t streamIdentity=0;
-        bool live=false;
-        std::vector<uint64_t> chunkIdentities;
         std::vector<std::shared_ptr<const Mesh>> meshes;
         // Actual triangle support, computed once per immutable chunk.
         std::vector<std::optional<QRectF>> meshBounds;
@@ -381,7 +377,7 @@ public:
         m_connection=QObject::connect(window,&QQuickWindow::beforeRendering,window,[this]{prepare();},Qt::DirectConnection);
     }
     ~ContactRunNode() override{QObject::disconnect(m_connection);}
-    void sync(std::vector<Member> members,QString scope,QTransform transform,QTransform view,
+    void sync(std::vector<Member> members,QByteArray scope,QTransform transform,QTransform view,
         QRectF viewport,QRectF nearby,QPointF ahead,double dpr,bool drawing,bool idle){
         m_nearby=nearby;m_ahead=ahead;m_drawing=drawing;m_idle=idle;
         m_members=std::move(members);m_scope=std::move(scope);m_transform=transform;
@@ -426,7 +422,7 @@ private:
         if(!std::isfinite(cameraScale)||cameraScale<=0.){fallback();return;}
         // Committed content always uses the exact physical sampling phase;
         // the scene moves the finished tiles while the camera moves.
-        const canvas_tiles::PixelPhase x(m_view.dx()*m_dpr),y(m_view.dy()*m_dpr);
+        const auto x=canvas_render_phase(m_view.dx()*m_dpr),y=canvas_render_phase(m_view.dy()*m_dpr);
         const double ox=x.grid,oy=y.grid,phaseX=x.phase,phaseY=y.phase;
         const QTransform cameraPixels(m_view.m11()*m_dpr,m_view.m12()*m_dpr,
             m_view.m21()*m_dpr,m_view.m22()*m_dpr,ox+phaseX,oy+phaseY);
@@ -444,14 +440,12 @@ private:
         const auto work=canvas_raster_plan_view(plan.get());
         // Stable domain and physical resolution; camera translation is not
         // part of identity. Local object transforms must match within a run.
-        QString scope=m_scope+":";
         // Translation by whole physical pixels can reuse world tiles;
         // fractional settled phase and rotation change raster identity.
-        for(double v:{cameraPixels.m11(),cameraPixels.m12(),cameraPixels.m21(),cameraPixels.m22(),phaseX,phaseY})
-            scope+=":"+QString::number(v,'g',17);
-        for(double v:{m_transform.m11(),m_transform.m12(),m_transform.m21(),m_transform.m22(),m_transform.dx(),m_transform.dy()})
-            scope+=":"+QString::number(v,'g',17);
-        const auto domain=scope.toStdString();
+        auto domain=m_scope.toStdString()+":";
+        for(double v:{cameraPixels.m11(),cameraPixels.m12(),cameraPixels.m21(),cameraPixels.m22(),phaseX,phaseY,
+                m_transform.m11(),m_transform.m12(),m_transform.m21(),m_transform.m22(),m_transform.dx(),m_transform.dy()})
+            domain.append(reinterpret_cast<const char*>(&v),sizeof v);
         struct Ready{canvas_tiles::Key key;QRectF rect;ContactTileResource resource;QSGTexture *texture;};
         std::vector<Ready> ready;ready.reserve(work.count);
         // All visible tiles are published together, never a partial cached
@@ -461,16 +455,14 @@ private:
         const auto placed=[&](size_t i){
             const auto &tile=work.work[i].tile;return QRectF(tile.screen_x/m_dpr,tile.screen_y/m_dpr,side/m_dpr,side/m_dpr);
         };
-        std::vector<std::pair<double,size_t>> order;order.reserve(work.count);
-        for(size_t i=0;i<work.count;++i){
-            const auto d=placed(i).center()-m_ahead;
-            order.emplace_back(placed(i).intersects(m_viewport)?-1.:d.x()*d.x()+d.y()*d.y(),i);
-        }
-        std::sort(order.begin(),order.end());
+        std::vector<size_t> order(work.count);
+        const auto shown=canvas_raster_plan_priority(plan.get(),
+            {m_viewport.left()*m_dpr,m_viewport.top()*m_dpr,m_viewport.right()*m_dpr,m_viewport.bottom()*m_dpr},
+            m_ahead.x()*m_dpr,m_ahead.y()*m_dpr,order.data(),order.size());
         QElapsedTimer clock;size_t preloads=0;
-        for(const auto &[distance,i]:order){
-            const auto &w=work.work[i];const auto &tile=w.tile;
-            if(distance>=0.&&!m_cache->contains({tile.key_x,tile.key_y},domain)){
+        for(size_t n=0;n<order.size();++n){
+            const auto i=order[n];const auto &w=work.work[i];const auto &tile=w.tile;
+            if(n>=shown&&!m_cache->contains({tile.key_x,tile.key_y},domain)){
                 if(!clock.isValid())clock.start();
                 if(m_drawing||!canvas_render_preload_allowed(uint64_t(clock.nsecsElapsed()),preloads,m_idle)){*m_pending=true;continue;}
                 ++preloads;
@@ -536,7 +528,7 @@ private:
     std::map<canvas_tiles::Key,Image> m_images;
     std::vector<TexturedContactNode*> m_directNodes;
     std::vector<Member> m_members;
-    QString m_scope;
+    QByteArray m_scope;
     QTransform m_transform,m_view;
     QRectF m_viewport,m_nearby;
     QPointF m_ahead;

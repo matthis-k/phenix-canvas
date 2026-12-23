@@ -166,7 +166,7 @@ bool CanvasItem::pluginGallery(const QString &path,const QString &artifactDir) {
         // Fresh editor and independent presentation cache for every case.
         cancel();m_save.stop();m_open=true;m_tool=tool;m_error.clear();
         m_preparedGroups.clear();m_preparedOverlay.clear();
-        m_images.clear();m_cache={};m_cachedCount=0;m_viewCache.clear();m_worldTiles.clear();m_tileAnchorValid=false;
+        m_images.clear();m_pageImage={};
         m_order={};m_liveIds={};m_view={};m_sceneBounds.reset();m_sceneSlots.clear();
         if(!canvas_contact_rendering(true)){ok=false;continue;}
         reload(true);
@@ -1099,23 +1099,6 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         ok &= check(earlierInk.size()==1 && m_order==earlierInk && paintedIds().size()==1,
             "touch selection deletes the quick shape and its private guide but preserves earlier ink");
     }else if(name=="trackpad"){
-        // Rotation-ready cache math: a quarter turn must retain its
-        // uniform scale but never alias unrotated or reflected tiles.
-        const QTransform straight(2.,0.,0.,2.,10.,20.);
-        const QTransform quarter(0.,2.,-2.,0.,10.,20.);
-        const QTransform half(-2.,0.,0.,-2.,10.,20.);
-        ok &= check(canvas_detail::cameraScale(quarter)==2.&&canvas_detail::cameraScale(half)==2.,
-            "camera scale survives quarter and half turns");
-        ok &= check(canvas_detail::rasterKey(straight)!=canvas_detail::rasterKey(quarter)&&
-            canvas_detail::rasterKey(quarter)!=canvas_detail::rasterKey(half),
-            "raster orientation is part of tile identity");
-        const QTransform frozen(2.,0.,0.,2.,10.,20.),close(2.4,0.,0.,2.4,0.,0.),far(4.,0.,0.,4.,0.,0.);
-        ok &= check(frozenUsable(frozen,close,boundingRect(),1.)&&!frozenUsable(frozen,far,boundingRect(),1.),
-            "a moving camera keeps its pixels until the zoom has changed a lot");
-        const canvas_detail::TileMembers one{{{0,0,4,4},"a"},{{8,0,4,4},"b"}},two{{{0,0,4,4},"a"},{{8,0,5,4},"c"}},
-            swapped{{{8,0,4,4},"b"},{{0,0,4,4},"a"}};
-        ok &= check(canvas_detail::changedArea(one,two)==QRectF(8,0,5,4)&&canvas_detail::sameOrder(one,two)&&
-            !canvas_detail::sameOrder(one,swapped),"an edit repaints only its own area and respects stacking");
         drag({30,40},{90,50});
         auto scroll=[&](QPoint pixels,QPoint angles,Qt::KeyboardModifiers mods){
             QWheelEvent event(QPointF(50,50),QPointF(50,50),pixels,angles,Qt::NoButton,mods,Qt::ScrollUpdate,false);
@@ -1242,7 +1225,7 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
                 // Compare native geometry by rendering the painted group,
                 // independent of the chosen transport representation.
                 QImage image(640,480,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::white);
-                {QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);drawCommitted(&painter,painted.first());}
+                {QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);drawPreparedGroup(&painter,m_preparedGroups.value(painted.first()));}
                 QByteArray pixels(reinterpret_cast<const char *>(image.constBits()),image.sizeInBytes());
                 QJsonObject group{{"pixels",QString::fromLatin1(QCryptographicHash::hash(pixels,QCryptographicHash::Sha256).toHex())}};
                 if(reference.isEmpty())reference=group;
@@ -1331,16 +1314,14 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
     if(!setParameter(pencil,"width",24.))return false;
     const auto blank=capture();
     if(blank.isNull()||!blank.save(artifactDir+"/contact-"+mode+"-blank.png"))return false;
-    const auto priorDamage=m_partialFrameUpdates;
     begin(sample({60,150},.9,0));append(sample({580,150},.9,8));preview();m_frame.stop();
-    if(!expectGpu&&!check(m_partialFrameUpdates>priorDamage,"contact-only preview schedules software damage"))return false;
     const auto live=capture();
     const bool liveMesh=std::any_of(m_preparedPreview.begin(),m_preparedPreview.end(),[](const auto &g){return bool(g.contact);});
     // Preserve the actual failed frame for diagnosis, too.
     if(!live.isNull()&&!live.save(artifactDir+"/contact-"+mode+"-live.png"))return false;
     if(!check(liveMesh&&!live.isNull()&&live!=blank,"live preview uses shared analytic contacts")){
-        std::fprintf(stderr,"contact live diagnostic: mesh=%d null=%d equal_blank=%d software_damage_updates=%llu\n",
-            int(liveMesh),int(live.isNull()),int(live==blank),static_cast<unsigned long long>(m_partialFrameUpdates-priorDamage));
+        std::fprintf(stderr,"contact live diagnostic: mesh=%d null=%d equal_blank=%d\n",
+            int(liveMesh),int(live.isNull()),int(live==blank));
         return false;
     }
     finish();
@@ -1597,19 +1578,6 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
                 }
             }
         }
-        if(!expectGpu&&count==4096){
-            const auto reuses=m_cpuContactPrefixReuses,sceneReuses=m_cpuContactSceneReuses;
-            update();const auto accumulated=capture();
-            if(!check(!accumulated.isNull()&&m_cpuContactPrefixReuses>reuses&&m_cpuContactSceneReuses>sceneReuses,
-                "CPU live stroke reuses stable pigment and committed scene"))return false;
-            m_contactReferenceReplay=true;update();const auto direct=capture();
-            m_contactReferenceReplay=false;update();const auto rebuilt=capture();
-            if(!check(direct==accumulated&&rebuilt==accumulated,"CPU live prefix matches full replay"))return false;
-            if(!check(m_cpuContactPrefixTiles.bytes()<=8u*1024u*1024u,"CPU prefix cache budget"))return false;
-            std::fprintf(stderr,"CPU contact stable chunk draws=%zu prefix hits=%zu scene hits=%zu\n",
-                m_cpuContactStableDraws,m_cpuContactPrefixReuses,m_cpuContactSceneReuses);
-            if(!accumulated.save(artifactDir+"/contact-cpu-accum-live.png"))return false;
-        }
         if(expectGpu&&count==4096){
             const auto accumulated=capture();
             const auto checkpoint=m_contactAccumulationCheckpoint->load();
@@ -1833,11 +1801,9 @@ bool CanvasItem::contactSceneBench(const QString &path,const QString &artifactDi
         const auto count=m_order.size();
         if(before.isNull())return false;
         auto direct=[&]{
-            const bool tiles=m_hybridTiles,views=m_reuseViews,world=m_reuseTiles,pan=m_reusePan;
-            m_hybridTiles=false;m_reuseViews=false;m_reuseTiles=false;m_reusePan=false;
-            m_cache={};m_cachedCount=0;update();
+            m_hybridTiles=false;m_pageImage={};update();
             const auto image=capture();
-            m_hybridTiles=tiles;m_reuseViews=views;m_reuseTiles=world;m_reusePan=pan;
+            m_hybridTiles=true;
             update();return image;
         };
         // Draw in display coordinates; rotated projection and damage
@@ -2350,7 +2316,6 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
         }
     }
     m_parameterPreviews.clear();
-    m_reuseTiles=false;
     // Media LOD is a rendering-adapter capability, not an import-tool
     // feature. Exercise it with an ordinary image primitive's footprint.
     QImage media(2048,2048,QImage::Format_ARGB32_Premultiplied);
@@ -2443,43 +2408,6 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
     measure("ribbon_tight_tiles",0,1024,21,[&](int){raster(newRibbon,true);});
     ok &= benchCheck(bool(oldRibbon==newRibbon),"oldRibbon==newRibbon",__LINE__);
     newRibbon.save(artifactDir+"/benchmark-ribbon.png");
-    // Identical painter clip in both paths; the optimized renderer also
-    // knows that clip while constructing and evaluating its triangles.
-    const QRegion damage=QRegion(QRect(350,220,64,160)).united(QRect(1400,220,32,160));
-    auto rasterDamage=[&](QImage &image,bool localized){
-        image.fill(Qt::white);QPainter p(&image);p.setClipRegion(damage);
-        canvas_ribbon::paint(p,ribbon,Qt::black,true,localized?&damage:nullptr);
-    };
-    measure("ribbon_dirty_full",0,1024,21,[&](int){rasterDamage(oldRibbon,false);});
-    measure("ribbon_dirty_culled",0,1024,21,[&](int){rasterDamage(newRibbon,true);});
-    ok &= benchCheck(bool(oldRibbon==newRibbon),"oldRibbon==newRibbon",__LINE__);
-    // Dirty repaint must work for a transformed, fractional-position ribbon.
-    QImage dirtyReference(400,240,QImage::Format_ARGB32_Premultiplied),dirtyActual(dirtyReference.size(),dirtyReference.format());
-    const QRegion patch(QRect(21,30,100,70));
-    for(bool optimized:{false,true}){
-        auto &target=optimized?dirtyActual:dirtyReference;
-        target.fill(Qt::white);
-        QPainter p(&target);p.setClipRegion(patch);p.translate(-14.25,-35.5);p.scale(.65,.65);
-        canvas_ribbon::paint(p,ribbon,Qt::black,true,optimized?&patch:nullptr);
-    }
-    ok &= benchCheck(bool(dirtyReference==dirtyActual),"dirtyReference==dirtyActual",__LINE__);
-    const auto preparedRibbon=canvas_ribbon::prepare(ribbon);
-    auto retainedDamage=[&](QImage &image,bool chunks){
-        image.fill(Qt::white);QPainter p(&image);p.setClipRegion(damage);
-        canvas_ribbon::paint(p,preparedRibbon,Qt::black,true,&damage,chunks);
-    };
-    measure("ribbon_dirty_prepared_exhaustive",0,1024,21,[&](int){retainedDamage(oldRibbon,false);});
-    measure("ribbon_dirty_prepared_chunks",0,1024,21,[&](int){retainedDamage(newRibbon,true);});
-    ok &= benchCheck(bool(oldRibbon==newRibbon),"oldRibbon==newRibbon",__LINE__);
-    // The bounding hierarchy must not skip reflected or rotated
-    // geometry, including the fractional clip used above.
-    for(bool chunks:{false,true}){
-        auto &target=chunks?dirtyActual:dirtyReference;
-        target.fill(Qt::white);QPainter p(&target);p.setClipRegion(patch);
-        p.translate(200.25,120.5);p.rotate(23);p.scale(-.65,.65);
-        canvas_ribbon::paint(p,preparedRibbon,Qt::black,true,&patch,chunks);
-    }
-    ok &= benchCheck(bool(dirtyReference==dirtyActual),"dirtyReference==dirtyActual",__LINE__);
     // A wide ribbon activates the independent tile scheduler. The
     // optimized and serial paths must produce exactly the same pixels.
     QJsonArray wide;
@@ -2491,7 +2419,7 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
     const auto wideGeometry=canvas_ribbon::prepare(wide);
     auto wideFrame=[&](QImage &target,bool parallel){
         target.fill(Qt::white);QPainter painter(&target);
-        canvas_ribbon::paint(painter,wideGeometry,Qt::black,true,nullptr,true,parallel);
+        canvas_ribbon::paint(painter,wideGeometry,Qt::black,true,true,parallel);
     };
     measure("ribbon_wide_serial",0,1024,21,[&](int){wideFrame(oldRibbon,false);});
     measure("ribbon_wide_parallel",0,1024,21,[&](int){wideFrame(newRibbon,true);});
@@ -2572,10 +2500,10 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
         reload();
         if(m_order.size()!=count)return false;
         m_cull=false;
-        measure("cold_paint_unculled_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
+        measure("cold_paint_unculled_1080p",count,0,21,[&](int){m_pageImage={};frame();});
         const QImage reference=image.copy();
         m_cull=true;
-        measure("cold_paint_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
+        measure("cold_paint_1080p",count,0,21,[&](int){m_pageImage={};frame();});
         ok &= benchCheck(bool(reference==image),"reference==image",__LINE__);
         frame();
         measure("warm_paint_1080p",count,0,31,[&](int){frame();});
@@ -2617,22 +2545,12 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
         });
         reload();
         if(m_order.size()!=count)return false;
-        // Paired append + undo + scene synchronization + paint. The
-        // reference invalidates the whole raster at undo; the optimized
-        // path restores only dirty tiles from the committed change.
-        const auto repairs=m_committedRepairs;
-        for(bool localized:{false,true}){
-            m_repairCommitted=localized;frame();
-            measure(localized?"local_edit_dirty_tiles":"local_edit_full_redraw",count,64,21,[&](int){
-                ok &= benchCheck(bool(canvas_commit(m_tool.toUtf8().constData(),wire.constData())),"canvas_commit(m_tool.toUtf8().constData(),wire.constData())",__LINE__);
-                reload();frame();
-                ok &= benchCheck(bool(canvas_undo()),"canvas_undo()",__LINE__);reload();frame();
-            });
-            if(!localized)m_referenceEdit=image.copy();
-            else ok &= benchCheck(bool(m_referenceEdit==image),"m_referenceEdit==image",__LINE__);
-        }
-        ok &= benchCheck(bool(m_committedRepairs>repairs),"m_committedRepairs>repairs",__LINE__);
-        m_referenceEdit={};
+        // Paired append + undo + scene synchronization + paint.
+        measure("local_edit",count,64,21,[&](int){
+            ok &= benchCheck(canvas_commit(m_tool.toUtf8().constData(),wire.constData()),"local edit commits",__LINE__);
+            reload();frame();
+            ok &= benchCheck(canvas_undo(),"local edit undoes",__LINE__);reload();frame();
+        });
     }
     // Final image is a concrete visual fixture, not a screenshot of a
     // simulated FPS counter. These timings exclude the GPU/compositor.
@@ -2672,10 +2590,10 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
         if(!benchCheck(painted==expectedPainted&&definitions>=count-expectedPainted,
             "mixed fixture preserves painted and guide workload",__LINE__))return false;
         m_cull=false;
-        measure("mixed_cold_unculled_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
+        measure("mixed_cold_unculled_1080p",count,0,21,[&](int){m_pageImage={};frame();});
         const QImage full=image.copy();
         m_cull=true;
-        measure("mixed_cold_culled_1080p",count,0,21,[&](int){m_cache={};m_cachedCount=0;frame();});
+        measure("mixed_cold_culled_1080p",count,0,21,[&](int){m_pageImage={};frame();});
         ok &= benchCheck(bool(full==image),"full==image",__LINE__);
         measure("mixed_cached_1080p",count,0,31,[&](int){frame();});
         for(const auto &tool:QStringList{"phenix.ink.pen","phenix.ink.pencil","phenix.ink.highlighter","phenix.geometry.rectangle-tool","phenix.selection.select","phenix.ink.eraser"}){
@@ -2686,16 +2604,7 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
                 preview();
                 ok &= benchCheck(bool(m_preview.contains("groups")),"m_preview.contains(\"groups\")",__LINE__);
             });
-            const bool editing=!m_preview.value("hidden_objects").toArray().isEmpty()||!m_preview.value("object_transforms").toObject().isEmpty();
-            if(editing){
-                m_damagePreview=false;
-                measure("mixed_edit_full_paint/"+tool,count,64,21,[&](int){frame();});
-                const auto fullEdit=image.copy();
-                m_damagePreview=true;
-                const auto reuses=m_damageReuses;
-                measure("mixed_preview_paint/"+tool,count,64,21,[&](int){frame();});
-                if(m_damageReuses>reuses)ok &= benchCheck(bool(fullEdit==image),"fullEdit==image",__LINE__);
-            }else measure("mixed_preview_paint/"+tool,count,64,21,[&](int){frame();});
+            measure("mixed_preview_paint/"+tool,count,64,21,[&](int){frame();});
             cancel();
         }
         setTool("phenix.ink.pen");
@@ -2704,86 +2613,9 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
             ok &= benchCheck(bool(navigate(base,{0,0},{double(i*16),-double(i*24)},1.)),"navigate(base,{0,0},{double(i*16),-double(i*24)},1.)",__LINE__);
             frame();
         };
-        m_reuseViews=false;m_viewCache.clear();
-        m_reusePan=false;
-        measure("mixed_pan_full_redraw_1080p",count,0,31,panFrame);
-        const auto referencePan=image.copy();
-        // Validate the entire sequence, not only its final frame.
-        std::vector<QImage> panReferences;
-        for(int i=0;i<31;++i){panFrame(i);panReferences.push_back(image.copy());}
-        m_reusePan=true;
-        ok &= benchCheck(bool(navigate(base,{0,0},{0,0},1.)),"navigate(base,{0,0},{0,0},1.)",__LINE__);frame();
-        const auto panReuses=m_panReuses;
         measure("mixed_pan_and_paint_1080p",count,0,31,panFrame);
-        ok &= benchCheck(bool(m_panReuses>panReuses),"m_panReuses>panReuses",__LINE__);
-        ok &= benchCheck(bool(referencePan==image),"referencePan==image",__LINE__);
-        for(int i=0;i<31;++i){
-            panFrame(i);
-            if(image!=panReferences[size_t(i)]){
-                std::fprintf(stderr,"pan pixel mismatch objects=%d frame=%d\n",count,i);
-                image.save(artifactDir+"/pan-actual.png");
-                panReferences[size_t(i)].save(artifactDir+"/pan-reference.png");
-                ok=false;break;
-            }
-        }
-        ok &= benchCheck(bool(navigate(base,{0,0},{0,0},1.)),"navigate(base,{0,0},{0,0},1.)",__LINE__);
-        // Alternating exact zoom views: use identical anchor/scale and
-        // compare the retained view with a fresh raster at every scale.
-        auto zoomFrame=[&](int i){
-            ok &= benchCheck(bool(navigate(base,{640,360},{640,360},i%2==0?1.25:0.8)),"navigate(base,{640,360},{640,360},i%2==0?1.25:0.8)",__LINE__);
-            frame();
-        };
-        m_reuseViews=false;m_viewCache.clear();
-        measure("mixed_zoom_revisit_full",count,0,21,zoomFrame);
-        const auto zoomReference=image.copy();
-        m_reuseViews=true;
-        const auto reuse=m_viewReuses;
-        measure("mixed_zoom_revisit_cached",count,0,21,zoomFrame);
-        ok &= benchCheck(bool(m_viewReuses>reuse&&zoomReference==image),"m_viewReuses>reuse&&zoomReference==image",__LINE__);
-        ok &= benchCheck(bool(navigate(base,{0,0},{0,0},1.)),"navigate(base,{0,0},{0,0},1.)",__LINE__);frame();
-        // Return to nearby, but not identical, views after leaving the
-        // viewport entirely. Exact-view caching cannot explain reuse.
-        m_reuseViews=false;m_viewCache.clear();
-        auto revisit=[&](int i){
-            const int phase=(i+4)%4;
-            const QPointF offsets[]={{0,0},{-2050,0},{24,0},{-2082,0}};
-            ok &= benchCheck(bool(navigate(base,{0,0},offsets[phase],1.)),"navigate(base,{0,0},offsets[phase],1.)",__LINE__);frame();
-        };
-        std::vector<QImage> expected;
-        m_reuseTiles=false;
-        for(int i=0;i<4;++i){revisit(i);expected.push_back(image.copy());}
-        measure("mixed_region_revisit_full",count,0,21,revisit);
-        m_worldTiles.clear();m_tileAnchorValid=false;m_reuseTiles=true;
-        const auto tileReuses=m_worldTileReuses;
-        measure("mixed_region_revisit_tiles",count,0,21,revisit);
-        for(int i=0;i<4;++i){revisit(i);ok &= benchCheck(bool(expected[size_t(i)]==image),"expected[size_t(i)]==image",__LINE__);}
-        ok &= benchCheck(bool(m_worldTileReuses>tileReuses),"m_worldTileReuses>tileReuses",__LINE__);
-        ok &= benchCheck(bool(m_worldTiles.bytes()<=8u*1024u*1024u),"m_worldTiles.bytes()<=8u*1024u*1024u",__LINE__);
-        // Cache a view, leave it, edit its offscreen contents and return.
-        // Both old and new pixels must agree with a full redraw, while
-        // the unaffected tiles are still retained.
-        revisit(0);revisit(1);
-        const auto invalidations=m_worldTileInvalidations;
-        const auto beforeBytes=m_worldTiles.bytes();
-        // Input is in viewport coordinates; map the old visible
-        // interior into the current, deliberately distant viewport.
-        const QJsonArray offscreenStroke{sample({300-2050.,300},.6,0),sample({330-2050.,307},.8,8)};
-        const auto offscreenWire=json(offscreenStroke);
-        ok &= benchCheck(bool(canvas_commit("phenix.ink.pen",offscreenWire.constData())),"canvas_commit(\"phenix.ink.pen\",offscreenWire.constData())",__LINE__);
-        reload();
-        ok &= benchCheck(bool(m_worldTileInvalidations>invalidations&&m_worldTiles.bytes()>0&&m_worldTiles.bytes()<beforeBytes),"m_worldTileInvalidations>invalidations&&m_worldTiles.bytes()>0&&m_worldTiles.bytes()<beforeBytes",__LINE__);
-        revisit(2);const auto edited=image.copy();
-        m_reuseTiles=false;m_cache={};m_cachedCount=0;frame();
-        ok &= benchCheck(bool(edited==image),"edited==image",__LINE__);
-        m_reuseTiles=true;revisit(1);
-        const auto undoInvalidations=m_worldTileInvalidations;
-        ok &= benchCheck(bool(canvas_undo()),"canvas_undo()",__LINE__);reload();revisit(2);
-        ok &= benchCheck(bool(expected[2]==image),"expected[2]==image",__LINE__);
-        ok &= benchCheck(bool(m_worldTileInvalidations>undoInvalidations),"m_worldTileInvalidations>undoInvalidations",__LINE__);
-        m_reuseTiles=false;m_worldTiles.clear();m_tileAnchorValid=false;
-        m_reuseViews=true;ok &= benchCheck(bool(navigate(base,{0,0},{0,0},1.)),"navigate(base,{0,0},{0,0},1.)",__LINE__);frame();
+        ok &= benchCheck(navigate(base,{0,0},{0,0},1.),"view returns",__LINE__);frame();
     }
-    m_reuseTiles=true;
     frame();ok &= benchCheck(bool(image.save(artifactDir+"/benchmark-mixed.png")),"image.save(artifactDir+\"/benchmark-mixed.png\")",__LINE__);
     return ok;
 }
@@ -2806,10 +2638,10 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
         paint(&p);
     }
     reload(true);
-    m_cache={};m_cachedCount=0;
+    m_pageImage={};
     repeat.fill(paper);{QPainter p(&repeat);paint(&p);}
-    if (repeat!=ink || m_cachedCount!=m_order.size()) {
-        qWarning("Committed raster cache differs on repeat paint");
+    if (repeat!=ink) {
+        qWarning("Reloaded page differs on repeat paint");
         return false;
     }
     if (changedPixels < 10 || ink.pixelColor(159,119) != paper) {
@@ -2879,7 +2711,7 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
         collectCoverage(horizontal,QTransform::fromTranslate(4096.,4096.),cacheColors);
         const auto expanded=coveragePartitions(cacheColors,QTransform());
         if(expanded[0].size()!=2||coverageComponentKey(cacheColors[0],expanded[0][0])!=planKey||
-            !coverageComponentKey(cacheColors[0],expanded[0][1]).isEmpty()||cache.get(planKey)!=plan)return false;
+            !coverageComponentKey(cacheColors[0],expanded[0][1]).isEmpty()||!cache.get(planKey)||*cache.get(planKey)!=plan)return false;
         cacheColors[0].shapes[0].identity="committed-3";
         if(cache.get(coverageComponentKey(cacheColors[0],expanded[0][0])))return false;
         if(coverageComponentKey(cacheColors[0],{1,0})==coverageComponentKey(cacheColors[0],{0,1}))return false;
@@ -3124,48 +2956,26 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
     auto uniformReference=prepareGroup(sequences(128,false));
     uniformReference.primitives[2].ribbonColor=Qt::red;
     ok &= check(preparedImage(uniformGroup)==preparedImage(uniformReference),"recolored retained contour pixel equivalence");
-    // Exercise cache invalidation, append-only reuse and undo using
+    // Append, undo, pan and zoom using
     // actual plugin gestures, not just synthetic wire primitives.
     begin(sample({90,30},0.7,3));
     append(sample({120,35},0.7,4));
     finish();
     QImage appended(ink.size(),ink.format()); appended.fill(paper);
     { QPainter p(&appended); paint(&p); }
-    ok &= check(m_cachedCount==2 && appended!=ink,"append cache update");
-    // Small viewport means the 128px tile may cover most of the frame;
-    // the reference remains exact even when the full fallback is chosen.
+    ok &= check(appended!=ink,"appended ink is painted");
     undo();
     QImage undone(ink.size(),ink.format()); undone.fill(paper);
     { QPainter p(&undone); paint(&p); }
-    ok &= check(m_cachedCount==1 && undone==ink,"undo invalidates cache");
+    ok &= check(undone==ink,"undo restores the page image");
     const auto originalView=m_view;
-    m_reuseViews=false;m_viewCache.clear();m_reuseTiles=false;m_worldTiles.clear();m_tileAnchorValid=false;
-    const auto panCount=m_panReuses;
-    for(const QPointF delta:QList<QPointF>{{23,-11},{-17,19},{-8,-5},{0,0}}){
-        ok &= navigate(originalView,{0,0},delta,1.);
-        QImage shifted(ink.size(),ink.format());shifted.fill(paper);
-        {QPainter p(&shifted);paint(&p);}
-        m_reusePan=false;m_cache={};m_cachedCount=0;
-        QImage full(ink.size(),ink.format());full.fill(paper);
-        {QPainter p(&full);paint(&p);}
-        m_reusePan=true;
-        ok &= check(shifted==full,"integer pan strip repaint equals full redraw");
-    }
-    ok &= check(m_panReuses>panCount,"integer pan reused raster");
-    const auto fractionalCount=m_panReuses;
-    ok &= navigate(originalView,{0,0},{0.25,0.5},1.);
-    repeat.fill(paper);{QPainter p(&repeat);paint(&p);}
-    ok &= check(m_panReuses==fractionalCount,"fractional pan redraws");
-    ok &= navigate(originalView,{0,0},{0,0},1.);
-    m_reuseViews=true;m_viewCache.clear();m_reuseTiles=true;
     auto renderView=[&](double factor){
         ok &= navigate(originalView,{80,60},{80,60},factor);
         QImage result(ink.size(),ink.format());result.fill(paper);
         {QPainter p(&result);paint(&p);}return result;
     };
     const auto zoomA=renderView(1.25),zoomB=renderView(.8);
-    const auto savedViews=m_viewReuses;
-    ok &= check(renderView(1.25)==zoomA&&renderView(.8)==zoomB&&m_viewReuses>savedViews,"exact zoom view reuse");
+    ok &= check(zoomA!=zoomB&&renderView(1.25)==zoomA&&renderView(.8)==zoomB,"returning to a zoom repaints the same pixels");
     ok &= navigate(originalView,{0,0},{0,0},1.);
     if (!artifactDir.isEmpty()) {
         ok &= QDir().mkpath(artifactDir);

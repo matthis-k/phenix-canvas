@@ -5,9 +5,6 @@ use crate::damage::Rect;
 pub const SIDE:i32=256;
 pub const GUTTER:i32=4;
 pub const MAX_TILES:usize=256;
-pub const RETAINED_SIDE:i32=128;
-pub const RETAINED_GUARD:i32=2;
-pub const RETAINED_MAX_TILES:usize=16384;
 #[repr(C)]
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct RasterTile{
@@ -104,34 +101,21 @@ pub fn cold_batches(plan:&RasterPlan,cold:&[u8])->Option<RasterBatches>{
     }
     Some(out)
 }
-/// CPU viewport reuse must only capture complete, unclipped tiles.
-pub fn complete(offset_x:i64,offset_y:i64,width:i32,height:i32)->Option<Vec<RasterTile>>{
-    if offset_x.unsigned_abs()>1_000_000_000||offset_y.unsigned_abs()>1_000_000_000||width<0||height<0{return None;}
-    let side=i64::from(RETAINED_SIDE);
-    let guard=i64::from(RETAINED_GUARD);
-    let ceil=|v:i64| -(-v).div_euclid(side);
-    let x0=ceil(guard-offset_x);let y0=ceil(guard-offset_y);
-    let x1=(i64::from(width)-guard-offset_x).div_euclid(side);
-    let y1=(i64::from(height)-guard-offset_y).div_euclid(side);
-    let count=(x1-x0).max(0).checked_mul((y1-y0).max(0))?;
-    if count>RETAINED_MAX_TILES as i64{return None;}
-    if count==0{return Some(vec![]);}
-    let mut out=Vec::with_capacity(count as usize);
-    for y in y0..y1{for x in x0..x1{
-        out.push(RasterTile{key_x:x,key_y:y,screen_x:(x*side+offset_x) as f64,screen_y:(y*side+offset_y) as f64});
-    }}
-    Some(out)
+/// Indices into the plan's work: first the tiles that intersect `visible`, in
+/// plan order, then the others by their distance to `(x,y)`.
+pub fn priority(plan:&RasterPlan,visible:Rect,x:f64,y:f64)->(Vec<usize>,usize){
+    let side=f64::from(SIDE);
+    let seen=|i:&usize|{
+        let t=plan.work[*i].tile;
+        t.screen_x<visible.right&&t.screen_x+side>visible.left&&t.screen_y<visible.bottom&&t.screen_y+side>visible.top
+    };
+    let (mut order,mut rest):(Vec<_>,Vec<_>)=(0..plan.work.len()).partition(seen);
+    let distance=|i:&usize|{let t=plan.work[*i].tile;(t.screen_x+side/2.-x).hypot(t.screen_y+side/2.-y)};
+    rest.sort_by(|a,b|distance(a).total_cmp(&distance(b)));
+    let shown=order.len();order.extend(rest);
+    (order,shown)
 }
-pub fn contained(x:i64,y:i64,offset_x:i64,offset_y:i64,width:i32,height:i32)->bool{
-    let side=i64::from(RETAINED_SIDE);let guard=i64::from(RETAINED_GUARD);
-    let Some(x)=x.checked_mul(side).and_then(|n|n.checked_add(offset_x))else{return false;};
-    let Some(y)=y.checked_mul(side).and_then(|n|n.checked_add(offset_y))else{return false;};
-    x>=guard&&y>=guard&&x<=i64::from(width)-guard-side&&y<=i64::from(height)-guard-side
-}
-#[cfg(test)]
-use std::collections::BTreeSet;
 /// A scope identifies composition, raster scale and content generation.
-/// Coordinates are shared across CPU and GPU caches; never depend on pan.
 #[derive(Clone,Debug,PartialEq,Eq,PartialOrd,Ord)]
 pub struct CacheKey{pub scope:Vec<u8>,pub x:i64,pub y:i64}
 /// Spatial policy composed with the generic resource cache.
@@ -224,20 +208,12 @@ mod tests{
             assert_eq!(seen,cold);
         }
     }
-    #[test]fn complete_lattice_matches_containment(){
-        for tx in (-300..=300).step_by(17){for ty in (-300..=300).step_by(23){
-            let tiles=complete(tx,ty,640,480).unwrap();
-            let keys:BTreeSet<_>=tiles.iter().map(|t|(t.key_x,t.key_y)).collect();
-            assert_eq!(keys.len(),tiles.len());
-            for y in -8..=8{for x in -8..=8{
-                assert_eq!(keys.contains(&(x,y)),contained(x,y,tx,ty,640,480));
-            }}
-            for t in tiles{
-                assert_eq!(t.screen_x,(t.key_x*128+tx) as f64);
-                assert_eq!(t.screen_y,(t.key_y*128+ty) as f64);
-            }
-        }}
-        assert!(complete(0,0,100,100).unwrap().is_empty());
+    #[test]fn visible_tiles_come_before_the_nearest_neighbors(){
+        let object=Rect{left:0.,top:0.,right:1280.,bottom:256.};
+        let plan=raster_plan(object,0.,0.,&[object]).unwrap();
+        let visible=Rect{left:300.,top:10.,right:700.,bottom:200.};
+        assert_eq!(priority(&plan,visible,1000.,128.),(vec![1,2,3,4,0],2));
+        assert_eq!(priority(&plan,visible,0.,128.),(vec![1,2,0,3,4],2));
     }
     fn k(x:i64)->CacheKey{CacheKey{scope:vec![],x,y:0}}
     #[test]fn shared_lru_budget_and_damage(){

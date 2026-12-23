@@ -8,12 +8,7 @@ ColumnLayout {
     id: editor
     spacing:SettingGap.related
     required property var paletteEntry
-    required property color surface
-    required property color muted
-    required property color outline
-    required property color foreground
-    required property color focusOutline
-    required property color container
+    required property var services
     signal saveTheme(var appearance)
     property var draft: null
     property string variant: "light"
@@ -43,7 +38,7 @@ ColumnLayout {
     }
     Label {
         Layout.fillWidth:true
-        color:editor.muted
+        color:editor.services.uiOnSurfaceVariant
         wrapMode:Text.WordWrap
         text:editor.configured
             ? qsTr("Light and dark variants available in App Settings. Swatches remain independent.")
@@ -68,11 +63,11 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth:true;implicitHeight:48;radius:8
         visible:!!editor.draft
-        color:editor.validDraft ? editor.draft[editor.variant].surface : editor.surface
-        border.color:editor.outline
+        color:editor.validDraft ? editor.draft[editor.variant].surface : editor.services.uiSurface
+        border.color:editor.services.uiOutline
         Label {
             anchors.centerIn:parent
-            color:editor.validDraft?editor.draft[editor.variant].text:editor.muted
+            color:editor.validDraft?editor.draft[editor.variant].text:editor.services.uiOnSurfaceVariant
             text:qsTr("UI preview")
         }
         Rectangle {
@@ -91,8 +86,7 @@ ColumnLayout {
             Label {Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:parent.modelData.label}
             CanvasSettingField {
                 widthSample:"#ffffff"
-                surface:editor.container;outline:editor.outline
-                foreground:editor.foreground;muted:editor.muted;focusOutline:editor.focusOutline
+                services:editor.services
                 objectName:"themeRole-"+parent.modelData.key
                 maximumLength:7
                 text:editor.draft?(editor.draft[editor.variant][parent.modelData.key]||""):""

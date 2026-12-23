@@ -7,13 +7,14 @@ Item {
     width:320
     height:180
 
+    readonly property var theme:({touchTarget:48,uiContainer:"#eef0f6",uiOutline:"#81838c",uiFocus:"#315ec9",
+        uiOnSurface:"#262632",uiOnSurfaceVariant:"#555567"})
     Canvas.CanvasSettingField {
         id:value
         x:16; y:16
         width:implicitWidth
         height:implicitHeight
-        surface:"#eef0f6";outline:"#81838c";focusOutline:"#315ec9"
-        foreground:"#262632";muted:"#555567"
+        services:theme
         widthSample:"100.00"
         unit:"%"
         text:"97.125"
@@ -24,8 +25,7 @@ Item {
         x:16; y:82
         width:implicitWidth
         height:implicitHeight
-        surface:"#eef0f6";outline:"#81838c";focusOutline:"#315ec9"
-        foreground:"#262632";muted:"#555567"
+        services:theme
         widthSample:"#WWWWWW"
         maximumLength:7
         text:"#cdd6f4"

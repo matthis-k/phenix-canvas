@@ -13,29 +13,8 @@
 namespace canvas_tiles {
 using Coord=std::int64_t;
 using Key=std::pair<Coord,Coord>;
-constexpr Coord side=CANVAS_RETAINED_TILE_SIDE;
-struct Tile{Key key;int x,y;};
-// Whole pixels move a tile; the rest is part of its identity. Rounding far
-// below a visible difference keeps whole-pixel pans from changing the rest.
-struct PixelPhase{
-    double grid,phase;
-    explicit PixelPhase(double pixels){
-        constexpr double unit=1048576.;
-        const double rounded=std::round(pixels*unit)/unit;
-        grid=std::floor(rounded);phase=rounded-grid;
-    }
-};
-inline std::vector<Tile> completeTiles(Coord tx,Coord ty,int w,int h){
-    const auto count=canvas_render_complete_tiles(tx,ty,w,h,nullptr,0);
-    std::vector<CanvasRasterTile> native(count);
-    if(count&&canvas_render_complete_tiles(tx,ty,w,h,native.data(),count)!=count)return {};
-    std::vector<Tile> out;out.reserve(count);
-    for(const auto &t:native)out.push_back({{t.key_x,t.key_y},int(t.screen_x),int(t.screen_y)});
-    return out;
-}
-inline bool contained(Key key,Coord tx,Coord ty,int w,int h){
-    return canvas_render_tile_contained(key.first,key.second,tx,ty,w,h);
-}
+// Default lattice of small CPU tiles.
+constexpr Coord side=128;
 using Damage=CanvasDamageRect;
 // Typed RAII adapter. No eviction, budget, damage or lattice algorithms
 // here: the core decides when to release backend-owned resource values.
