@@ -27,6 +27,8 @@
 #include <initializer_list>
 #include <vector>
 
+// Own settings in `dir`, with something of every kind in the sidebar.
+void useScratchSettings(const QString &dir);
 // One command line run. Every check starts its own app and returns an exit
 // code, so that they can run side by side.
 struct Verification {

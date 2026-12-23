@@ -228,6 +228,7 @@ fn square_diagonal(points:&[Point])->Option<[Point;2]>{
     Some([Point::new(x0,y0),Point::new(x1,y1)])
 }
 impl<S:Shape> Construction for Provider<S>{
+    fn tags(&self)->Vec<&'static str>{if S::closed(){vec!["geometry","shape","polygon"]}else{vec!["geometry","line"]}}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn scenario_position_only(&self)->bool{true}
     fn paper_snap_opt_in(&self)->bool{S::PAPER_CAPTURE}

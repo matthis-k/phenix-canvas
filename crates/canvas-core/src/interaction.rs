@@ -239,6 +239,8 @@ pub trait Tool: Send + Sync {
     fn palette_foreground(&self)->Option<&'static str>{None}
     /// Optional presentation-only grouping; IDs are open, namespaced values.
     fn group(&self)->Option<ToolGroup>{None}
+    /// Plain words to find and collect tools by, such as `brush` or `shape`.
+    fn tags(&self)->Vec<&'static str>{Vec::new()}
     fn apply(&self, ctx: &mut ToolContext<'_>, input: Value) -> Result<()>;
     /// Explicit opt-in for imported diagnostic action commands. Must only
     /// authorize self-contained document/editor mutations, never file or

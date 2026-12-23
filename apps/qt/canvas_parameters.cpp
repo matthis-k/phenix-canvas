@@ -194,10 +194,7 @@ bool CanvasItem::action(const QString &id, const QVariant &input) {
     return true;
 }
 
-QVariantList CanvasItem::sidebarPins() const {
-    const auto saved=QJsonDocument::fromJson(QSettings().value("ui/sidebarPins").toByteArray());
-    return (saved.isArray()?saved.array():object(canvas_tools()).value("default_shortcuts").toArray()).toVariantList();
-}
+QString CanvasItem::defaultSidebar() const { return object(canvas_tools()).value("default_sidebar").toString(); }
 
 void CanvasItem::setPaletteDrawingDefaults(const QVariantMap &values) {
     const QColor paper(values.value("paper").toString()),pencil(values.value("pencil").toString());

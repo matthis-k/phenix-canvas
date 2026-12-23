@@ -211,6 +211,7 @@ impl PayloadEditing for Provider {
     }
 }
 impl Construction for Provider {
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","shape","polygon"]}
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{self.0.tool()}
     fn label(&self)->&'static str{self.0.label()}

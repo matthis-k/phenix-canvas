@@ -103,6 +103,7 @@ fn current_text<'a>(ctx:&'a ToolRead<'_>)->Result<Option<(&'a Object,TextBox)>> 
 fn width_handle(b:&TextBox)->Point{Point::new(b.width,b.size*0.68)}
 struct TextTool;
 impl Tool for TextTool{
+    fn tags(&self)->Vec<&'static str>{vec!["text","insert"]}
     fn scenarios(&self)->Result<Vec<ToolScenario>> {
         let start=Point::new(80.,100.);
         Ok(POINTER_DEVICES.iter().map(|&device|ToolScenario{

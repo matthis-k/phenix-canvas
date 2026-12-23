@@ -117,7 +117,10 @@ Rectangle {
             }
             PinnedToolRail {
                 id:pinnedRail
+                objectName:"pinnedToolRail"
                 adaptive:dock.adaptive
+                drag:dockDrag
+                area:({group:"",inside:"",label:"",root:"",items:adaptive.dockTools()})
                 Layout.preferredWidth:adaptive.touchTarget+4
                 // It takes what the fixed buttons leave, and scrolls.
                 Layout.preferredHeight:adaptive.touchTarget
@@ -147,16 +150,20 @@ Rectangle {
             RailAction {visible:adaptive.width>=400;label:qsTr("Redo");enabled:adaptive.canRedo;glyph:adaptive.glyphs.redo;onClicked:{adaptive.redo();adaptive.returnFocus()}}
 
         }
-        SidebarScrollView {
+        // What is in a group: the one in use, or the one being arranged.
+        PinnedToolRail {
             id:familyRail
             objectName:"toolFamilyRail"
-            // Another group starts at its first tool.
-            readonly property string shown:adaptive.currentDockItem?.dock.key||""
-            onShownChanged:contentItem.contentY=0
             readonly property var layouts:[{mode:"family",minimum:adaptive.familyRailWidth}]
-            Layout.row:adaptive.sideDock?0:1
-            Layout.column:adaptive.sideDock?1:0
-            visible:adaptive.familyVisible
+            adaptive:dock.adaptive
+            drag:dockDrag
+            area:adaptive.arrangedArea||adaptive.familyArea
+            itemPrefix:"familyTool-"
+            tileWidth:adaptive.familyTileWidth
+            tileHeight:adaptive.familyTileHeight
+            compact:false
+            Layout.row:0;Layout.column:1
+            visible:adaptive.familyVisible||!!adaptive.arrangedArea
             Layout.alignment:Qt.AlignTop
             Layout.fillHeight:dock.fullHeight
             Layout.minimumWidth:adaptive.familyRailWidth
@@ -164,63 +171,6 @@ Rectangle {
             Layout.maximumWidth:adaptive.familyRailWidth
             Layout.preferredHeight:adaptive.touchTarget
             Layout.minimumHeight:adaptive.touchTarget
-            clip:true
-            contentWidth:familyTools.implicitWidth
-            contentHeight:familyTools.implicitHeight
-            Binding {target:familyRail.contentItem;property:"flickableDirection";value:adaptive.sideDock?Flickable.VerticalFlick:Flickable.HorizontalFlick}
-
-
-            Grid {
-                id:familyTools
-                columns:adaptive.sideDock?1:Math.max(1,adaptive.familyMembers.length)
-                spacing:2
-                Column {
-                    visible:adaptive.familyGeometryModes.length>1
-                    width:adaptive.familyTileWidth
-                    spacing:2
-                    ButtonGroup{id:dockGeometryGroup}
-                    Repeater {
-                        model:adaptive.familyGeometryModes
-                        delegate:Button {
-                            required property string modelData
-                            objectName:"dockGeometryMode-"+modelData
-                            width:adaptive.familyTileWidth
-                            height:adaptive.touchTarget
-                            padding:0
-                            text:adaptive.geometryModeLabel(modelData)
-                            font.pixelSize:11
-                            checkable:true
-                            checked:adaptive.geometryMode===modelData
-                            ButtonGroup.group:dockGeometryGroup
-                            onClicked:adaptive.selectGeometryMode(modelData)
-                        }
-                    }
-                }
-                IconButton {
-                    objectName:"leaveDockGroup"
-                    visible:!!adaptive.currentDockItem?.dock.inside
-                    width:adaptive.familyTileWidth
-                    height:adaptive.familyTileHeight
-                    padding:2
-                    stackedVariantLabel:true
-                    glyph:adaptive.glyphs.chevronLeft
-                    label:adaptive.currentDockItem?.dock.label||""
-                    Accessible.description:qsTr("Back to the outer group")
-                    onClicked:adaptive.leaveDockGroup()
-                }
-                Repeater {
-                    model:adaptive.familyMembers
-                    delegate:DockItemButton {
-                        services:dock.adaptive
-                        objectName:"familyTool-"+modelData.id
-                        width:adaptive.familyTileWidth
-                        height:adaptive.familyTileHeight
-                        label:group?modelData.dock.label:adaptive.familyLabel(modelData)
-                        onClicked:adaptive.pickDockItem(modelData,false)
-                        onPressAndHold:adaptive.pickDockItem(modelData,true)
-                    }
-                }
-            }
         }
         Item {
             id:settingsSlot
@@ -579,11 +529,14 @@ Rectangle {
         }
         Item {
             id:sidebarUtilitySlot
-            Layout.column:1;Layout.row:0;Layout.columnSpan:2
+            // A group being arranged takes its column from the panel.
+            readonly property bool shared:!!adaptive.arrangedArea
+            readonly property real panelWidth:Math.max(0,adaptive.sidebarExtent-(shared?adaptive.familyRailWidth:0))
+            Layout.column:shared?2:1;Layout.row:0;Layout.columnSpan:shared?1:2
             Layout.fillHeight:true
-            Layout.minimumWidth:adaptive.sidebarExtent
-            Layout.preferredWidth:adaptive.sidebarExtent
-            Layout.maximumWidth:adaptive.sidebarExtent
+            Layout.minimumWidth:panelWidth
+            Layout.preferredWidth:panelWidth
+            Layout.maximumWidth:panelWidth
             visible:!!adaptive.sidebarUtility
             clip:true
         }
@@ -641,12 +594,18 @@ Rectangle {
         y:0
         z:12
     }
+    DockDrag {
+        id:dockDrag
+        services:dock.adaptive
+        rails:[pinnedRail,familyRail]
+    }
     DockDragCard {
         services:dock.adaptive
-        rail:pinnedRail
+        drag:dockDrag
+        readonly property real beside:adaptive.compactRailWidth+(familyRail.visible?adaptive.familyRailWidth:0)+8
         z:20
-        x:adaptive.dockX>0.5?dock.width-adaptive.compactRailWidth-width-8:adaptive.compactRailWidth+8
-        y:visible?Math.max(4,Math.min(dock.height-height-4,pinnedRail.mapToItem(dock,0,pinnedRail.pointerY).y-height/2)):0
+        x:adaptive.dockX>0.5?dock.width-beside-width:beside
+        y:visible?Math.max(4,Math.min(dock.height-height-4,dock.mapFromItem(null,dockDrag.at.x,dockDrag.at.y).y-height/2)):0
     }
     // The seams between fixed-width columns do not move. Only the
     // outer boundary gets a resize affordance or takes a resize grab.

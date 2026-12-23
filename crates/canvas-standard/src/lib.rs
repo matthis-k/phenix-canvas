@@ -39,8 +39,7 @@ pub fn development_contributions() -> Result<Contributions> {
 /// workspace preferences still own the layout of their explicit shortcuts.
 pub const ACTIVE_TOOLS:&[&str]=&[
     canvas_diagram::TOOL, canvas_text::TOOL, canvas_wireframe::TOOL,
-    // Brushes, from a constant fine line to pressure and textured ink.
-    canvas_ink::FINELINER,canvas_ink::HIGHLIGHT,canvas_ink::TOOL,canvas_ink::PENCIL,canvas_ink::ERASE,
+    canvas_ink::TOOL,canvas_ink::FINELINER,canvas_ink::PENCIL,canvas_ink::HIGHLIGHT,canvas_ink::ERASE,
     canvas_navigation::PAN,canvas_navigation::ZOOM,canvas_selection::SELECT,canvas_selection::DELETE,
     // Construction: primitives first; tools operating on existing guides last.
     canvas_geometry::POINT_TOOL,
@@ -194,7 +193,7 @@ pub fn catalog_tools(contributions:&Contributions)->Vec<&dyn canvas_core::Tool>{
 /// Tools the app offers while they are reviewed one at a time. Add a tool here
 /// to bring it back. Its plugin stays loaded, so existing content still draws.
 pub const FOCUS_TOOLS:&[&str]=&[
-    canvas_ink::FINELINER,canvas_ink::HIGHLIGHT,canvas_ink::TOOL,canvas_ink::PENCIL,canvas_ink::ERASE,
+    canvas_ink::TOOL,canvas_ink::FINELINER,canvas_ink::PENCIL,canvas_ink::HIGHLIGHT,canvas_ink::ERASE,
     canvas_navigation::PAN,canvas_navigation::ZOOM,
 ];
 
@@ -229,7 +228,6 @@ fn active_product_scope_is_exact_and_deferred_content_remains_available(){
         assert!(active.object_ids().any(|s|s==id));
     }
     assert!(active.workspaces().all(|w|w.tools.iter().any(|id|actual.contains(id.as_str()))));
-    assert!(DEFAULT_SHORTCUTS.iter().all(|id|actual.contains(id)));
     for id in USER_APPROVED_TOOLS{assert!(actual.contains(id));}
 }
 
@@ -260,19 +258,23 @@ fn standard_ink_lineup_is_deliberately_small(){
     assert_eq!(actual,expected);
 }
 
+#[test]
+fn every_tool_can_be_found_by_a_tag(){
+    let contributions=contributions().unwrap();
+    let bare:Vec<_>=contributions.tools().filter(|tool|tool.tags().is_empty()).map(|tool|tool.id()).collect();
+    assert!(bare.is_empty(),"without a tag: {bare:?}");
+    let brushes=contributions.tools().filter(|tool|tool.tags().contains(&"brush")).count();
+    assert_eq!(brushes,4);
+}
+
 /// Initial workspace preference, ordinary configuration rather than special registration.
 pub const DEFAULT_WORKSPACES: &[&str] = &[];
 /// Preference migration data, not a platform-specific tool list.
 pub const PREVIOUS_DEFAULT_WORKSPACES:&[&str]=&["phenix.ink.notes","phenix.navigation.workspace","phenix.selection.workspace","phenix.media.workspace","phenix.layers.workspace","phenix.table.workspace"];
-/// Ordinary initial pin configuration. All other tools remain in the library.
-pub const DEFAULT_SHORTCUTS:&[&str]=&[
-    canvas_ink::TOOL,canvas_ink::ERASE,"phenix.geometry.construct.line",
-    canvas_selection::SELECT,canvas_layers::TOOL,canvas_diagram::TOOL,canvas_text::TOOL,
-];
-
-pub fn default_shortcuts()->Vec<&'static str>{
-    DEFAULT_SHORTCUTS.iter().copied().filter(|id|enabled_tools().contains(id)).collect()
-}
+/// The sidebar before anyone arranges it: every brush, then the eraser. A
+/// group with a tag holds whatever has that tag.
+pub const DEFAULT_SIDEBAR:&str=r#"[{"id":"brushes","name":"Brushes","tag":"brush"},"phenix.ink.eraser"]"#;
+pub const DEFAULT_TOOL:&str=canvas_ink::TOOL;
 
 /// Project registered tools into the standard UI taxonomy without changing
 /// the contributors' original grouping or their persisted tool identities.

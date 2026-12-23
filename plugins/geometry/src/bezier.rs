@@ -84,6 +84,7 @@ impl GeometryProvider for CubicType {
 }
 fn cubic_method(s:&Value)->&str{s["cubic_method"].as_str().unwrap_or("endpoint-tangents")}
 impl Construction for CubicType{
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","curve"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn scenario_position_only(&self)->bool{true}
     fn linked_reference_type(&self)->Option<&'static str>{Some("phenix.paths.guide.cubic")}

@@ -69,6 +69,7 @@ pub(crate) fn panel_action(ctx:&mut ToolContext<'_>,op:&str,input:&Value)->Resul
 }
 pub(crate) struct FrameTool;
 impl Tool for FrameTool{
+    fn tags(&self)->Vec<&'static str>{vec!["frame","insert"]}
     fn scenarios(&self)->Result<Vec<canvas_core::ToolScenario>> {
         use canvas_core::{POINTER_DEVICES,ScenarioStep,ToolScenario,scenario_gesture};
         Ok(POINTER_DEVICES.iter().map(|&device|ToolScenario{

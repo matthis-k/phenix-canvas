@@ -88,6 +88,6 @@ fn shared_ui_catalog_publishes_simple_to_complex_families()->canvas_core::Result
     assert_eq!(preset("phenix.geometry.construct.polygon")["selector"],"Constraint");
     let brushes:Vec<_>=tools.iter().filter(|t|t["id"].as_str().unwrap().starts_with("phenix.ink.")&&t["id"]!="phenix.ink.eraser")
         .map(|t|t["id"].as_str().unwrap()).collect();
-    assert_eq!(brushes,[canvas_ink::FINELINER,canvas_ink::HIGHLIGHT,canvas_ink::TOOL,canvas_ink::PENCIL]);
+    assert_eq!(brushes,[canvas_ink::TOOL,canvas_ink::FINELINER,canvas_ink::PENCIL,canvas_ink::HIGHLIGHT]);
     Ok(())
 }

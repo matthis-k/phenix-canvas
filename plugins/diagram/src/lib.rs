@@ -174,6 +174,7 @@ fn current_diagram_item<'a>(ctx:&'a ToolRead<'_>)->Option<&'a Object>{
 
 struct DiagramTool;
 impl Tool for DiagramTool {
+    fn tags(&self)->Vec<&'static str>{vec!["diagram","insert"]}
     fn scenarios(&self)->Result<Vec<ToolScenario>> {
         Ok(POINTER_DEVICES.iter().map(|&device|ToolScenario{
             method:"gesture".into(),device:device.into(),steps:vec![

@@ -494,6 +494,7 @@ fn row_action(label:&str,icon:&str,input:Value,enabled:bool,selected:bool)->RowA
     RowAction{label:label.into(),icon:icon.into(),input,enabled,selected,text:None,confirm:None}
 }
 impl Tool for SymmetryTool {
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","guide"]}
     fn scenarios(&self)->Result<Vec<canvas_core::ToolScenario>> {
         use canvas_core::{POINTER_DEVICES,ScenarioStep,ToolScenario,scenario_gesture};
         Ok(POINTER_DEVICES.iter().map(|&device|ToolScenario{

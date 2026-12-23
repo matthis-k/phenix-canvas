@@ -627,8 +627,8 @@ public:
     Q_INVOKABLE void setUiPreference(const QString &key,const QVariant &value) {
         QSettings().setValue("ui/"+key,value);
     }
-    // Tool ids to pin before anything was arranged: an older setting or the defaults.
-    Q_INVOKABLE QVariantList sidebarPins() const;
+    // The sidebar before anyone arranges it, in the form it is saved in.
+    Q_INVOKABLE QString defaultSidebar() const;
     Q_INVOKABLE QVariantMap menu(const QString &id) {
         return object(canvas_menu(id.toUtf8().constData())).toVariantMap();
     }

@@ -5,7 +5,7 @@
 int Verification::radialContrast() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     QSettings().setValue("ui/namedPalettes","[]");
     const bool dark=args.contains("--dark");
     appearance.setTestScheme(dark?Qt::ColorScheme::Dark:Qt::ColorScheme::Light);
@@ -134,22 +134,21 @@ int Verification::presenters() {
             }
             return true;
         };
-        const QString eraser="phenix.ink.eraser",guide="phenix.geometry.construct.line",
-            selection="phenix.selection.select",layersId="phenix.layers.manage";
+        const QString eraser="phenix.ink.eraser",guide="phenix.geometry.construct.point",selection="phenix.selection.select";
         if(mode==0||mode==3){
             const auto prefix=mode==0?QStringLiteral("dockTool-"):QStringLiteral("exampleSidebarPin-");
-            auto *guideTile=findVisual(findVisual,window->contentItem(),prefix+guide);
-            if(!check(orderedRail(prefix,{ink,eraser,guide,selection,layersId})&&guideTile&&
-                      guideTile->property(mode==0?"label":"text").toString()=="Geometry",
-                      "both presenters consume the standard pin order and compact caption"))return false;
+            auto *brushes=findVisual(findVisual,window->contentItem(),prefix+ink);
+            if(!check(orderedRail(prefix,{ink,eraser})&&brushes&&brushes->property(mode==0?"label":"text").toString()=="Brushes"&&
+                      !findVisual(findVisual,window->contentItem(),prefix+selection),
+                      "both presenters start with the brushes as a group, then the eraser"))return false;
         }
         if(mode==5){
             const QStringList expected{selection,eraser,guide,ink};
-            if(!check(orderedRail("dockTool-",expected),"pins from an older version keep their order and show their groups"))return false;
-            QMetaObject::invokeMethod(window,"toggleGroupPin",Qt::DirectConnection,Q_ARG(QVariant,QVariant("phenix.geometry.tools")));
+            if(!check(orderedRail("dockTool-",expected),"groups that followed a category now follow its tag"))return false;
+            QMetaObject::invokeMethod(window,"removeSidebarGroup",Qt::DirectConnection,Q_ARG(QVariant,QVariant("phenix.geometry.tools")));
             settle();
             return check(!findVisual(findVisual,window->contentItem(),"dockTool-"+guide)&&
-                orderedRail("dockTool-",{selection,eraser,ink}),"unpin removes Geometry without disturbing other pins");
+                orderedRail("dockTool-",{selection,eraser,ink}),"removing Geometry leaves the rest as it was");
         }
         if(mode==6)
             return check(!findVisual(findVisual,window->contentItem(),"exampleSidebarPin-"+guide)&&
@@ -233,7 +232,7 @@ int Verification::presenters() {
                      !canvas->menu("phenix.layers.manage").contains("radial"),"sidebar-only tool has no wheel data");
     };
     if(!(exercise(0)&&exercise(1)&&exercise(2)&&exercise(3)&&exercise(4)))return 8;
-    QSettings().setValue("ui/sidebarPins",R"(["phenix.selection.select","phenix.ink.eraser","phenix.geometry.construct.line","phenix.ink.pen"])");
+    QSettings().setValue("ui/sidebar",R"(["phenix.selection.select","phenix.ink.eraser",{"id":"phenix.geometry.tools"},{"id":"phenix.ink.brushes"}])");
     return exercise(5)&&exercise(6)?0:8;
 }
 
@@ -241,7 +240,7 @@ int Verification::presenters() {
 int Verification::penContext() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     QQmlApplicationEngine engine;
     if(!loadShell(engine,appearance))return 8;
     auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -471,7 +470,7 @@ int Verification::penContext() {
 int Verification::paletteDrawing() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     appearance.setTestScheme(Qt::ColorScheme::Light);
     QQmlApplicationEngine engine;
     if(!loadShell(engine,appearance))return 8;

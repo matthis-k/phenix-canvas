@@ -42,7 +42,7 @@ CanvasDockPanel {
                 required property int index
                 readonly property var tool:modelData.tool?sidebarEditor.descriptor(modelData.tool):null
                 readonly property var group:modelData.header?SidebarEntries.find(sidebarEditor.services.sidebarEntries,modelData.header):null
-                readonly property string caption:tool?ToolLabels.name(tool):modelData.tool||(group?SidebarEntries.name(group,sidebarEditor.editor.tools):"")
+                readonly property string caption:tool?ToolLabels.name(tool):modelData.tool||(group?SidebarEntries.name(group):"")
                 readonly property bool lifted:entryList.reordering&&entryList.dragSource===index
                 objectName:"sidebarEntry-"+modelData.id
                 width:ListView.view.width
@@ -95,7 +95,7 @@ CanvasDockPanel {
                         glyph:sidebarEditor.services.glyphSet.close
                         label:qsTr("Remove %1 from the sidebar").arg(entryRow.caption)
                         onClicked:{
-                            if(entryRow.modelData.header)sidebarEditor.services.toggleGroupPin(entryRow.modelData.header)
+                            if(entryRow.modelData.header)sidebarEditor.services.removeSidebarGroup(entryRow.modelData.header)
                             else sidebarEditor.services.togglePin(entryRow.modelData.tool,entryRow.modelData.group)
                         }
                     }

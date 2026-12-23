@@ -5,21 +5,24 @@ import QtQuick.Layouts
 import "ToolLabels.js" as ToolLabels
 import "SidebarEntries.js" as SidebarEntries
 
-// Every tool, to try and to pin.
+// Every tool, to try and to put in the sidebar or in the group open next to it.
 CanvasDockPanel {
     id:toolLibrary
     required property var editor
     required property var arrangePanel
-    // The sidebar group the pins belong to; empty for the sidebar itself.
-    property string target:""
-    readonly property var targets:[{id:"",name:qsTr("Sidebar")}].concat(SidebarEntries.groups(toolLibrary.services.sidebarEntries)
-        .map(g=>({id:g.group.id,name:SidebarEntries.name(g.group,toolLibrary.editor.tools)})))
-    readonly property var catalogGroup:toolLibrary.editor.tools.find(t=>t.gesture&&t.group?.label===toolLibrary.services.toolGroup)?.group||null
     objectName: "toolLibraryPopup"
+    readonly property string target:toolLibrary.services.arrangedArea?.group||""
     property string query:""
-    readonly property var results:toolLibrary.services.shownTools(query)
+    // Chosen tags; a tool has to have all of them.
+    property var tags:[]
+    readonly property var matching:toolLibrary.editor.tools.filter(t=>tags.every(tag=>t.tags.includes(tag))&&
+        (!query.trim()||ToolLabels.matches(t,query)))
+    readonly property var results:query.trim()?matching:SidebarEntries.onePerFamily(matching)
+    // Offer only what narrows the result further.
+    readonly property var choices:SidebarEntries.tagsOf(toolLibrary.editor.tools).filter(tag=>tags.includes(tag)||
+        matching.some(t=>t.tags.includes(tag))&&!matching.every(t=>t.tags.includes(tag)))
+    function reset() { query="";toolSearch.text="";tags=[] }
     desiredWidth:420
-    onOpenedChanged:if(!opened)toolLibrary.services.arrangeGroup("")
     contentItem:ColumnLayout {
         RowLayout {
             Layout.fillWidth:true
@@ -28,45 +31,41 @@ CanvasDockPanel {
         }
         RowLayout {
             Layout.fillWidth:true
-            Label{text:qsTr("Pin to");color:toolLibrary.services.uiOnSurfaceVariant}
-            ComboBox {
-                objectName:"pinTarget"
-                Accessible.name:qsTr("Pin tools to")
+            TextField {
+                objectName:"sidebarGroupName"
+                visible:toolLibrary.target!==""
                 Layout.fillWidth:true
-                textRole:"name";valueRole:"id"
-                model:toolLibrary.targets.concat({id:"+",name:qsTr("New group…")})
-                currentIndex:Math.max(0,toolLibrary.targets.findIndex(t=>t.id===toolLibrary.target))
-                onActivated:index=>{
-                    const id=model[index].id
-                    toolLibrary.services.arrangeGroup(id==="+"?toolLibrary.services.addSidebarGroup():id)
-                }
+                placeholderText:qsTr("Group name")
+                maximumLength:24
+                text:toolLibrary.services.arrangedArea?.label||""
+                onEditingFinished:toolLibrary.services.renameSidebarGroup(toolLibrary.target,text)
+            }
+            Button {
+                objectName:"newToolGroup"
+                visible:toolLibrary.target===""
+                Layout.fillWidth:true
+                text:qsTr("New group");implicitHeight:toolLibrary.services.touchTarget
+                onClicked:toolLibrary.services.arrangeGroup(toolLibrary.services.addSidebarGroup())
             }
             Button {
                 objectName:"arrangeSidebar"
-                text:qsTr("Arrange");implicitHeight:toolLibrary.services.touchTarget
+                text:qsTr("List");implicitHeight:toolLibrary.services.touchTarget
+                Accessible.name:qsTr("Arrange the sidebar as a list")
                 onClicked:{toolLibrary.close();toolLibrary.arrangePanel.open()}
             }
         }
         Label {
             Layout.fillWidth:true;wrapMode:Text.WordWrap;font.pixelSize:12
             color:toolLibrary.services.uiOnSurfaceVariant
-            text:qsTr("Drag tools in the sidebar to move them. Drop one on another to make a group, hold a group to look inside.")
-        }
-        TextField {
-            objectName:"sidebarGroupName"
-            visible:toolLibrary.target!==""
-            Layout.fillWidth:true
-            placeholderText:qsTr("Group name")
-            maximumLength:24
-            text:toolLibrary.targets.find(t=>t.id===toolLibrary.target)?.name||""
-            onEditingFinished:toolLibrary.services.renameSidebarGroup(toolLibrary.target,text)
+            text:toolLibrary.target?qsTr("+ puts a tool in this group. Drag tools to move them, also between the group and the sidebar.")
+                :qsTr("+ puts a tool in the sidebar. Drag tools there to move them, drop one on another to make a group, hold a group to open it.")
         }
         RowLayout {
             Layout.fillWidth:true
             TextField {
                 id:toolSearch
                 objectName:"toolSearchField"
-                placeholderText:"Find a tool"
+                placeholderText:qsTr("Find a tool or tag")
                 Layout.fillWidth:true
                 text:toolLibrary.query
                 onTextEdited:toolLibrary.query=text
@@ -81,34 +80,32 @@ CanvasDockPanel {
             }
         }
         CanvasScrollView {
-            id:categoryScroll
-            objectName:"toolCategoryScroll"
-            visible:!toolLibrary.query.trim()
+            id:tagScroll
+            objectName:"toolTagScroll"
+            visible:toolLibrary.choices.length>0
             Layout.fillWidth:true
-            Layout.preferredHeight:Math.min(144,categoryFlow.implicitHeight)
+            Layout.preferredHeight:Math.min(144,tagFlow.implicitHeight)
             clip:true
             contentWidth:availableWidth
-
-
             Flow {
-                id:categoryFlow
-                width:categoryScroll.availableWidth-8
+                id:tagFlow
+                width:tagScroll.availableWidth-8
                 spacing:4
                 Repeater {
-                    model:toolLibrary.services.groups()
+                    model:toolLibrary.choices
                     delegate:Button {
-                        id:categoryButton
-                        required property var modelData
-                        objectName:"tool-category-"+modelData
-                        text:ToolLabels.group(toolLibrary.editor.tools.find(t=>t.group?.label===modelData)||{})||modelData
-                        highlighted:toolLibrary.services.toolGroup===modelData
+                        id:tagButton
+                        required property string modelData
+                        objectName:"tool-tag-"+modelData
+                        text:SidebarEntries.caption(modelData)
+                        highlighted:toolLibrary.tags.includes(modelData)
                         implicitHeight:toolLibrary.services.touchTarget
-                        implicitWidth:Math.min(categoryFlow.width,Math.max(52,categoryLabel.implicitWidth+22))
+                        implicitWidth:Math.min(tagFlow.width,Math.max(52,tagLabel.implicitWidth+22))
                         Accessible.checkable:true
                         Accessible.checked:highlighted
                         contentItem:Label {
-                            id:categoryLabel
-                            text:categoryButton.text
+                            id:tagLabel
+                            text:tagButton.text
                             color:toolLibrary.services.uiOnSurface
                             horizontalAlignment:Text.AlignHCenter
                             verticalAlignment:Text.AlignVCenter
@@ -116,49 +113,30 @@ CanvasDockPanel {
                         }
                         background:Rectangle {
                             radius:10
-                            color:categoryButton.highlighted?toolLibrary.services.uiSelected:toolLibrary.services.uiContainer
-                            border.width:categoryButton.activeFocus?2:0
+                            color:tagButton.highlighted?toolLibrary.services.uiSelected:toolLibrary.services.uiContainer
+                            border.width:tagButton.activeFocus?2:0
                             border.color:toolLibrary.services.uiFocus
                             Rectangle {
                                 anchors.fill:parent;radius:parent.radius
                                 color:toolLibrary.services.uiOnSurface
-                                opacity:categoryButton.down?0.12:categoryButton.hovered?0.08:0
+                                opacity:tagButton.down?0.12:tagButton.hovered?0.08:0
                             }
                         }
-                        onClicked:{toolLibrary.services.toolGroup=modelData;toolLibrary.query="";toolSearch.text=""}
+                        onClicked:toolLibrary.tags=highlighted?toolLibrary.tags.filter(tag=>tag!==modelData):toolLibrary.tags.concat(modelData)
                     }
                 }
             }
         }
-        RowLayout {
-            id:libraryModeBar
-            objectName:"libraryGeometryModes"
-            readonly property var modes:ToolLabels.geometryModes(toolLibrary.editor.tools)
-            visible:toolLibrary.services.toolGroup==="Geometry"&&!toolLibrary.query.trim()&&modes.length>1
-            Layout.fillWidth:true
-            spacing:4
-            ButtonGroup{id:libraryGeometryGroup}
-            Repeater {
-                model:libraryModeBar.modes
-                delegate:Button {
-                    required property string modelData
-                    objectName:"libraryGeometryMode-"+modelData
-                    Layout.fillWidth:true
-                    text:toolLibrary.services.geometryModeLabel(modelData)
-                    checkable:true
-                    checked:toolLibrary.services.geometryMode===modelData
-                    ButtonGroup.group:libraryGeometryGroup
-                    onClicked:toolLibrary.services.selectGeometryMode(modelData)
-                }
-            }
-        }
         Button {
-            objectName:"pinCatalogGroup"
-            visible:!toolLibrary.target&&!!toolLibrary.catalogGroup&&!toolLibrary.query.trim()
-            readonly property bool pinned:!!SidebarEntries.find(toolLibrary.services.sidebarEntries,toolLibrary.catalogGroup?.id)
+            objectName:"pinTagGroup"
+            readonly property string tag:toolLibrary.tags.length===1&&!toolLibrary.query.trim()?toolLibrary.tags[0]:""
+            readonly property bool pinned:SidebarEntries.area(toolLibrary.services.sidebarEntries,toolLibrary.target,toolLibrary.editor.tools)
+                .some(entry=>SidebarEntries.tagOf(entry)===tag)
+            // The open group may be the one with this tag.
+            visible:!!tag&&toolLibrary.services.arrangedArea?.tag!==tag
             Layout.fillWidth:true;implicitHeight:toolLibrary.services.touchTarget
-            text:(pinned?qsTr("Unpin the whole group %1"):qsTr("Pin the whole group %1")).arg(toolLibrary.services.toolGroup)
-            onClicked:toolLibrary.services.toggleGroupPin(toolLibrary.catalogGroup.id)
+            text:(pinned?qsTr("Remove the group of all “%1” tools"):qsTr("Add all “%1” tools as a group")).arg(SidebarEntries.caption(tag))
+            onClicked:toolLibrary.services.toggleTagGroup(tag,toolLibrary.target)
         }
         Label {
             visible:toolLibrary.query.trim().length>0
@@ -175,7 +153,7 @@ CanvasDockPanel {
             verticalAlignment:Text.AlignVCenter
             wrapMode:Text.WordWrap
             color:toolLibrary.services.uiOnSurfaceVariant
-            text:"No matching tools. Try another name."
+            text:"No matching tools. Try another name or tag."
         }
         CanvasFlickable {
             id:libraryScroll
@@ -191,7 +169,7 @@ CanvasDockPanel {
             GridLayout {
                 id:libraryGrid
                 width:libraryScroll.availableWidth
-                columns:Math.max(2,Math.floor(width/118))
+                columns:Math.max(width<150?1:2,Math.floor(width/118))
                 columnSpacing:6;rowSpacing:6
                 Repeater {
                     model:toolLibrary.results
@@ -204,10 +182,7 @@ CanvasDockPanel {
                         readonly property var target:searching?modelData:toolLibrary.services.preferredVariant(modelData)
                         property bool selected:toolLibrary.editor.tool===target.id
                         readonly property string caption:searching?ToolLabels.name(modelData):ToolLabels.family(modelData)
-                        readonly property string groupCaption:ToolLabels.geometry(modelData)
-                            ? toolLibrary.services.geometryModeLabel(ToolLabels.geometry(modelData)) : ToolLabels.group(modelData)
-                        readonly property bool showGroup:(searching||toolLibrary.services.toolGroup==="All")&&
-                            !!groupCaption&&groupCaption.toLowerCase()!==caption.toLowerCase()
+                        readonly property string otherTags:modelData.tags.filter(tag=>!toolLibrary.tags.includes(tag)&&tag!==caption.toLowerCase()).join(", ")
                         color:selected?toolLibrary.services.uiSelected:toolLibrary.services.uiContainer
                         border.color:selected?toolLibrary.services.uiFocus:toolLibrary.services.uiOutline
                         ToolButton {
@@ -216,7 +191,7 @@ CanvasDockPanel {
                             anchors.left:parent.left;anchors.right:parent.right
                             anchors.bottom:parent.bottom;anchors.top:tilePin.bottom
                             padding:4
-                            Accessible.name:toolTile.showGroup?ToolLabels.qualified(toolTile.modelData,toolTile.caption):toolTile.caption
+                            Accessible.name:ToolLabels.qualified(toolTile.modelData,toolTile.caption)
                             Accessible.checkable:true
                             Accessible.checked:toolTile.selected
                             contentItem:Item {
@@ -241,11 +216,11 @@ CanvasDockPanel {
                                         font.weight:toolTile.selected?Font.Medium:Font.Normal;color:toolLibrary.services.uiOnSurface
                                     }
                                     Label {
-                                        objectName:"library-group-"+toolTile.modelData.id
-                                        visible:toolTile.showGroup
+                                        objectName:"library-tags-"+toolTile.modelData.id
+                                        visible:!!toolTile.otherTags
                                         width:parent.width
                                         horizontalAlignment:Text.AlignHCenter
-                                        elide:Text.ElideRight;text:toolTile.groupCaption
+                                        elide:Text.ElideRight;text:toolTile.otherTags
                                         font.pixelSize:10;color:toolLibrary.services.uiOnSurfaceVariant
                                         Accessible.ignored:true
                                     }

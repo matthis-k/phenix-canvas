@@ -803,12 +803,12 @@ pub extern "C" fn canvas_tools() -> *mut c_char {
                     "default_fallback":p.default_fallback,"side_fallbacks":p.side_fallbacks,
                 })),
             }));
-            json!({"id":g.id(),"label":g.label(),"browse_label":canvas_standard::browse_tool_label(g.id()),"variant":variant,"default_pin":canvas_standard::DEFAULT_SHORTCUTS.contains(&g.id()),"icon":g.icon(),"icon_color_sample":g.icon_color_sample(),"palette_foreground":g.palette_foreground(),"surfaces":g.surfaces(),"group":group,"gesture":g.gesture().is_some(),"requires_finger_ink":g.requires_finger_ink(),"file_input":g.file_input(),"menu":g.has_menu(),"readiness":canvas_standard::tool_readiness(g.id())})
+            json!({"id":g.id(),"label":g.label(),"browse_label":canvas_standard::browse_tool_label(g.id()),"variant":variant,"tags":g.tags(),"icon":g.icon(),"icon_color_sample":g.icon_color_sample(),"palette_foreground":g.palette_foreground(),"surfaces":g.surfaces(),"group":group,"gesture":g.gesture().is_some(),"requires_finger_ink":g.requires_finger_ink(),"file_input":g.file_input(),"menu":g.has_menu(),"readiness":canvas_standard::tool_readiness(g.id())})
         }).collect();
         let workspaces: Vec<_> = contributions.workspaces().collect();
         let bindings:Vec<_>=canvas_standard::DEFAULT_INPUT_BINDINGS.iter().map(|(source,mode,target)|
             json!({"source":source,"mode":mode,"target":target})).collect();
-        Ok(json!({"tools":tools, "workspaces":workspaces, "default_workspaces":canvas_standard::DEFAULT_WORKSPACES,"default_shortcuts":canvas_standard::default_shortcuts(),"previous_default_workspaces":canvas_standard::PREVIOUS_DEFAULT_WORKSPACES,"default_input_bindings":bindings}))
+        Ok(json!({"tools":tools, "workspaces":workspaces, "default_workspaces":canvas_standard::DEFAULT_WORKSPACES,"default_sidebar":canvas_standard::DEFAULT_SIDEBAR,"default_tool":canvas_standard::DEFAULT_TOOL,"previous_default_workspaces":canvas_standard::PREVIOUS_DEFAULT_WORKSPACES,"default_input_bindings":bindings}))
     }))
 }
 /// # Safety

@@ -44,13 +44,13 @@ bool CanvasItem::open(const QUrl &url) {
     }
     m_input.reset();
     if (!isGesture(m_tool)) {
-        m_tool.clear();
-        for (const auto &id : catalog.value("default_shortcuts").toArray()) {
-            if (isGesture(id.toString())) { m_tool=id.toString(); break; }
-        }
-        if (m_tool.isEmpty()) for (const auto &t : m_tools) {
-            const auto map = t.toMap();
-            if (map.value("gesture").toBool()) { m_tool = map.value("id").toString(); break; }
+        m_tool=catalog.value("default_tool").toString();
+        if (!isGesture(m_tool)) {
+            m_tool.clear();
+            for (const auto &t : m_tools) {
+                const auto map = t.toMap();
+                if (map.value("gesture").toBool()) { m_tool = map.value("id").toString(); break; }
+            }
         }
         emit toolChanged();
     }

@@ -210,6 +210,7 @@ impl PayloadEditing for ArcShape{
     }
 }
 impl Construction for ArcShape{
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","curve"]}
     fn object(&self)->&dyn ObjectType{self}
     fn tool_id(&self)->&'static str{if self.circular{CIRCULAR_TOOL}else{ELLIPTICAL_TOOL}}
     fn label(&self)->&'static str{if self.circular{"Arc"}else{"Elliptical arc"}}

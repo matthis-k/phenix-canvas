@@ -169,11 +169,11 @@ int ShellTest::states() {
        !visible("toolFamilyRail")||!visible("compactSettingsPanel")||!capture("qt-dock-graphite-quick")||
        !pointerClick("familyTool-phenix.ink.highlighter")||canvas->tool()!="phenix.ink.highlighter"||
        !visible("toolFamilyRail")||!visible("compactSettingsPanel")||!capture("qt-dock-highlighter-quick"))return 8;
-    if(visible("interactionProfileButton")||!visible("dockTool-phenix.geometry.construct.line")||
-       !pointerClick("dockTool-phenix.geometry.construct.line")||canvas->tool()!="phenix.geometry.construct.line"||
-       !visible("familyTool-phenix.geometry.construct.point")||visible("compactSettingsPanel")||
-       !pointerClick("familyTool-phenix.geometry.construct.point")||
-       canvas->tool()!="phenix.geometry.construct.point"||!capture("qt-dock-construction-family")||
+    if(visible("interactionProfileButton")||!visible("dockTool-phenix.geometry.construct.point")||
+       !pointerClick("dockTool-phenix.geometry.construct.point")||canvas->tool()!="phenix.geometry.construct.point"||
+       !visible("familyTool-phenix.geometry.construct.line")||visible("compactSettingsPanel")||
+       !pointerClick("familyTool-phenix.geometry.construct.line")||
+       canvas->tool()!="phenix.geometry.construct.line"||!capture("qt-dock-construction-family")||
        !pointerClick("dockTool-phenix.ink.pen")||canvas->tool()!="phenix.ink.highlighter"||
        !pointerHold("familyTool-phenix.ink.pen")||
        canvas->tool()!="phenix.ink.pen"||!visible("compactSettingsPanel"))return 8;
@@ -234,18 +234,19 @@ int ShellTest::states() {
     }
     auto *search=findUi("toolSearchField");
     if(!search||!search->setProperty("text","rectangle")||!invoke("toolSearchField","textEdited")||
-       visible("toolCategoryScroll")||visible("emptyToolSearch")||!capture("qt-tool-search"))return 8;
+       visible("tool-tag-brush")||visible("emptyToolSearch")||!capture("qt-tool-search"))return 8;
     if(!search->setProperty("text","no-such-tool-123")||!invoke("toolSearchField","textEdited")||
-       !visible("emptyToolSearch")||!capture("qt-tool-search-empty"))return 8;
-    if(!invoke("clearToolSearch","clicked")||!visible("toolCategoryScroll")||visible("emptyToolSearch")||
-       !pointerClick("tool-category-Geometry")||visible("tool-category-Shapes")||
-       visible("tool-category-Construction guides")||!visible("libraryGeometryModes")||
-       !pointerClick("libraryGeometryMode-draw")||!visible("library-tool-phenix.geometry.line-tool")||
-       visible("library-tool-phenix.geometry.construct.point")||canvas->tool()!="phenix.ink.pen"||
-       !capture("qt-tool-library-geometry-draw")||
-       !pointerClick("libraryGeometryMode-construct")||!visible("library-tool-phenix.geometry.construct.point")||
-       visible("library-tool-phenix.geometry.line-tool")||canvas->tool()!="phenix.ink.pen"||
-       !capture("qt-tool-library-geometry-construct")||!invoke("toolLibraryPopup","close"))return 8;
+       !visible("emptyToolSearch")||visible("toolTagScroll")||!capture("qt-tool-search-empty"))return 8;
+    // Tags narrow together, and leave out what would find nothing new.
+    if(!invoke("clearToolSearch","clicked")||!visible("toolTagScroll")||visible("emptyToolSearch")||
+       !pointerClick("tool-tag-geometry")||visible("tool-tag-brush")||!visible("tool-tag-line")||
+       !visible("library-tool-phenix.geometry.line-tool")||!visible("library-tool-phenix.geometry.construct.point")||
+       visible("library-tool-phenix.ink.pen")||!capture("qt-tool-library-geometry")||
+       !pointerClick("tool-tag-guide")||!visible("library-tool-phenix.geometry.construct.point")||
+       visible("library-tool-phenix.geometry.line-tool")||!capture("qt-tool-library-guides")||
+       !pointerClick("tool-tag-line")||visible("library-tool-phenix.geometry.construct.point")||
+       !visible("library-tool-phenix.geometry.construct.line")||canvas->tool()!="phenix.ink.pen"||
+       !invoke("toolLibraryPopup","close"))return 8;
     canvas->setTool("phenix.ink.pen");
     if(!visible("compactSettingsPanel")||!dragSidebarTo(window,"full")||
        !capture("qt-brush-options")||!visible("toolSettingsPanel")||

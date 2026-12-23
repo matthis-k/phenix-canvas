@@ -237,17 +237,17 @@ int ShellTest::sidebar() {
               click("dockTool-phenix.ink.eraser")&&click("dockTool-phenix.ink.pen")&&
               canvas->tool()=="phenix.ink.pencil"&&state(false,false,false),
               "a tap on the item in use folds the sidebar, and it stays folded"))return 8;
-    if(!check(hold("dockTool-phenix.geometry.construct.line")&&
-              canvas->tool()=="phenix.geometry.construct.line"&&state(true,false,false)&&
-              click("dockGeometryMode-draw")&&canvas->tool()=="phenix.geometry.construct.line"&&
+    if(!check(hold("dockTool-phenix.geometry.construct.point")&&
+              canvas->tool()=="phenix.geometry.construct.point"&&state(true,false,false)&&
+              click("dockGeometryMode-draw")&&canvas->tool()=="phenix.geometry.construct.point"&&
               visible("familyTool-phenix.geometry.line-tool")&&!visible("familyTool-phenix.geometry.construct.point")&&
               click("dockGeometryMode-construct")&&!visible("familyTool-phenix.geometry.line-tool")&&
-              click("familyTool-phenix.geometry.construct.point")&&
-              canvas->tool()=="phenix.geometry.construct.point"&&click("dockTool-phenix.ink.eraser")&&
-              click("dockTool-phenix.geometry.construct.line")&&
-              canvas->tool()=="phenix.geometry.construct.point"&&state(true,false,false)&&
+              click("familyTool-phenix.geometry.construct.line")&&
+              canvas->tool()=="phenix.geometry.construct.line"&&click("dockTool-phenix.ink.eraser")&&
+              click("dockTool-phenix.geometry.construct.point")&&
+              canvas->tool()=="phenix.geometry.construct.line"&&state(true,false,false)&&
               click("dockTool-phenix.ink.pen")&&click("familyTool-phenix.ink.pen")&&state(true,false,false),
-              "Geometry opens with its first tool and later recalls the selected Point"))return 8;
+              "Geometry opens with its first tool and later recalls the selected Line"))return 8;
     if(!check(hold("familyTool-phenix.ink.pen")&&state(true,true,false)&&
               click("familyTool-phenix.ink.pencil")&&canvas->tool()=="phenix.ink.pencil"&&state(true,true,false)&&
               click("familyTool-phenix.ink.pencil")&&state(true,false,false)&&
@@ -682,13 +682,18 @@ int ShellTest::sidebar() {
 
     // The same in the sidebar itself while the tools are open.
     if(!check(shellCall("arrangeSidebar(['phenix.ink.pen','phenix.ink.eraser','phenix.ink.highlighter',"
-                        "{id:'phenix.geometry.tools'}]);openLibrary()"),"sidebar with single tools"))return 8;
-    // `off` is measured from the middle of the target, in parts of an item.
+                        "{id:'geometry',tag:'geometry'}]);openLibrary()"),"sidebar with single tools"))return 8;
+    const QString penTile="dockTool-phenix.ink.pen",eraser="dockTool-phenix.ink.eraser",highlighter="dockTool-phenix.ink.highlighter",
+        geometry="dockTool-phenix.geometry.construct.point";
     QString action;
-    const auto carry=[&](const QString &source,const QString &target,double off,const char *shot,bool finish=true){
-        const auto start=point(qPrintable("dockTool-"+source));
-        const auto end=point(qPrintable("dockTool-"+target))+QPointF(0,58*off);
+    // `off` is measured from the middle of the target, in parts of an item.
+    const auto carry=[&](const QString &source,const QString &target,double off,const char *shot,int holding=0,bool finish=true){
+        const auto start=point(qPrintable(source));
+        const auto *on=qobject_cast<QQuickItem*>(findUi(qPrintable(target)));
+        if(start.x()<0||!on)return false;
+        const auto end=point(qPrintable(target))+QPointF(0,(on->height()+2)*off);
         event(QEvent::MouseButtonPress,start,Qt::LeftButton,Qt::LeftButton);
+        if(holding)pause(holding);
         for(int i=1;i<=8;++i){pause(16);event(QEvent::MouseMove,start+(end-start)*i/8.,Qt::NoButton,Qt::LeftButton);}
         pause(60);
         const bool shown=image(shot)&&visible("dockDragCard");
@@ -698,76 +703,76 @@ int ShellTest::sidebar() {
         pause(60);settle();
         return shown;
     };
-    if(!check(carry("phenix.ink.highlighter","phenix.ink.pen",-.4,"qt-sidebar-drag-move")&&action=="Move here"&&
+    if(!check(carry(highlighter,penTile,-.4,"qt-sidebar-drag-move")&&action=="Move here"&&
               entries().startsWith(R"(["phenix.ink.highlighter","phenix.ink.pen","phenix.ink.eraser",{)")&&
               visible("toolLibraryPopup"),
               "dragging between two items moves a tool and keeps the tools open"))return 8;
-    if(!check(carry("phenix.ink.eraser","phenix.ink.pen",.1,"qt-sidebar-drag-group")&&action=="Group with Ink pen"&&
+    if(!check(carry(eraser,penTile,.1,"qt-sidebar-drag-group")&&action=="Group with Ink pen"&&
               entries().contains(R"("tools":["phenix.ink.pen","phenix.ink.eraser"])")&&
-              visible("sidebarGroupName")&&image("qt-sidebar-dropped-group"),
-              "dropping a tool on another makes a group and offers its name"))return 8;
-    if(!check(carry("phenix.ink.highlighter","phenix.ink.pen",0,"qt-sidebar-drag-add")&&action=="Add to My tools"&&!visible("dockDragCard")&&
+              visible("sidebarGroupName")&&visible("familyTool-phenix.ink.eraser")&&image("qt-sidebar-dropped-group"),
+              "dropping a tool on another makes a group, opens it and offers its name"))return 8;
+    if(!check(carry(highlighter,"familyTool-phenix.ink.eraser",.4,"qt-sidebar-drag-across")&&action=="Move here"&&!visible("dockDragCard")&&
               entries().contains(R"("tools":["phenix.ink.pen","phenix.ink.eraser","phenix.ink.highlighter"])"),
-              "dropping a tool on a group adds it"))return 8;
-    if(!check(carry("phenix.ink.pen","phenix.geometry.construct.line",0,"qt-sidebar-drag-nest")&&
-              entries().startsWith(R"([{"id":"phenix.geometry.tools","tools":[)")&&entries().contains(R"("name":"My tools")"),
+              "a tool moves from the sidebar to a place in the open group"))return 8;
+    if(!check(carry("familyTool-phenix.ink.pen",geometry,-.4,"qt-sidebar-drag-back")&&
+              entries().contains(R"("tools":["phenix.ink.eraser","phenix.ink.highlighter"]},"phenix.ink.pen",{"id":"geometry")"),
+              "and from the group to a place in the sidebar"))return 8;
+    if(!check(carry(eraser,geometry,0,"qt-sidebar-drag-nest")&&action=="Add to Geometry"&&
+              entries().startsWith(R"(["phenix.ink.pen",{"id":"geometry","name":"Geometry","tools":[)")&&entries().contains(R"("name":"My tools")"),
               "a group goes into another group"))return 8;
-    // Inside a group, its first tile leads back and takes things out.
-    if(!check(hold("dockTool-phenix.geometry.construct.line")&&visible("leaveArrangedGroup")&&
-              visible("dockTool-phenix.ink.pen")&&visible("dockTool-phenix.geometry.construct.point")&&
-              image("qt-sidebar-inside-group"),"holding a group while arranging shows what is in it"))return 8;
-    // Too many to fit: the rail scrolls, and holding lifts an item.
-    auto *rail=qobject_cast<QQuickItem*>(findUi("pinnedToolRail"));
+    // The first tile of a group leads back and takes things out.
+    if(!check(click("leaveDockGroup")&&visible("familyTool-phenix.geometry.construct.line")&&click("leaveDockGroup")&&
+              !visible("toolFamilyRail")&&hold(geometry)&&visible("familyTool-phenix.geometry.construct.line")&&
+              visible(qPrintable(penTile))&&image("qt-sidebar-inside-group"),
+              "holding a group while arranging opens it next to the sidebar"))return 8;
+    // Too many to fit: the group scrolls, and holding lifts an item.
+    auto *rail=qobject_cast<QQuickItem*>(findUi("toolFamilyRail"));
     auto *railView=rail?rail->property("contentItem").value<QQuickItem*>():nullptr;
     const auto lowest=railView?railView->property("contentHeight").toDouble()-railView->height():0.;
-    if(!check(lowest>58&&railView->property("interactive").toBool()&&
-              rail->mapToScene({0,rail->height()}).y()<=point("fingerDrawButton").y(),
-              "a long rail scrolls above the fixed buttons"))return 8;
-    const auto scrollDown=[&]{railView->setProperty("contentY",railView->property("contentHeight").toDouble()-railView->height());settle();};
-    scrollDown();
+    if(!check(lowest>58&&railView->property("interactive").toBool(),"a long group scrolls"))return 8;
+    const auto showLast=[&]{
+        railView->setProperty("contentY",qMax(0.,railView->property("contentHeight").toDouble()-railView->height()));settle();return true;
+    };
+    const int held=QGuiApplication::styleHints()->mousePressAndHoldInterval()+120;
+    const QString inner="familyTool-phenix.ink.eraser";
+    showLast();
     const auto unmoved=entries();
-    const auto low=point("dockTool-phenix.ink.pen");
-    event(QEvent::MouseButtonPress,low,Qt::LeftButton,Qt::LeftButton);
-    pause(QGuiApplication::styleHints()->mousePressAndHoldInterval()+120);
-    for(int i=1;i<=8;++i){pause(16);event(QEvent::MouseMove,low-QPointF(0,80*i/8.),Qt::NoButton,Qt::LeftButton);}
-    if(!image("qt-sidebar-held-lift"))return 8;
-    event(QEvent::MouseButtonRelease,low-QPointF(0,80),Qt::LeftButton,Qt::NoButton);
-    pause(60);settle();
-    if(!check(entries()!=unmoved&&entries().count(R"("id":)")==2&&!entries().endsWith(R"(]}]}])"),
-              "a held item moves within a long rail"))return 8;
-    scrollDown();
-    if(!check(hold("dockTool-phenix.ink.pen")&&
-              visible("dockTool-phenix.ink.eraser")&&!visible("dockTool-phenix.geometry.construct.point"),
+    if(!check(carry(inner,inner,-1.4,"qt-sidebar-held-lift",held)&&
+              entries()!=unmoved&&entries().count(R"("id":)")==2&&!entries().endsWith(R"(]}]}])"),
+              "a held item moves within a long group"))return 8;
+    showLast();
+    if(!check(hold(inner)&&visible("familyTool-phenix.ink.highlighter")&&!visible("familyTool-phenix.geometry.construct.line"),
               "groups in groups open the same way"))return 8;
-    const auto out=point("dockTool-phenix.ink.eraser"),back=point("leaveArrangedGroup");
-    event(QEvent::MouseButtonPress,out,Qt::LeftButton,Qt::LeftButton);
-    for(int i=1;i<=8;++i){pause(16);event(QEvent::MouseMove,out+(back-out)*i/8.,Qt::NoButton,Qt::LeftButton);}
-    if(!image("qt-sidebar-drag-out"))return 8;
-    event(QEvent::MouseButtonRelease,back,Qt::LeftButton,Qt::NoButton);
-    pause(60);settle();
-    if(!check(entries().contains(R"("tools":["phenix.ink.pen","phenix.ink.highlighter"]},"phenix.ink.eraser",)")&&
-              click("leaveArrangedGroup")&&findUi("dockTool-phenix.ink.eraser")&&click("leaveArrangedGroup")&&
-              !visible("leaveArrangedGroup"),
+    if(!check(carry(inner,"leaveDockGroup",0,"qt-sidebar-drag-out")&&action=="Take out of My tools"&&
+              entries().contains(R"("tools":["phenix.ink.highlighter"]},"phenix.ink.eraser",)")&&
+              click("leaveDockGroup")&&findUi(qPrintable(inner))&&click("leaveDockGroup")&&!visible("toolFamilyRail"),
               "dropping a tool on the way back moves it to the outer group"))return 8;
     const auto settled=entries();
-    if(!check(carry("phenix.geometry.construct.line","phenix.geometry.construct.line",.6,"qt-sidebar-drag-cancel",false)&&entries()==settled,
+    if(!check(carry(penTile,geometry,.4,"qt-sidebar-drag-cancel",0,false)&&entries()==settled,
               "closing the tools gives up a drag"))return 8;
+    // A group that is a tag has all of its tools, whatever else is done with them.
+    if(!check(shellCall("arrangeSidebar(JSON.parse(canvas.defaultSidebar()));openLibrary('brushes')")&&
+              carry("familyTool-phenix.ink.pencil",eraser,.4,"qt-sidebar-drag-copy")&&action=="Add here"&&
+              entries()==R"([{"id":"brushes","name":"Brushes","tag":"brush"},"phenix.ink.eraser","phenix.ink.pencil"])"&&
+              click("leaveDockGroup")&&click("tool-tag-geometry")&&invoke("pinTagGroup","clicked")&&visible(qPrintable(geometry))&&
+              entries().endsWith(R"(,"tag":"geometry"}])")&&image("qt-sidebar-tag-group")&&
+              invoke("pinTagGroup","clicked")&&!entries().contains("geometry"),
+              "everything with a tag can be added as one group"))return 8;
+    invoke("toolLibraryPopup","close");
     // Using nested groups: hold goes one level deeper, tap selects.
+    if(!check(shellCall("arrangeSidebar([{id:'guides',name:'Guides',tools:['point','line','ray','infinite-line','angle','ellipse','arc','rectangle',"
+                        "'parallelogram','polygon','oval'].map(id=>'phenix.geometry.construct.'+id)"
+                        ".concat({id:'marks',name:'Marks',tools:['phenix.ink.pen','phenix.ink.highlighter']})}])"),"nested groups"))return 8;
     canvas->setTool("phenix.geometry.construct.point");settle();
     shellCall("sidebarNavigation.fold()");
-    auto *familyRail=findUi("toolFamilyRail");
-    auto *familyView=familyRail?familyRail->property("contentItem").value<QQuickItem*>():nullptr;
-    const auto showLast=[&]{
-        familyView->setProperty("contentY",familyView->property("contentHeight").toDouble()-familyView->height());settle();return true;
-    };
-    if(!check(familyView&&state(false,false,false)&&hold("dockTool-phenix.geometry.construct.line")&&state(true,false,false)&&showLast()&&
+    if(!check(state(false,false,false)&&hold(geometry)&&state(true,false,false)&&showLast()&&
               click("familyTool-phenix.ink.pen")&&canvas->tool()=="phenix.ink.pen"&&state(true,false,false)&&
               visible("familyTool-phenix.geometry.construct.point")&&!visible("leaveDockGroup")&&
-              hold("familyTool-phenix.ink.pen")&&visible("leaveDockGroup")&&familyView->property("contentY").toDouble()==0.&&!visible("familyTool-phenix.geometry.construct.point")&&
+              hold("familyTool-phenix.ink.pen")&&visible("leaveDockGroup")&&railView->property("contentY").toDouble()==0.&&!visible("familyTool-phenix.geometry.construct.point")&&
               click("familyTool-phenix.ink.highlighter")&&canvas->tool()==marker&&image("qt-sidebar-nested-group")&&
               hold("familyTool-phenix.ink.highlighter")&&state(true,true,false)&&
               click("leaveDockGroup")&&visible("familyTool-phenix.geometry.construct.point")&&
-              click("dockTool-phenix.geometry.construct.line")&&state(false,false,false)&&canvas->tool()==marker,
+              click(qPrintable(geometry))&&state(false,false,false)&&canvas->tool()==marker,
               "groups in groups open one level at a time"))return 8;
     return 0;
 }

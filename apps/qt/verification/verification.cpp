@@ -1,6 +1,11 @@
 // Command line entry of all checks. See verification.h.
 #include "verification.h"
 
+void useScratchSettings(const QString &dir){
+    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,dir);
+    QSettings().setValue("ui/sidebar",R"([{"id":"brushes","name":"Brushes","tag":"brush"},"phenix.ink.eraser",
+        {"id":"geometry","tag":"geometry"},"phenix.selection.select","phenix.layers.manage","phenix.diagram.edit","phenix.text.edit"])");
+}
 void ShellTest::settle(){
     QEventLoop loop;QTimer::singleShot(350,&loop,&QEventLoop::quit);loop.exec();
 }
@@ -161,8 +166,8 @@ std::optional<int> runCanvasVerification(const QStringList &args, SystemAppearan
             std::fprintf(stderr,"Canvas smoke: rendering\n");
             return canvas->renderChecks(artifacts)?0:5;
         }
+        useScratchSettings(dir.path());
         if(menuTest||themeTest||sidebarTest||paletteTest||polishTest||args.contains("--shell-test")){
-            QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,dir.path());
             if(!menuTest&&!themeTest&&!sidebarTest){
                 // Established color fixture pixels intentionally use contributed presets.
                 QSettings().setValue("ui/activePaletteName",QString{});

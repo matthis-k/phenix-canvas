@@ -74,6 +74,7 @@ fn read_limited(path:&str,limit:usize)->Result<Vec<u8>>{
 }
 pub struct ImportTool{pdf:bool}
 impl Tool for ImportTool {
+    fn tags(&self)->Vec<&'static str>{vec!["media","insert"]}
     fn id(&self)-> &'static str {if self.pdf{PDF_IMPORT}else{IMPORT}}
     fn label(&self)-> &'static str {if self.pdf{"Import PDF"}else{"Import image"}}
     fn icon(&self)->Option<&'static str>{Some("M 5 4 H 19 Q 21 4 21 6 V 18 Q 21 20 19 20 H 5 Q 3 20 3 18 V 6 Q 3 4 5 4 Z M 4 16 L 9 11 L 13 15 L 16 12 L 20 16 M 16 8 h .01")}
@@ -183,6 +184,7 @@ impl Tool for ImportTool {
 pub const RESOURCE_TOOL:&str="phenix.media.resources";
 struct ResourceTool;
 impl Tool for ResourceTool {
+    fn tags(&self)->Vec<&'static str>{vec!["media","insert"]}
     fn id(&self)->&'static str{RESOURCE_TOOL}
     fn label(&self)->&'static str{"Resources"}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE,"canvas.surface.point-presenter"]}

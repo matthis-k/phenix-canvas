@@ -81,6 +81,7 @@ struct PartErase{target:u64,removed:BTreeSet<usize>}
 struct EraseState{fragments:Fragments,outlines:OutlineEdits,whole_targets:BTreeSet<u64>,parts:BTreeMap<u64,PartErase>,rendered:BTreeMap<u64,std::sync::Arc<Vec<Primitive>>>,contacts:BTreeMap<u64,std::sync::Arc<Vec<canvas_render::textured::Contact>>>}
 pub(super) struct Eraser;
 impl Tool for Eraser {
+    fn tags(&self)->Vec<&'static str>{vec!["eraser"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn radial_layout(&self,ctx:&ToolRead<'_>)->canvas_core::RadialLayout{
         use canvas_core::{RadialControl,RadialLayout};

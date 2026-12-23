@@ -6,8 +6,8 @@
 int Verification::frames() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
-    QSettings().setValue("ui/sidebarPins",R"(["phenix.ink.pen","phenix.diagram.edit"])");
+    useScratchSettings(scratch.path());
+    QSettings().setValue("ui/sidebar",R"(["phenix.ink.pen","phenix.diagram.edit"])");
     QSettings().setValue("ui/namedPalettes","[]");
     appearance.setTestScheme(Qt::ColorScheme::Light);
     QQmlApplicationEngine engine;

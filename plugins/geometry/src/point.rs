@@ -58,6 +58,7 @@ impl PayloadEditing for PointType{
     }
 }
 impl Construction for PointType{
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","point"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn scenario_position_only(&self)->bool{true}
     fn object(&self)->&dyn ObjectType{self}

@@ -218,6 +218,7 @@ fn square_method(s:&Value)->bool{
     matches!(s["circle_method"].as_str(),Some("square_diagonal"|"square_bounds"))
 }
 impl Construction for CircleType{
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","shape","curve"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn confirm_required(&self,s:&Value)->bool{s["circle_method"]=="square_bounds"}
     fn draft_controls(&self,p:&[Point],s:&Value,v:canvas_core::Viewport)->Vec<CanvasControl>{

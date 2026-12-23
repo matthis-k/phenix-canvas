@@ -30,6 +30,7 @@ impl PayloadEditing for FrameType{
     fn edit(&self,s:u32,p:&Value,key:&str,at:Point)->Result<Value>{let mut f=decode(s,p)?;if key!="corner"{return Err("unknown frame handle".into());}f.rect[2]=(at.x-f.rect[0]).max(1.);f.rect[3]=(at.y-f.rect[1]).max(1.);Ok(serde_json::to_value(f)?)}
 }
 impl Construction for FrameType{
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","measure"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn scenario_position_only(&self)->bool{true}
     fn object(&self)->&dyn ObjectType{self}
@@ -50,6 +51,7 @@ impl Reference{fn length(self)->f64{(self.end.x-self.start.x).hypot(self.end.y-s
 fn reference(ctx:&ToolRead<'_>)->Result<Option<Reference>>{Ok(serde_json::from_value(ctx.settings.get("reference").cloned().unwrap_or(Value::Null))?)}
 fn action(label:&str,input:Value,selected:bool)->RowAction{RowAction{label:label.into(),icon:"M 4 12 H 20 M 5 8.5 V 15.5 M 12 9.5 V 14.5 M 19 8.5 V 15.5".into(),input,enabled:true,selected,text:None,confirm:None}}
 impl Tool for Calibration{
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","measure"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::SIDEBAR_SURFACE]}
     fn id(&self)->&'static str{CALIBRATE}
     fn label(&self)->&'static str{"Calibration"}

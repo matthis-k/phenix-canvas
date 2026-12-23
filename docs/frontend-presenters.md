@@ -82,9 +82,8 @@ An alternate may render the shared ordered shortcut rail via
 `services.dockTools()`: one item per pinned tool or group, with the group's name
 and members in `dock`, and
 the active tool if it is not pinned. The active profile's supported tools
-are the separate `services.tools` inventory. Group descriptors provide a
-full `label` and may provide a shorter `compact_label`; use either or
-provide a custom presentation. A shortcut is ordinary user-editable
+are the separate `services.tools` inventory, each with the `tags` of its
+plugin. A shortcut is ordinary user-editable
 configuration, not mandatory presenter chrome.
 
 The default profile includes both presenters. An explicit profile replaces

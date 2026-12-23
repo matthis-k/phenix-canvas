@@ -233,7 +233,7 @@ PDF decoding, preserving original bytes and raster previews via the existing
 plugin action. Qt PDF is required for this frontend (desktop Nix uses the Qt
 WebEngine package providing QtPdf; Android kits request qtpdf). The media
 scenario decodes actual PNG/PDF fixtures and verifies persisted objects.
-Tool categories derive from contributed groups; row-panel reordering uses
+Tools are found by the tags their plugins give them; row-panel reordering uses
 plugin-provided command templates, with keyboard/touch-accessible arrows.
 
 Pan, pinch, wheel and explicit zoom tools now share the same Rust viewport
@@ -300,7 +300,7 @@ mouse and pen dynamics. No unchanged preview packet is sent twice.
 | `hybrid_scene.cpp`, `canvas_painting.cpp` | The page with and without a GPU |
 | `prepared_scene.h`, `coverage_fills.h`, `ribbon_raster.h` | Content as Qt can paint it |
 | `Main.qml` | The window, its state and what connects the panels |
-| `SidebarPresenter.qml`, `PinnedToolRail.qml`, `DockItemButton.qml`, `SidebarEntries.js` | The tool rail, and what is pinned to it |
+| `SidebarPresenter.qml`, `PinnedToolRail.qml`, `DockDrag.qml`, `SidebarEntries.js` | The areas of tools, dragging between them, and what is in them |
 | `NotebookPanel.qml`, `PageBubble.qml` | Pages, and the settings of one page |
 | `*Panel.qml` | One panel of the sidebar each |
 | `verification/` | Checks that drive the finished app, one file per area |
@@ -313,21 +313,30 @@ On first use the hand in the drawing tip enables finger drawing. The
 sidebar hand shows **Pan** or **Draw** while a brush is selected.
 **Settings → Tips** reopens the gesture guide and the same switch.
 
-The sidebar shows single tools and groups. A tap selects the tool, or the one
-last used in a group, and leaves a folded sidebar folded. Holding also opens what
-is behind it: the settings of a tool, or the content of a group. The same goes
-for the items of an open group, which can be groups again; the arrow above them
+Notebook, Tools and Colors at the top of the sidebar and the buttons at its
+bottom are fixed. The area between them is yours: single tools and groups, in any
+order. It starts with the group **Brushes** and the eraser. A tap selects the
+tool, or the one last used in a group, and leaves a folded sidebar folded.
+Holding also opens what is behind it: the settings of a tool, or the content of a
+group. A group is such an area too, and can hold groups again; the arrow above it
 leads back. While the sidebar is open it follows the tapped item, and a tap on
 the item in use folds it.
 
-In **Tools**, **Pin to** chooses where pins go: the sidebar itself, one of its
-groups, or a new group with a name of its own and any tools. While **Tools** is
-open, drag the items of the sidebar itself: between two others to move one, or
-onto the middle of another to make a group or add to it. The dragged item floats
-beside the sidebar and says what letting go does. Hold a group to arrange
-what is in it, and drop something on the arrow to take it out. When the items do
-not all fit, a drag scrolls and holding an item lifts it. **Arrange** shows
-the whole sidebar as one list. Tap the arrow on the sidebar edge to open the next
+Every tool has tags such as `brush`, `eraser`, `shape` or `guide`. **Tools**
+finds tools by name and by tag; several tags narrow the result together. With one
+tag chosen, all of its tools can be added as one group. That group follows the
+tag, so tools that get it later are in it too, until something in it is moved,
+added or removed: then it is a list of its own.
+
+While **Tools** is open, drag items to arrange them: between two others to move
+one, or onto the middle of another to make a group or add to it. Hold a group to
+open it next to the sidebar and drag between both; drop something on its arrow to
+take it out. **+** puts a tool into the open group, or into the sidebar. The
+dragged item floats beside the sidebar and says what letting go does. When an
+area is too long to show at once, a drag along it scrolls, and holding an item or
+pulling it sideways lifts it. **List** shows everything as one list.
+
+Tap the arrow on the sidebar edge to open the next
 available layout. At full width, tap again to return to Quick. Drag the sidebar's
 canvas-side divider to reveal or fold columns without changing tools.
 The icon columns stay narrow; when settings have enough room, the same

@@ -204,6 +204,7 @@ impl RegionTool{
     }
 }
 impl Tool for RegionTool{
+    fn tags(&self)->Vec<&'static str>{let mut tags=vec!["geometry","area"];if self.0.reference(){tags.push("guide")}tags}
     fn authoring_context(&self)->Option<canvas_core::AuthoringContext>{
         Some(if self.0.reference(){canvas_core::AuthoringContext::Construction}else{canvas_core::AuthoringContext::Artwork})
     }

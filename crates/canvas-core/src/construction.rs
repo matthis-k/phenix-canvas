@@ -288,6 +288,7 @@ pub trait Construction: Send + Sync {
     fn icon(&self)->Option<&'static str>{None}
     fn surfaces(&self)->&'static [&'static str]{&[]}
     fn group(&self)->Option<ToolGroup>{None}
+    fn tags(&self)->Vec<&'static str>{Vec::new()}
     fn capture_flow(&self,settings:&Value)->CaptureFlow;
     /// Optional semantic instruction per capture; generic wording is the fallback.
     fn capture_hint(&self,_step:usize,_settings:&Value)->Option<&'static str>{None}
@@ -362,6 +363,7 @@ impl<S:Construction> Construction for ReferenceConstruction<S>{
     fn icon(&self)->Option<&'static str>{self.shape.icon()}
     fn surfaces(&self)->&'static [&'static str]{self.shape.surfaces()}
     fn group(&self)->Option<ToolGroup>{Some(ToolGroup{id:"canvas.construction.references",label:"Construction guides"})}
+    fn tags(&self)->Vec<&'static str>{let mut tags=self.shape.tags();tags.push("guide");tags}
     fn shows_references(&self)->bool{true}
 }
 

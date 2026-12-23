@@ -159,10 +159,10 @@ static bool constructionVariantsTest(QQuickWindow *window, CanvasItem *canvas,
     window->resize(1280,900);
     window->requestActivate();canvas->forceActiveFocus();
     canvas->activate(line);settle();
-    auto *guides=qobject_cast<QQuickItem*>(find("dockTool-phenix.geometry.construct.line"));
+    auto *guides=qobject_cast<QQuickItem*>(find("dockTool-phenix.geometry.construct.point"));
     if(!check(guides!=nullptr,"Guides is reachable in the normal dock"))return false;
     QMetaObject::invokeMethod(guides,"pressAndHold",Qt::DirectConnection);settle();
-    if(!check(visible("toolFamilyRail")&&evaluate(window,"familyMembers.length").toInt()==9,
+    if(!check(visible("toolFamilyRail")&&evaluate(window,"familyArea.items.filter(t=>t.group.mode===geometryMode).length").toInt()==9,
               "nine grouped entries in Guides")||!capture("01-grouped-sidebar"))return false;
     click(guides->mapToScene({guides->width()/2,guides->height()/2}));
 

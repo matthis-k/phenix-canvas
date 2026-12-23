@@ -58,7 +58,6 @@ ApplicationWindow {
     readonly property int familyRailWidth:familyTileWidth+4
     // Android gesture exclusion belongs to the platform adapter, not layout.
     readonly property int panelRadius:16
-    property string toolGroup: "All"
     property string geometryMode: "construct"
     function geometryModeFor(tool) {
         return ToolLabels.geometry(tool) || geometryMode
@@ -156,18 +155,16 @@ ApplicationWindow {
         if(!SidebarEntries.isGroup(entry)){
             const tool=sidebarTools.find(t=>t.id===entry)
             return tool?Object.assign({},tool,{directShortcut:true,dock:{key:"tool:"+entry,label:ToolLabels.name(tool),
-                group:"",inside:inside||"",catalog:"",opens:false,members:[entry],items:[]}}):null
+                group:"",inside:inside||"",tag:"",opens:false,members:[entry],items:[]}}):null
         }
         const items=SidebarEntries.content(entry,sidebarTools).map(e=>dockItem(e,entry.id)).filter(item=>item)
         if(!items.length)return null
-        const catalog=entry.tools?"":entry.id
-        // Presets of a catalog tool share its place, the last one used is shown.
-        if(catalog)for(const item of items)item.directShortcut=false
-        // A catalog group keeps its usual tool, also with something added.
-        const first=!entry.id.startsWith("custom-")&&items.find(t=>t.default_pin)||items[0]
-        return Object.assign({},first,{directShortcut:false,dock:{
-            key:"group:"+entry.id,label:SidebarEntries.name(entry,canvas.tools),
-            group:entry.id,inside:inside||"",catalog,
+        const tag=SidebarEntries.tagOf(entry)
+        // Presets of a tool share its place there, the last one used is shown.
+        if(tag)for(const item of items)item.directShortcut=false
+        return Object.assign({},items[0],{directShortcut:false,dock:{
+            key:"group:"+entry.id,label:SidebarEntries.name(entry),
+            group:entry.id,inside:inside||"",tag,
             opens:items.length>1||!!items[0].dock.group,
             members:items.reduce((all,item)=>all.concat(item.dock.members),[]),items
         }})
@@ -180,7 +177,7 @@ ApplicationWindow {
     function dockItemHolds(item,t,exactly) {
         if(item.dock.members.includes(t.id))return true
         if(exactly)return false
-        return item.dock.catalog?item.dock.catalog===t.group?.id
+        return item.dock.tag?t.tags.includes(item.dock.tag)
             :!!t.variant&&item.dock.members.some(id=>canvas.tools.find(x=>x.id===id)?.variant?.family===t.variant.family)
     }
     // A tool can be in several places. Stay where it was picked.
@@ -209,11 +206,13 @@ ApplicationWindow {
     function branchState(key) { return sidebarNavigation.branchState(key) }
     readonly property string currentBranch:openDockBranch||dockKey(activeToolDescriptor)
     readonly property var currentDockItem:dockItems.find(item=>item.dock.key===currentBranch)||null
-    readonly property var allFamilyMembers:currentDockItem?currentDockItem.dock.items:[]
-    // A group put together by hand shows exactly what is in it.
-    readonly property var familyGeometryModes:currentDockItem?.dock.catalog?ToolLabels.geometryModes(allFamilyMembers):[]
-    readonly property var familyMembers:familyGeometryModes.length>1
-        ? allFamilyMembers.filter(t=>ToolLabels.geometry(t)===geometryMode) : allFamilyMembers
+    // The content of the group in use, for the area next to the sidebar.
+    readonly property var familyArea:{
+        const dock=currentDockItem?.dock,items=dock?.items||[]
+        // A group put together by hand shows exactly what is in it.
+        return {group:dock?.group||"",inside:dock?.inside||"",label:dock?.label||"",root:"",items,
+            modes:dock?.tag?ToolLabels.geometryModes(items):[]}
+    }
     // Inside another group there is always the way back to show.
     readonly property bool familyAvailable:!!currentDockItem&&(currentDockItem.dock.opens||!!currentDockItem.dock.inside)&&sidebarHost.hasToolLayouts
     readonly property real familyInset:familyAvailable?familyRailWidth:0
@@ -555,16 +554,11 @@ ApplicationWindow {
         // The notebook is added to recents after the first successful open.
         firstDrawing=canvas.uiPreference("recentNotebooks",[]).length===0
         sidebarEntries=SidebarEntries.parse(canvas.uiPreference("sidebar",""))||
-            SidebarEntries.fromPins(canvas.sidebarPins(),canvas.tools)
+            SidebarEntries.parse(canvas.defaultSidebar())
         recentColors=JSON.parse(String(canvas.uiPreference("recentColors","[]")))
         variants=JSON.parse(String(canvas.uiPreference("variants","{}")))
         try {
             const branches=JSON.parse(String(canvas.uiPreference("dockBranches","{}"))) || ({})
-            const geometry="group:phenix.geometry.tools"
-            if(!branches[geometry]){
-                const legacy=branches["group:canvas.construction.references"] || branches["group:phenix.geometry.shapes"]
-                if(legacy)branches[geometry]=legacy
-            }
             dockBranches=branches
         }
         catch(e) { dockBranches=({}) }
@@ -587,24 +581,33 @@ ApplicationWindow {
         canvas.setUiPreference("sidebar",JSON.stringify(entries))
     }
     // Without a group these act on the sidebar itself.
-    function pinned(id,group) { return SidebarEntries.holds(sidebarEntries,id,group||"",sidebarTools) }
+    function pinned(id,group) { return SidebarEntries.area(sidebarEntries,group||"",sidebarTools).includes(id) }
     function togglePin(id,group) { arrangeSidebar(SidebarEntries.toggled(sidebarEntries,id,group||"",sidebarTools)) }
-    function toggleGroupPin(group) { arrangeSidebar(SidebarEntries.groupToggled(sidebarEntries,group)) }
+    function toggleTagGroup(tag,group) { arrangeSidebar(SidebarEntries.tagToggled(sidebarEntries,tag,group||"",sidebarTools,"custom-"+Date.now())) }
+    function removeSidebarGroup(group) { arrangeSidebar(SidebarEntries.without(sidebarEntries,group)) }
     function renameSidebarGroup(group,name) { arrangeSidebar(SidebarEntries.renamed(sidebarEntries,group,name)) }
     function addSidebarGroup() {
         const id="custom-"+Date.now()
         arrangeSidebar(sidebarEntries.concat({id,name:qsTr("My tools"),tools:[]}))
         return id
     }
-    // The group whose content the sidebar shows while it is arranged.
+    // The group that is open next to the sidebar while that is arranged. Even an
+    // empty one has its area, to put something in.
     property string arrangedGroup:""
-    readonly property var arrangedItem:dockItems.find(item=>item.dock.group&&item.dock.group===arrangedGroup)||null
-    function arrangeGroup(group) { arrangedGroup=group;toolLibrary.target=group }
-    function dropDockItem(source,target,where) {
+    readonly property var arrangedArea:{
+        const at=SidebarEntries.groups(sidebarEntries).find(g=>g.group.id===arrangedGroup)
+        if(!at)return null
+        const item=dockItems.find(item=>item.dock.group===arrangedGroup)
+        return {group:arrangedGroup,inside:at.inside,label:SidebarEntries.name(at.group),tag:SidebarEntries.tagOf(at.group),
+            root:dockRoot(item)?.dock.key||"",items:item?.dock.items||[]}
+    }
+    function arrangeGroup(group) { arrangedGroup=group }
+    onSidebarUtilityChanged:if(sidebarUtility!==toolLibrary&&sidebarUtility!==sidebarEditor)arrangedGroup=""
+    function dropDockItem(from,to,where) {
         const created="custom-"+Date.now()
-        arrangeSidebar(SidebarEntries.dropped(sidebarEntries,arrangedItem?.dock.group||"",source,target,where,sidebarTools,created))
-        // Offer the new group's name right where it was made.
-        if(SidebarEntries.find(sidebarEntries,created))toolLibrary.target=created
+        arrangeSidebar(SidebarEntries.dropped(sidebarEntries,from,to,where,sidebarTools,created))
+        // Show the new group, and offer its name.
+        if(SidebarEntries.find(sidebarEntries,created))arrangeGroup(created)
     }
     // Replacing a Repeater's array destroys its delegates, including a
     // pending double-click recognizer. Keep the root model stable on
@@ -1087,32 +1090,10 @@ ApplicationWindow {
                 settings.menuData=root.menuWithVariants(settings.toolId)
         }
     }
-    function groups() {
-        let names = ["All"]
-        for (let t of canvas.tools) {
-            let label = t.group ? t.group.label : "Other"
-            if (!names.includes(label)) names.push(label)
-        }
-        return names
-    }
-    function shownTools(query) {
-        let term=(query||"").trim().toLowerCase()
-        const modes=ToolLabels.geometryModes(canvas.tools)
-        const mode=modes.length===1 ? modes[0] : geometryMode
-        const matches=canvas.tools.filter(t=>{
-            const category=t.group?t.group.label:"Other"
-            if(term)return ToolLabels.matches(t,term)
-            if(toolGroup==="All")return true
-            return category===toolGroup&&(!ToolLabels.geometry(t)||ToolLabels.geometry(t)===mode)
-        })
-        return term ? matches : SidebarEntries.onePerFamily(matches)
-    }
     function openLibrary(group) {
-        let active=canvas.tools.find(t=>t.id===canvas.tool)
-        toolGroup=!group && active && active.group ? active.group.label : "All"
-        arrangeGroup(group||"")
-        toolLibrary.query=""
+        toolLibrary.reset()
         toolLibrary.open()
+        arrangeGroup(group||"")
     }
     function openTool(t,anchor) {
         if (t.file_input && t.file_input.length) {
@@ -1530,8 +1511,8 @@ ApplicationWindow {
         readonly property int familyTileWidth:root.familyTileWidth
         readonly property int familyRailWidth:root.familyRailWidth
         readonly property bool familyVisible:root.familyVisible
-        readonly property var familyMembers:root.familyMembers
-        readonly property var familyGeometryModes:root.familyGeometryModes
+        readonly property var familyArea:root.familyArea
+        readonly property var arrangedArea:root.arrangedArea
         readonly property string geometryMode:root.geometryMode
         function geometryModeLabel(mode){return root.geometryModeLabel(mode)}
         function selectGeometryMode(mode){root.selectGeometryMode(mode)}
@@ -1587,10 +1568,8 @@ ApplicationWindow {
         function previewResize(width){sidebarNavigation.preview(width)}
         function cancelResize(){root.sidebarResizing=false}
         function dockTools(){return root.dockTools()}
-        function dropDockItem(source,target,where){root.dropDockItem(source,target,where)}
-        readonly property var arrangedItem:root.arrangedItem
+        function dropDockItem(from,to,where){root.dropDockItem(from,to,where)}
         function arrangeGroup(group){root.arrangeGroup(group)}
-        readonly property var currentDockItem:root.currentDockItem
         function pickDockItem(item,hold){root.pickDockItem(item,hold)}
         function leaveDockGroup(){root.leaveDockGroup()}
         function dockActive(item){return root.dockActive(item)}

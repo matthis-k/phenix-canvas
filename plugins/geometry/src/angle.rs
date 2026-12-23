@@ -83,6 +83,7 @@ impl PayloadEditing for AngleType{
     }
 }
 impl Construction for AngleType{
+    fn tags(&self)->Vec<&'static str>{vec!["geometry","measure"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn scenario_position_only(&self)->bool{true}
     fn object(&self)->&dyn ObjectType{self}

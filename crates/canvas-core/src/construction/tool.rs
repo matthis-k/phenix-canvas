@@ -10,6 +10,7 @@ impl<S:Construction> Tool for ConstructionTool<S>{
     fn icon(&self)->Option<&'static str>{self.0.icon()}
     fn surfaces(&self)->&'static [&'static str]{self.0.surfaces()}
     fn group(&self)->Option<ToolGroup>{self.0.group()}
+    fn tags(&self)->Vec<&'static str>{self.0.tags()}
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}
     fn scenario_methods(&self)->Result<Vec<ScenarioMethod>>{
         let mut rows=vec![];

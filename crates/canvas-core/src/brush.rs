@@ -41,6 +41,7 @@ pub trait Brush:Send+Sync{
     fn palette_foreground(&self)->Option<&'static str>{None}
     fn surfaces(&self)->&'static [&'static str]{&[]}
     fn group(&self)->Option<ToolGroup>{None}
+    fn tags(&self)->Vec<&'static str>{vec!["brush"]}
     fn uniform_coverage(&self,_settings:&Value)->bool{false}
     /// An instrument for precise lines rather than free writing.
     fn drafting(&self)->bool{false}
@@ -106,6 +107,7 @@ impl<B:Brush> Tool for BrushTool<B>{
     fn palette_foreground(&self)->Option<&'static str>{self.0.palette_foreground()}
     fn surfaces(&self)->&'static [&'static str]{self.0.surfaces()}
     fn group(&self)->Option<ToolGroup>{self.0.group()}
+    fn tags(&self)->Vec<&'static str>{self.0.tags()}
     fn gesture(&self)->Option<&dyn GestureTool>{Some(self)}
     fn requires_finger_ink(&self)->bool{true}
     fn uniform_preview_coverage(&self,ctx:&ToolRead<'_>)->usize{

@@ -495,6 +495,7 @@ fn convert(object: &canvas_core::Object, n: usize) -> Result<Value> {
 struct FitTool;
 
 impl canvas_core::Tool for FitTool {
+    fn tags(&self) -> Vec<&'static str> { vec!["geometry", "curve"] }
     fn id(&self) -> &'static str { TOOL }
     fn label(&self) -> &'static str { "Fit Bézier chain" }
     fn icon(&self) -> Option<&'static str> { Some("M 3 19 C 8 2 15 23 21 5 M 11 12 L 14 12") }

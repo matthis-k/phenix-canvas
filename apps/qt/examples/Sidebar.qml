@@ -41,7 +41,7 @@ Rectangle {
                 required property var modelData
                 objectName:"exampleSidebarPin-"+modelData.id
                 width:parent.width
-                text:modelData.group?.compact_label||modelData.group?.label||modelData.label
+                text:modelData.dock.label
                 enabled:modelData.gesture
                 onClicked:services.activateTool(modelData.id)
             }

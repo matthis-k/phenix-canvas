@@ -5,7 +5,7 @@
 int Verification::pdfImport() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     QStandardPaths::setTestModeEnabled(true);
     QQmlApplicationEngine engine;
     if(!loadShell(engine,appearance))return 8;
@@ -201,7 +201,7 @@ int Verification::pdfImport() {
 int Verification::pageSwipe() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     QQmlApplicationEngine engine;
     if(!loadShell(engine,appearance))return 8;
     auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());

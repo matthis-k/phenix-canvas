@@ -111,6 +111,7 @@ fn selection_outline(ctx:&ToolRead<'_>,id:u64,delta:Point,out:&mut Vec<Primitive
 }
 
 impl Tool for Select {
+    fn tags(&self)->Vec<&'static str>{vec!["select","edit"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn radial_layout(&self,_:&ToolRead<'_>)->canvas_core::RadialLayout{
         use canvas_core::{RadialControl,RadialLayout};
@@ -573,6 +574,7 @@ impl phenix_plugin::PluginInstance for SelectionPlugin {
 pub const DELETE:&str="phenix.selection.delete";
 pub struct Delete;
 impl Tool for Delete {
+    fn tags(&self)->Vec<&'static str>{vec!["select","edit"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::SIDEBAR_SURFACE]}
     fn id(&self)-> &'static str { DELETE }
     fn scenarios(&self)->Result<Vec<ToolScenario>>{Ok(ACTION_DEVICES.iter().map(|device|ToolScenario{method:"action".into(),device:(*device).into(),steps:vec![seed_stroke("mouse",40.),select_first("mouse"),ScenarioStep::Action{tool:None,input:Value::Null},expectation(0,0)]}).collect())}

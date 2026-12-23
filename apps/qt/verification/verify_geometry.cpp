@@ -5,7 +5,7 @@
 // A fitted curve: split, reduce and pull single spans.
 int Verification::curveChain() {
     QTemporaryDir scratch;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     QQmlApplicationEngine engine;
     if(!scratch.isValid()||!loadShell(engine,appearance))return 8;
     auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -154,7 +154,7 @@ int Verification::curveChain() {
 int Verification::constructionVariants() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     QSettings().setValue("ui/namedPalettes","[]");
     if(!artifacts.isEmpty())QDir().mkpath(artifacts);
     QQmlApplicationEngine engine;
@@ -169,7 +169,7 @@ int Verification::constructionVariants() {
 int Verification::acceptShape() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     QQmlApplicationEngine engine;
     if(!loadShell(engine,appearance))return 8;
     auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -445,7 +445,7 @@ int Verification::acceptShape() {
 int Verification::rotationSweep() {
     QTemporaryDir scratch;
     if(!scratch.isValid())return 8;
-    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,scratch.path());
+    useScratchSettings(scratch.path());
     if(qEnvironmentVariableIsSet("CANVAS_RECORD_LIGHT_THEME"))
         appearance.setTestScheme(Qt::ColorScheme::Light);
     QQmlApplicationEngine engine;

@@ -53,19 +53,10 @@ function normalized(text) {
     return String(text || "").toLowerCase().trim().replace(/[\s/·]+/g, " ")
 }
 
+// Every word has to be somewhere in the names or tags of the tool.
 function matches(tool, query) {
-    const term = normalized(query)
-    const category = group(tool)
-    const child = name(tool)
-    const full = tool.group?.label || ""
-    const mode = geometry(tool)
-    const aliases = mode === "construct" ? ["construct", "guides", "construction guides"]
-        : mode === "draw" ? ["draw", "shapes"] : []
-    const alternativeNames = []
-    for (const alias of aliases) alternativeNames.push(alias, alias + " " + child, child + " " + alias)
-    return [...alternativeNames,
-            tool.label, category, full, tool.variant?.label, tool.variant?.primary === tool.id ? family(tool) : "", child,
-            qualified(tool, child), child + " " + category, full + " " + child,
-            tool.label + " " + full]
-           .some(value => normalized(value).includes(term))
+    const mode = {construct: "construct guides", draw: "draw shapes"}[geometry(tool)]
+    const text = normalized([tool.label, name(tool), tool.group?.label, group(tool), tool.variant?.label, mode,
+        tool.variant?.primary === tool.id ? family(tool) : "", ...(tool.tags || [])].join(" "))
+    return normalized(query).split(" ").every(word => text.includes(word))
 }

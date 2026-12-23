@@ -22,7 +22,13 @@ fn shell_offers_only_focus_tools_shortcuts_and_bindings() -> canvas_core::Result
     let _ = std::fs::remove_file(&path);
     let tools: Vec<_> = catalog["tools"].as_array().ok_or("no tools")?.iter().filter_map(|t| t["id"].as_str()).collect();
     assert_eq!(tools, FOCUS_TOOLS);
-    assert_eq!(catalog["default_shortcuts"], serde_json::json!(["phenix.ink.pen", "phenix.ink.eraser"]));
+    let tagged = |tag: &str| {
+        let has = |t: &&Value| t["tags"].as_array().is_some_and(|tags| tags.iter().any(|x| x == tag));
+        catalog["tools"].as_array().into_iter().flatten().filter(has).count()
+    };
+    assert_eq!((tagged("brush"), tagged("eraser"), tagged("view")), (4, 1, 2));
+    let sidebar: Value = serde_json::from_str(catalog["default_sidebar"].as_str().ok_or("no sidebar")?)?;
+    assert_eq!((&sidebar[0]["tag"], &sidebar[1]), (&"brush".into(), &"phenix.ink.eraser".into()));
     for binding in canvas_standard::desktop_input_profile() {
         assert!(binding.target.starts_with("app.") || FOCUS_TOOLS.contains(&binding.target.as_str()), "{}", binding.target);
     }

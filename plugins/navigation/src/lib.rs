@@ -14,6 +14,7 @@ fn decode(input:&Value)->Result<Viewport> {
     view.validate()?; Ok(view)
 }
 impl Tool for Pan {
+    fn tags(&self)->Vec<&'static str>{vec!["view"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn id(&self)-> &'static str { PAN }
     fn label(&self)-> &'static str { "Pan" }
@@ -54,6 +55,7 @@ impl GestureTool for Pan {
     fn preview(&self,_:&ToolRead<'_>,input:&Value)->Result<GesturePreview> { Ok(GesturePreview::new(decode(input)?)) }
 }
 impl Tool for Zoom {
+    fn tags(&self)->Vec<&'static str>{vec!["view"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::WHEEL_SURFACE,canvas_core::SIDEBAR_SURFACE]}
     fn id(&self)-> &'static str { ZOOM }
     fn label(&self)-> &'static str { "Zoom" }

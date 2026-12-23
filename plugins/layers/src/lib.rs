@@ -6,6 +6,7 @@ mod viewport;
 pub use frames::FRAME_TOOL;
 pub struct Layers;
 impl Tool for Layers {
+    fn tags(&self)->Vec<&'static str>{vec!["layers","edit"]}
     fn surfaces(&self)->&'static [&'static str]{&[canvas_core::SIDEBAR_SURFACE]}
     fn id(&self)-> &'static str {TOOL}
     fn label(&self)-> &'static str {"Layers"}

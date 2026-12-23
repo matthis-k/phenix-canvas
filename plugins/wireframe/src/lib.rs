@@ -200,6 +200,7 @@ fn command(ctx:&mut ToolContext<'_>,input:&Value,op:&str)->Result<()>{
 
 struct WireframeTool;
 impl Tool for WireframeTool {
+    fn tags(&self)->Vec<&'static str>{vec!["diagram","insert"]}
     fn scenarios(&self)->Result<Vec<ToolScenario>> {
         Ok(POINTER_DEVICES.iter().map(|&device|ToolScenario{
             method:"gesture".into(),device:device.into(),steps:vec![
