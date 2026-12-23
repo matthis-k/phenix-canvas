@@ -123,8 +123,6 @@ Popup {
                 Entry{objectName:"pageMenuCopy";text:qsTr("Copy");onClicked:bubble.run(id=>bubble.editor.copyNotebookPages([id]))}
                 Entry{objectName:"pageMenuCut";text:qsTr("Cut");enabled:bubble.editable&&bubble.notebook.pages.length>1
                     onClicked:bubble.run(id=>bubble.notebook.cut([id]))}
-                Entry{objectName:"pageMenuPaste";text:qsTr("Paste after");visible:bubble.notebook.canPaste
-                    onClicked:bubble.run(id=>bubble.editor.pasteNotebookPages(id))}
                 Divider{}
                 Entry{objectName:"pageMenuDelete";text:qsTr("Delete");enabled:bubble.editable&&bubble.notebook.pages.length>1
                     onClicked:bubble.run(id=>bubble.editor.removeNotebookPages([id]))}

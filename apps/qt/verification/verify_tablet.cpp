@@ -474,6 +474,28 @@ int ShellTest::tabletUx() {
     if(!check(canvas->pasteNotebookPages("3")&&ids().size()==7&&canvas->pageTitle(ids()[5])=="Lecture notes"&&
               canvas->removeNotebookPages({ids()[5],ids()[6]})&&ids().size()==5&&canvas->error().isEmpty(),
               "cut pages can also be pasted elsewhere"))return 8;
+    // Holding a page lifts it; holding the space below the pages pastes there.
+    const auto hold=[&](QPointF at,double by){
+        m(QEvent::MouseButtonPress,at,Qt::LeftButton,Qt::LeftButton);
+        QEventLoop wait;QTimer::singleShot(QGuiApplication::styleHints()->mousePressAndHoldInterval()+150,&wait,&QEventLoop::quit);wait.exec();
+        for(int i=1;by!=0&&i<=6;++i)m(QEvent::MouseMove,at+QPointF(0,by*i/6),Qt::NoButton,Qt::LeftButton);
+        settle();
+        const bool shown=shot(by!=0?"tablet-ux-page-lifted":"tablet-ux-held");
+        m(QEvent::MouseButtonRelease,at+QPointF(0,by),Qt::LeftButton,Qt::NoButton);
+        settle();
+        return shown;
+    };
+    const auto resting=ids();
+    auto swapped=resting;swapped.swapItemsAt(1,2);
+    const auto rowAt=[&](int index){return point(qPrintable("notebookPage-"+ids()[index]));};
+    if(!check(hold(rowAt(1),88)&&ids()==swapped&&!visible("pageSelectionBar")&&hold(rowAt(2),-88)&&ids()==resting,
+              "holding a page anywhere and moving it changes the order"))return 8;
+    if(!check(hold(rowAt(1),0)&&visible("pageSelectionBar")&&click("endPageSelection"),"holding without moving selects"))return 8;
+    const auto below=rowAt(4)+QPointF(-60,120);
+    if(!check(canvas->copyNotebookPages({resting[0]})&&hold(below,0)&&click("pasteAtEnd")&&ids().size()==6&&
+              ids().mid(0,5)==resting&&canvas->pageTitle(ids().last())=="Lecture notes"&&
+              canvas->removeNotebookPages({ids().last()})&&ids()==resting,
+              "holding below the pages pastes at the end"))return 8;
     if(!check(canvas->setNotebookPagesHidden({"5"},true)&&canvas->selectNotebookPage("4")&&!visible("notebookPage-5")&&
               canvas->stepNotebookPage(1)&&active()!="5"&&filter("showHiddenPages")&&visible("notebookPage-5")&&
               shot("tablet-ux-hidden-page")&&filter("showHiddenPages")&&canvas->setNotebookPagesHidden({"5"},false),

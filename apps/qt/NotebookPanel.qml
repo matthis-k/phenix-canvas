@@ -72,6 +72,7 @@ CanvasDockPanel {
         selected=on?selected.filter(x=>x!==id).concat(id):selected.filter(x=>x!==id)
     }
     function endSelection() { selecting=false;selected=[] }
+    function paste(after) { if(panel.editor.pasteNotebookPages(after))reveal() }
     function cut(ids) { return panel.editor.copyNotebookPages(ids)&&panel.editor.removeNotebookPages(ids) }
     function reveal() {
         const row=visiblePages.findIndex(p=>p.id===panel.editor.notebookPages.active)
@@ -344,6 +345,13 @@ CanvasDockPanel {
                     }
                     onPagePicked:id=>pick(id)
                     onMenuRequested:(id,anchor)=>panel.bubble.openFor(id,"menu",anchor)
+                    onEmptyHeld:(x,y)=>{if(!panel.selecting&&panel.canManage)pasteMenu.popup(pageList,x,y)}
+                }
+                Menu {
+                    id:pasteMenu
+                    MenuItem{objectName:"pasteAtEnd";enabled:panel.canPaste
+                        text:panel.canPaste?qsTr("Paste pages at the end"):qsTr("No copied pages to paste")
+                        onTriggered:panel.paste(panel.pages[panel.pages.length-1].id)}
                 }
                 RoundButton {
                     id:addButton
@@ -367,8 +375,8 @@ CanvasDockPanel {
                         x:addButton.width-width;y:-height-4
                         MenuItem{text:qsTr("Page like this one");onTriggered:panel.addPage()}
                         MenuItem{objectName:"addNotebookPageButton";text:qsTr("Choose a size…");onTriggered:panel.bubble.sizePanel.begin(true)}
-                        MenuItem{objectName:"pasteNotebookPages";text:qsTr("Paste pages");enabled:panel.canPaste
-                            onTriggered:panel.editor.pasteNotebookPages(panel.editor.notebookPages.active)}
+                        MenuItem{objectName:"pasteNotebookPages";text:qsTr("Paste after this page");enabled:panel.canPaste
+                            onTriggered:panel.paste(panel.current.id)}
                     }
                 }
             }

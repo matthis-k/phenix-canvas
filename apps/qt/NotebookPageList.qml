@@ -13,11 +13,20 @@ CanvasReorderList {
     property bool presenting:false
     signal pagePicked(string id)
     signal menuRequested(string id,Item anchor)
+    // Held where there is no page.
+    signal emptyHeld(real x,real y)
     model:pageList.pages.visiblePages
     canReorder:presenting&&pageList.pages.canManage&&!pageList.pages.onlyBookmarks&&!pageList.pages.query.trim()
     onReordered:(id,target)=>pageList.pages.reorder(id,target)
     currentIndex:pageList.pages.visiblePages.findIndex(page=>page.id===pageList.editor.notebookPages.active)
     clip:true
+    TapHandler {
+        parent:pageList
+        onLongPressed:{
+            const p=point.position
+            if(pageList.indexAt(p.x+pageList.contentX,p.y+pageList.contentY)<0)pageList.emptyHeld(p.x,p.y)
+        }
+    }
 
     delegate:ItemDelegate {
         id:pageRow
@@ -152,6 +161,26 @@ CanvasReorderList {
             if(pageList.pages.selecting)pageList.pages.select(modelData.id,!picked)
             else pageList.pagePicked(modelData.id)
         }
-        onPressAndHold:if(pageList.pages.canManage)pageList.pages.select(modelData.id,true)
+        // Holding lifts the page: move it to another place, or let go to select it.
+        property bool held:false
+        function settle(commit) {
+            if(!held)return
+            held=false
+            if(pageList.dragOwner!==pageRow)return
+            const stayed=pageList.dragTarget===pageList.dragSource
+            pageList.endReorder(commit)
+            if(commit&&stayed)pageList.pages.select(modelData.id,true)
+        }
+        onPressAndHold:{
+            const y=pageRow.mapToItem(pageList,pressX,pressY).y
+            if(pageList.beginReorder(pageRow,y,pageRow))held=true
+            else if(pageList.pages.canManage)pageList.pages.select(modelData.id,true)
+        }
+        PointHandler {
+            onPointChanged:if(pageRow.held&&active)
+                pageList.updateReorder(pageList.mapFromItem(null,point.scenePosition.x,point.scenePosition.y).y)
+            onCanceled:pageRow.settle(false)
+            onActiveChanged:if(!active)pageRow.settle(true)
+        }
     }
 }

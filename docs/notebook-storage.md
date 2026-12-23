@@ -66,13 +66,14 @@ another notebook takes its place at the same path.
 **Notebook** has two forms, and the grip at its edge moves between them.
 
 Wide, it lists the pages with a preview, their size and pattern. Tap a page to
-open it. The dots at its left are the handle: drag them to move the page, tap
-them to select it. With several pages selected, dragging one moves them all, and
+open it. Hold it to lift it: move it to another place, or let go to select it.
+The dots at its left do the same without waiting. With several pages selected, dragging one moves them all, and
 the bar above the list copies, cuts, hides or deletes them. **…** on a page holds
 its color, pattern, size, visibility, bookmark and name, and copies, cuts,
 duplicates or deletes it. Color, pattern and size open the page first, so every
 change is seen on the page. The round **+** adds a page like the open one after
-it; press and hold it for another size or to paste. A removed page can be
+it; hold it for another size or to paste after the open page. Holding the list
+where there is no page pastes at the end. A removed page can be
 brought back for as long as the notice is shown.
 
 Search finds a page by its name or number and Enter opens it. The filter shows
