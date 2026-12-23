@@ -116,6 +116,7 @@ Rectangle {
                 onClicked:adaptive.toggleColors()
             }
             PinnedToolRail {
+                id:pinnedRail
                 adaptive:dock.adaptive
                 Layout.preferredWidth:adaptive.touchTarget+4
                 // It takes what the fixed buttons leave, and scrolls.
@@ -639,6 +640,13 @@ Rectangle {
         x:(adaptive.dockX>0.5 ? delta : adaptive.compactRailWidth+adaptive.sidebarExtent)-width/2
         y:0
         z:12
+    }
+    DockDragCard {
+        services:dock.adaptive
+        rail:pinnedRail
+        z:20
+        x:adaptive.dockX>0.5?dock.width-adaptive.compactRailWidth-width-8:adaptive.compactRailWidth+8
+        y:visible?Math.max(4,Math.min(dock.height-height-4,pinnedRail.mapToItem(dock,0,pinnedRail.pointerY).y-height/2)):0
     }
     // The seams between fixed-width columns do not move. Only the
     // outer boundary gets a resize affordance or takes a resize grab.

@@ -684,27 +684,29 @@ int ShellTest::sidebar() {
     if(!check(shellCall("arrangeSidebar(['phenix.ink.pen','phenix.ink.eraser','phenix.ink.highlighter',"
                         "{id:'phenix.geometry.tools'}]);openLibrary()"),"sidebar with single tools"))return 8;
     // `off` is measured from the middle of the target, in parts of an item.
+    QString action;
     const auto carry=[&](const QString &source,const QString &target,double off,const char *shot,bool finish=true){
         const auto start=point(qPrintable("dockTool-"+source));
         const auto end=point(qPrintable("dockTool-"+target))+QPointF(0,58*off);
         event(QEvent::MouseButtonPress,start,Qt::LeftButton,Qt::LeftButton);
         for(int i=1;i<=8;++i){pause(16);event(QEvent::MouseMove,start+(end-start)*i/8.,Qt::NoButton,Qt::LeftButton);}
         pause(60);
-        const bool shown=image(shot);
+        const bool shown=image(shot)&&visible("dockDragCard");
+        action=findUi("dockDragAction")->property("text").toString();
         if(!finish)QMetaObject::invokeMethod(findUi("toolLibraryPopup"),"close");
         event(QEvent::MouseButtonRelease,end,Qt::LeftButton,Qt::NoButton);
         pause(60);settle();
         return shown;
     };
-    if(!check(carry("phenix.ink.highlighter","phenix.ink.pen",-.4,"qt-sidebar-drag-move")&&
+    if(!check(carry("phenix.ink.highlighter","phenix.ink.pen",-.4,"qt-sidebar-drag-move")&&action=="Move here"&&
               entries().startsWith(R"(["phenix.ink.highlighter","phenix.ink.pen","phenix.ink.eraser",{)")&&
               visible("toolLibraryPopup"),
               "dragging between two items moves a tool and keeps the tools open"))return 8;
-    if(!check(carry("phenix.ink.eraser","phenix.ink.pen",.1,"qt-sidebar-drag-group")&&
+    if(!check(carry("phenix.ink.eraser","phenix.ink.pen",.1,"qt-sidebar-drag-group")&&action=="Group with Ink pen"&&
               entries().contains(R"("tools":["phenix.ink.pen","phenix.ink.eraser"])")&&
               visible("sidebarGroupName")&&image("qt-sidebar-dropped-group"),
               "dropping a tool on another makes a group and offers its name"))return 8;
-    if(!check(carry("phenix.ink.highlighter","phenix.ink.pen",0,"qt-sidebar-drag-add")&&
+    if(!check(carry("phenix.ink.highlighter","phenix.ink.pen",0,"qt-sidebar-drag-add")&&action=="Add to My tools"&&!visible("dockDragCard")&&
               entries().contains(R"("tools":["phenix.ink.pen","phenix.ink.eraser","phenix.ink.highlighter"])"),
               "dropping a tool on a group adds it"))return 8;
     if(!check(carry("phenix.ink.pen","phenix.geometry.construct.line",0,"qt-sidebar-drag-nest")&&

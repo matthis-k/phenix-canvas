@@ -323,7 +323,8 @@ the item in use folds it.
 In **Tools**, **Pin to** chooses where pins go: the sidebar itself, one of its
 groups, or a new group with a name of its own and any tools. While **Tools** is
 open, drag the items of the sidebar itself: between two others to move one, or
-onto the middle of another to make a group or add to it. Hold a group to arrange
+onto the middle of another to make a group or add to it. The dragged item floats
+beside the sidebar and says what letting go does. Hold a group to arrange
 what is in it, and drop something on the arrow to take it out. When the items do
 not all fit, a drag scrolls and holding an item lifts it. **Arrange** shows
 the whole sidebar as one list. Tap the arrow on the sidebar edge to open the next

@@ -23,13 +23,16 @@ CanvasScrollView {
 
     property int source:-1
     property real pointerY:0
-    property real grabOffset:0
-    // Where the lifted item is, in the column.
-    readonly property real liftedY:pointerY+contentItem.contentY-grabOffset
-    // What a release would do: {index, where} with "before", "after" or "into".
-    readonly property var drop:source<0?null:dropAt(liftedY)
+    readonly property var lifted:items[source]||null
+    // What a release would do: {index, where} with "before", "after", "into" or "out".
+    readonly property var drop:source<0?null:dropAt(pointerY+contentItem.contentY)
+    readonly property var target:drop?.index>=0?items[drop.index]:null
+    // The place between two items that opens up, counted from the first item.
+    readonly property int gap:drop?.where==="before"?drop.index:drop?.where==="after"?drop.index+1:-1
     function dropAt(y) {
-        const at=y/pitch-lead,index=Math.max(-lead,Math.min(items.length-1,Math.round(at)))
+        // Measured from the middle of an item: its outer quarters are the places
+        // beside it, the rest is the item itself.
+        const at=y/pitch-lead-.5,index=Math.max(-lead,Math.min(items.length-1,Math.round(at)))
         if(index===source)return null
         if(index<0)return {index,where:"out"}
         const off=at-index
@@ -38,13 +41,10 @@ CanvasScrollView {
         if(slot===source||slot===source+1)return null
         return {index,where:off<0?"before":"after"}
     }
-    function lift(index,press,now) {
-        grabOffset=press+contentItem.contentY-(index+lead)*pitch
-        pointerY=now;source=index
-    }
+    function lift(index,y) { pointerY=y;source=index }
     function release(commit) {
         if(source<0)return
-        const from=items[source],to=drop?.index>=0?items[drop.index]:null,where=drop?.where
+        const from=lifted,to=target,where=drop?.where
         source=-1
         // The delegates are replaced, so let the pointer event end first.
         if(commit&&from&&where)Qt.callLater(()=>rail.adaptive.dropDockItem(from.dock.key,to?.dock.key||"",where))
@@ -103,12 +103,16 @@ CanvasScrollView {
                     objectName:"dockTool-"+modelData.id
                     compactRootLabel:true
                     implicitHeight:rail.tileHeight
+                    // A tool about to become a group already has its mark.
+                    hasVariants:group||rail.drop?.where==="into"&&rail.drop.index===index
+                    // No tooltips over the item being dragged.
+                    hoverEnabled:!rail.arranging
                     onClicked:rail.adaptive.pickDockItem(modelData,false)
                     onPressAndHold:{
                         if(!rail.arranging){rail.adaptive.pickDockItem(modelData,true);return}
                         if(rail.source>=0)return
                         heldAt=tile.mapToItem(rail,pressX,pressY).y
-                        rail.lift(index,heldAt,heldAt)
+                        rail.lift(index,heldAt)
                         held=true
                     }
                     PointHandler {
@@ -117,10 +121,12 @@ CanvasScrollView {
                         onCanceled:tile.settle(false)
                         onActiveChanged:if(!active)tile.settle(true)
                     }
-                    z:lifted?2:0
-                    opacity:lifted?.85:1
-                    scale:lifted&&["into","out"].includes(rail.drop?.where)?.7:lifted?1.08:rail.drop?.where==="into"&&rail.drop.index===index?.9:1
-                    transform:Translate{y:tile.lifted?rail.liftedY-tile.y:0}
+                    // Lifted it floats beside the rail; here stays where it came from.
+                    opacity:lifted?.25:1
+                    transform:Translate {
+                        y:tile.index===rail.gap?5:tile.index===rail.gap-1?-5:0
+                        Behavior on y{enabled:rail.source>=0;NumberAnimation{duration:90;easing.type:Easing.OutCubic}}
+                    }
                     DragHandler {
                         id:drag
                         target:null
@@ -131,7 +137,7 @@ CanvasScrollView {
                         onCentroidChanged:if(active&&tile.lifted)rail.pointerY=at(centroid.scenePosition)
                         onGrabChanged:transition=>{
                             if(transition===PointerDevice.GrabExclusive){
-                                if(rail.source<0)rail.lift(tile.index,at(centroid.scenePressPosition),at(centroid.scenePosition))
+                                if(rail.source<0)rail.lift(tile.index,at(centroid.scenePosition))
                             }else if(tile.lifted){
                                 if(transition===PointerDevice.CancelGrabExclusive)rail.release(false)
                                 else if(transition===PointerDevice.UngrabExclusive)rail.release(true)
@@ -143,16 +149,17 @@ CanvasScrollView {
         }
         Rectangle {
             objectName:"dockDropLine"
-            visible:["before","after"].includes(rail.drop?.where)
-            x:4;width:parent.width-8;height:4;radius:2;z:3
-            y:rail.drop?Math.max(0,(rail.drop.index+rail.lead+(rail.drop.where==="after"?1:0))*rail.pitch-3):0
+            visible:rail.gap>=0
+            x:4;width:parent.width-8;height:4;radius:2
+            y:Math.max(0,(rail.gap+rail.lead)*rail.pitch-3)
             color:rail.adaptive.uiPrimary
         }
+        // Around the item a group is made with, added to, or left through.
         Rectangle {
             objectName:"dockDropGroup"
             visible:["into","out"].includes(rail.drop?.where)
-            width:parent.width;height:rail.tileHeight;radius:12;z:1
-            y:rail.drop?(rail.drop.index+rail.lead)*rail.pitch:0
+            y:visible?(rail.drop.index+rail.lead)*rail.pitch:0
+            width:parent.width;height:rail.tileHeight;radius:12
             color:"transparent";border.width:3;border.color:rail.adaptive.uiPrimary
         }
     }

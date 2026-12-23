@@ -214,7 +214,7 @@ qt_add_qml_module(phenix-canvas
         "${REPO}/plugins/diagram/qt/mermaid_clipboard.h"
     QML_FILES Main.qml SectionCard.qml NotebookCloseGuard.qml NotebookExplorer.qml ${PHENIX_FEATURE_PRESENTER_QML} ${PHENIX_FRAME_UI_QML} ${PHENIX_MEDIA_QML} CanvasInlineText.qml CanvasSettingField.qml SettingsSpacing.js ToolLabels.js RadialColorPicker.qml RadialChoiceWedge.qml RadialGeometry.js ThemePalette.js ThemePaletteEditor.qml SidebarLayout.js SidebarEntries.js CanvasReorderList.qml CanvasReorderGrip.qml SidebarEditorPanel.qml
         WheelPresenter.qml ToolPopupPresenterHost.qml CanvasToolIcon.qml CanvasChoiceIcon.qml CanvasStrokePreview.qml
-        SidebarNavigation.qml CanvasSidebarGrip.qml SidebarPresenter.qml PinnedToolRail.qml DockItemButton.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasDrawingTips.qml CanvasSemanticTrack.qml
+        SidebarNavigation.qml CanvasSidebarGrip.qml SidebarPresenter.qml PinnedToolRail.qml DockItemButton.qml DockDragCard.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasDrawingTips.qml CanvasSemanticTrack.qml
         CanvasPenScroll.qml CanvasScrollView.qml CanvasListView.qml CanvasFlickable.qml CanvasStylusSlider.qml GuideAngleDial.qml
         CanvasSettingRow.qml CanvasRange.qml CanvasOptionCard.qml CanvasParameterHelp.qml CanvasPaletteSelector.qml
         CanvasDockPanel.qml CanvasUtilityRow.qml CanvasUtilitySection.qml CanvasViewStat.qml CanvasDialRing.qml
