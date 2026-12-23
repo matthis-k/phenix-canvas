@@ -16,7 +16,7 @@ void CanvasItem::begin(const CanvasPointerSample &s,const QString &resolved,cons
     m_preview = {};m_preparedPreview.clear();
     // The hover disappears when a gesture starts, even before the
     // first preview arrives.
-    m_hover = {};update();
+    m_hover.clear();update();
     if(m_diagnosticRecording)diagnosticEvent("gesture_begin",{{"epoch",double(m_gesture.epoch())},{"tool",m_gesture.tool()},{"invocation",m_gesture.invocation()}});
     append(s);
 }
@@ -32,13 +32,8 @@ void CanvasItem::preview() {
     const auto tail=m_gesture.previewTail();
     if(tail.count==0 && m_preview.contains("groups"))return;
     QElapsedTimer diagnosticTiming;if(m_diagnosticRecording)diagnosticTiming.start();
-    using Packet=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
-    Packet packet(canvas_preview_geometry(m_gesture.tool().toUtf8().constData(),tail.samples,tail.count,tail.epoch,tail.offset),canvas_geometry_free);
-    QJsonObject next;
-    if(packet){
-        const auto *meta=canvas_geometry_metadata(packet.get());
-        if(meta)next=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
-    }
+    GeometryPacket packet(canvas_preview_geometry(m_gesture.tool().toUtf8().constData(),tail.samples,tail.count,tail.epoch,tail.offset),canvas_geometry_free);
+    const auto next=packetMetadata(packet.get());
     if(!packet||!prepareTypedPreview(next,canvas_geometry_data(packet.get()),canvas_geometry_count(packet.get()),tail.offset!=0)){
         // The previous prepared packet is immutable until a complete
         // replacement succeeds. Keep it visible and retry from zero.
@@ -102,15 +97,23 @@ void CanvasItem::cancel() {
     endRotationGesture();endZoomGesture();endPanGesture();
     m_pendingParameters.clear();
     m_frame.stop(); m_hold.stop(); stopPenContext(); m_navCount=0; m_drawing = false; m_tablet = false; m_navigating = false; m_touchDrawing = false; m_mouseButton=Qt::NoButton;
-    m_preview = {};m_preparedPreview.clear(); m_hover = {}; update();
+    m_preview = {};m_preparedPreview.clear(); m_hover.clear(); update();
     if(m_paletteForegroundDeferred)queuePaletteForeground();
 }
 
 void CanvasItem::hover(QPointF pos,const QString &resolved,const CanvasPointerSample *sample) {
     if (m_open && !m_drawing && !m_tool.isEmpty()) {
         const auto tool=isGesture(resolved)?resolved:m_tool;
-        m_hover = object(sample?canvas_hover_sample(tool.toUtf8().constData(),sample):canvas_hover(tool.toUtf8().constData(),pos.x(),pos.y()));
-        update();
+        const auto plain=canvas_detail::pointerSample(pos,0.,0);
+        const GeometryPacket packet(canvas_hover_geometry(tool.toUtf8().constData(),sample?sample:&plain),canvas_geometry_free);
+        std::vector<PreparedGroup> next;
+        for(const auto &wire:packetMetadata(packet.get()).value("groups").toArray()){
+            PreparedGroup group;
+            if(prepareTypedGroup(wire.toObject(),nullptr,canvas_geometry_data(packet.get()),canvas_geometry_count(packet.get()),group))next.push_back(std::move(group));
+        }
+        // Most tools show nothing while hovering. Keep the page as it is then.
+        if(m_hover.empty()&&next.empty())return;
+        m_hover=std::move(next);update();
     }
 }
 
@@ -258,6 +261,6 @@ bool CanvasItem::installBindings(const QJsonArray &profile) {
 
 void CanvasItem::clearHover() {
     m_penHoverValid=false;
-    if(m_hover.isEmpty())return;
-    m_hover={};update();
+    if(m_hover.empty())return;
+    m_hover.clear();update();
 }

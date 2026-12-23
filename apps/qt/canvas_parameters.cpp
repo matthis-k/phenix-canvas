@@ -158,10 +158,10 @@ bool CanvasItem::applyParameterValue(const QString &id,const QString &key,const 
         m_error.clear();emit errorChanged();
         if(outcome.value("refresh_scene").toBool()){
             cancel();changed();
-        }else if(!m_hover.isEmpty()){
+        }else if(!m_hover.empty()){
             // Brush settings change the next hover footprint, not
             // committed geometry. Invalidate only the transient paint.
-            m_hover={};update();
+            m_hover.clear();update();
         }
         emit toolSettingsChanged();
     }

@@ -59,7 +59,7 @@ void CanvasItem::paint(QPainter *p) {
             p->restore();
         }
     }
-    if (!m_drawing) for (const auto &g : m_hover.value("groups").toArray()) drawPreparedGroup(p,prepareGroup(g.toObject()));
+    if (!m_drawing) for(const auto &g:m_hover)drawPreparedGroup(p,g);
     p->restore();
 }
 

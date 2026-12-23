@@ -614,9 +614,7 @@ private:
             const size_t first=blended?g.coverageCount:0;
             if(g.primitives.size()>first)add(rest(g,g.transform,first),g,g.transform,0);
         }
-        std::vector<PreparedGroup> hover;
-        if(!item.m_drawing)for(const auto &value:item.m_hover.value("groups").toArray())hover.push_back(prepareGroup(value.toObject()));
-        for(const auto &g:hover)complete(g);
+        if(!item.m_drawing)for(const auto &g:item.m_hover)complete(g);
         flush();
     }
 };

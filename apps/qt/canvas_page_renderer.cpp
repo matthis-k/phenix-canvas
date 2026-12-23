@@ -6,12 +6,9 @@ QImage CanvasItem::renderPage(CanvasPageOutput *snapshot,QColor fallback,int lon
                              QSizeF *physicalSize,double rotation,
                              const std::function<void(QPainter&,const QString&,const QJsonObject&)> &composite,
                              const char *placementType,bool camera) {
-    using Packet=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
-    Packet packet(canvas_page_output_scene(snapshot),canvas_geometry_free);
+    const GeometryPacket packet(canvas_page_output_scene(snapshot),canvas_geometry_free);
     if(!packet)return {};
-    const auto *meta=canvas_geometry_metadata(packet.get());
-    if(!meta)return {};
-    const auto scene=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
+    const auto scene=packetMetadata(packet.get());
     if(!scene.contains("page")||!scene.value("groups").isArray())return {};
     const auto page=scene.value("page").toObject();
     const auto rgb=scene.value("paper_rgb").toArray();

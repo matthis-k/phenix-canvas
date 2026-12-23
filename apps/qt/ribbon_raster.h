@@ -86,17 +86,10 @@ inline Geometry prepareTail(const double *values,size_t length,const Geometry *p
     }
     return out;
 }
-template<class Read> inline Geometry prepareSequence(size_t length,Read read,const Geometry *prior=nullptr,size_t keep=0,bool retainRaster=false){
-    if(length%5)return {};
-    const size_t count=length/5;
-    if(!prior||keep>prior->count()||keep>count)keep=0;
-    std::vector<double> tail;
-    tail.reserve((count-keep)*5);
-    for(size_t i=keep*5;i<length;++i)tail.push_back(read(i));
-    return prepareTail(tail.data(),tail.size(),prior,keep,retainRaster);
-}
-inline Geometry prepare(const QJsonArray &wire,const Geometry *prior=nullptr,size_t keep=0){
-    return prepareSequence(size_t(wire.size()),[&](size_t i){return wire.at(qsizetype(i)).toDouble();},prior,keep);
+inline Geometry prepare(const QJsonArray &sections){
+    std::vector<double> values;
+    for(const auto &v:sections)values.push_back(v.toDouble());
+    return prepareTail(values.data(),values.size());
 }
 // Qt's winding fill is retained for uniform-alpha contours, matching the
 // previous renderer. Construct the native path only when first presented.

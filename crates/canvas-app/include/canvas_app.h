@@ -23,7 +23,6 @@ bool canvas_scenario_replay(const char *tool,size_t index,const char *temporary_
 bool canvas_benchmark_fixture(const char *path,size_t visible,size_t remote,size_t detail,uint64_t seed,bool randomized,bool mixed_remote);
 char *canvas_scene(const char *tool);
 // On an unchanged revision, order and live_ids are omitted.
-char *canvas_hover(const char *tool, double x, double y);
 bool canvas_control_hit(const char *tool, double x, double y);
 bool canvas_commit(const char *tool, const char *samples);
 // Typed pointer batches borrow caller memory for the duration of the call.
@@ -49,6 +48,7 @@ typedef struct CanvasGeometryPacket CanvasGeometryPacket;
 // and both array lengths before appending ids to both. Retain scene_revision
 // only after applying a packet. On mismatch, request a reset.
 CanvasGeometryPacket *canvas_scene_geometry(const char *tool,bool reset);
+CanvasGeometryPacket *canvas_hover_geometry(const char *tool,const CanvasPointerSample *sample);
 CanvasGeometryPacket *canvas_preview_geometry(const char *tool,const CanvasPointerSample *samples,size_t count,int64_t epoch,size_t start);
 const char *canvas_geometry_metadata(const CanvasGeometryPacket *packet);
 const double *canvas_geometry_data(const CanvasGeometryPacket *packet);

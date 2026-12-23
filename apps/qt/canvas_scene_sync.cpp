@@ -5,11 +5,8 @@ void CanvasItem::reload(bool reset) {
     if (!m_open || m_tool.isEmpty()) return;
     emit extensionSceneChanged();
     if(width()>0.&&height()>0.)canvas_screen_extent(width(),height());
-    using Packet=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
-    Packet packet(canvas_scene_geometry(m_tool.toUtf8().constData(),reset),canvas_geometry_free);
-    QJsonObject scene;
-    if(const auto *meta=packet?canvas_geometry_metadata(packet.get()):nullptr)
-        scene=QJsonDocument::fromJson(QByteArray::fromRawData(meta,qsizetype(std::strlen(meta)))).object();
+    const GeometryPacket packet(canvas_scene_geometry(m_tool.toUtf8().constData(),reset),canvas_geometry_free);
+    auto scene=packetMetadata(packet.get());
     // Validate every group before mutating frontend state. A failed
     // delta must be recovered from the authoritative Rust snapshot.
     const auto groups=scene.value("groups").toArray();
@@ -84,7 +81,7 @@ void CanvasItem::reload(bool reset) {
     const auto extras=[&]{
         return std::any_of(m_preparedOverlay.begin(),m_preparedOverlay.end(),[](const PreparedGroup &g){return !g.primitives.empty()||g.contact;});
     };
-    const bool hadExtras=extras()||!m_hover.isEmpty();
+    const bool hadExtras=extras()||!m_hover.empty();
     m_preparedOverlay.clear();
     for(qsizetype i=0;i<groups.size();++i){
         const auto group=groups.at(i).toObject();
@@ -127,7 +124,7 @@ void CanvasItem::reload(bool reset) {
     if(interaction!=m_interaction){m_interaction=interaction;emit interactionChanged();}
     const auto requested = scene.value("requested_tool").toString();
     if (!requested.isEmpty() && isGesture(requested) && requested != m_tool) { m_tool = requested; emit toolChanged(); }
-    m_hover = {};
+    m_hover.clear();
     // A moved camera alone keeps the prepared scene.
     if(cameraOnly&&!hadExtras&&!extras())QQuickPaintedItem::update();
     else update();

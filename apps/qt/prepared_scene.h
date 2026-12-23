@@ -139,6 +139,12 @@ inline void prepareStyle(PreparedPrimitive &out,const QJsonObject &d){
     out.paint=d.value("paint").toObject();
     if(!out.paint.isEmpty())out.brush=canvas_path_paint::brush(out.paint);
 }
+// Seven numbers per command: which one, and up to three points.
+inline void appendCommand(std::vector<double> &out,const QJsonArray &command){
+    const auto op=command.at(0).toString();
+    out.push_back(op=="M"?0.:op=="L"?1.:op=="C"?2.:op=="Z"?3.:-1.);
+    for(qsizetype i=1;i<7;++i)out.push_back(command.at(i).toDouble());
+}
 inline PreparedPrimitive retainGeometry(const QJsonObject &d,const QString &field,const PreparedPrimitive *prior,size_t keep,const double *tail,size_t count,bool live){
     PreparedPrimitive out;
     out.live=live;
@@ -173,39 +179,23 @@ inline PreparedPrimitive retainGeometry(const QJsonObject &d,const QString &fiel
     }
     return out;
 }
-inline PreparedPrimitive preparePrimitive(const QJsonObject &d,const PreparedPrimitive *prior=nullptr,const QJsonObject &patch={},bool live=false) {
+// Shapes written out as text: single illustrations, labels and images. Pages
+// and live content arrive as numbers, see prepareTypedGroup.
+inline PreparedPrimitive preparePrimitive(const QJsonObject &d) {
     PreparedPrimitive out;
     if(d.contains("label")||d.contains("image")){out.dynamic=d;return out;}
+    std::vector<double> values;
+    const auto numbers=[&](const QJsonArray &a){for(const auto &v:a)values.push_back(v.toDouble());};
     if(d.contains("ribbon")){
-        const auto a=d.value("ribbon").toArray();
-        const auto keep=patch.value("field").toString()=="ribbon"?patch.value("keep").toInteger(0):0;
-        out.ribbon=canvas_ribbon::prepareSequence(size_t(a.size()),[&](size_t i){return a.at(qsizetype(i)).toDouble();},prior?&prior->ribbon:nullptr,keep>=0&&keep%5==0?size_t(keep/5):0,live);
+        numbers(d.value("ribbon").toArray());
+        out.ribbon=canvas_ribbon::prepareTail(values.data(),values.size());
         out.kind=PreparedPrimitive::Kind::Ribbon;
         out.ribbonColor=color(d.value("color").toArray());
         return out;
     }
-    // The JSON reference and typed transport share one retained model.
-    const bool points=d.contains("points");
-    const QString field=points?"points":"commands";
-    const auto a=d.value(field).toArray();
-    const size_t stride=points?2:7;
-    const size_t length=points?size_t(a.size())/2:size_t(a.size());
-    const auto prefix=patch.value("field").toString()==field?patch.value("keep").toInteger(0):0;
-    size_t keep=prefix>=0?(points?size_t(prefix)/2:size_t(prefix)):0;
-    if(!prior||prior->sequenceField!=field||keep>length||keep>canvas_render_geometry_view(prior->geometry.get()).count/stride)keep=0;
-    std::vector<double> tail;tail.reserve((length-keep)*stride);
-    if(points){
-        for(size_t i=keep*2;i<length*2;++i)tail.push_back(a.at(qsizetype(i)).toDouble());
-    }else{
-        for(size_t i=keep;i<length;++i){
-            const auto c=a.at(qsizetype(i)).toArray();
-            const auto op=c.at(0).toString();
-            const double code=op=="M"?0.:op=="L"?1.:op=="C"?2.:op=="Z"?3.:-1.;
-            tail.push_back(code);
-            for(qsizetype j=1;j<7;++j)tail.push_back(j<c.size()?c.at(j).toDouble():0.);
-        }
-    }
-    return retainGeometry(d,field,prior,keep,tail.data(),tail.size(),live);
+    if(d.contains("points"))numbers(d.value("points").toArray());
+    else for(const auto &command:d.value("commands").toArray())appendCommand(values,command.toArray());
+    return retainGeometry(d,d.contains("points")?"points":"commands",nullptr,0,values.data(),values.size(),false);
 }
 inline PreparedGroup decodeGroup(const QJsonObject &wire){
     PreparedGroup group;
@@ -216,18 +206,6 @@ inline PreparedGroup decodeGroup(const QJsonObject &wire){
     if(b.size()==4){
         group.hasBounds=true;
         group.bounds=QRectF(QPointF(b[0].toDouble(),b[1].toDouble()),QPointF(b[2].toDouble(),b[3].toDouble()));
-    }
-    return group;
-}
-inline PreparedGroup prepareGroup(const QJsonObject &g,const PreparedGroup *prior=nullptr,const QJsonObject &wire={},bool live=false){
-    auto group=decodeGroup(g);
-    const auto paths=g.value("paths").toArray();
-    group.primitives.reserve(paths.size());
-    const auto patches=wire.value("paths").toArray();
-    for(qsizetype i=0;i<paths.size();++i){
-        const auto *old=prior&&size_t(i)<prior->primitives.size()?&prior->primitives[size_t(i)]:nullptr;
-        const auto patch=i<patches.size()?patches.at(i).toObject().value("sequence_patch").toObject():QJsonObject{};
-        group.primitives.push_back(preparePrimitive(paths.at(i).toObject(),old,patch,live));
     }
     return group;
 }

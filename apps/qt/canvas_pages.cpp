@@ -258,7 +258,7 @@ bool CanvasItem::setPaperStyle(const QVariantMap &values) {
     emit paperStyleChanged();
     queuePaletteForeground();
     syncPaperFill();
-    if(m_open&&changedGrid){m_hover={};refreshPages();emit toolSettingsChanged();}
+    if(m_open&&changedGrid){m_hover.clear();refreshPages();emit toolSettingsChanged();}
     else emit notebookPagesChanged();
     repaintDocumentPaint();return true;
 }
@@ -394,7 +394,7 @@ void CanvasItem::syncPaperFill() {
     setFillColor(m_sheet.isEmpty()?effectivePaper().color:pageDeskColor());
     const auto color=devicePaperColor();
     if(m_open&&canvas_set_fallback_paper(color.red(),color.green(),color.blue())&&!m_documentPaper.isValid()){
-        m_hover={};
+        m_hover.clear();
         QTimer::singleShot(0,this,[this]{if(m_open&&!m_drawing)reload();});
     }
 }

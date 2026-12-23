@@ -800,34 +800,40 @@ pub unsafe extern "C" fn canvas_scene(id: *const c_char) -> *mut c_char {
     })
 }
 /// # Safety
-/// id must point to a valid NUL-terminated UTF-8 string.
+/// Keep id readable and NUL-terminated and sample aligned and initialized throughout the call.
 #[no_mangle]
-pub unsafe extern "C" fn canvas_hover(id:*const c_char,x:f64,y:f64)->*mut c_char{
-    result_string(||{
-        // SAFETY: The hover tool id stays NUL-terminated and readable until copied.
-        let id=unsafe{string(id)}?;
-        session(|s|{
-            let at=canvas_core::Point::new(x,y);
-            let paths=s.editor.hover_overlay(&id,at)?;
-            Ok(scene_json(Scene{groups:vec![(Transform::default(),paths,None)],unavailable:vec![]}))
-        })
+pub unsafe extern "C" fn canvas_hover_sample(id:*const c_char,sample:*const CanvasPointerSample)->*mut c_char{
+    result_string(||unsafe{
+        // SAFETY: The caller's guarantees are exactly those of this read.
+        hover_scene(id,sample)
+    }.map(|scene|scene_json(scene)))
+}
+/// The same as `canvas_hover_sample`, without a detour through text.
+///
+/// # Safety
+/// Keep id readable and NUL-terminated and sample aligned and initialized throughout the call.
+#[no_mangle]
+pub unsafe extern "C" fn canvas_hover_geometry(id:*const c_char,sample:*const CanvasPointerSample)->*mut CanvasGeometryPacket{
+    guard(std::ptr::null_mut(),||{
+        let scene=unsafe{
+            // SAFETY: The caller's guarantees are exactly those of this read.
+            hover_scene(id,sample)
+        }?;
+        let mut geometry=Some(Vec::new());
+        geometry_packet(scene_wire_with(&scene,None,&mut geometry),geometry)
     })
 }
 /// # Safety
 /// Keep id readable and NUL-terminated and sample aligned and initialized throughout the call.
-#[no_mangle]
-pub unsafe extern "C" fn canvas_hover_sample(id:*const c_char,sample:*const CanvasPointerSample)->*mut c_char{
-    result_string(||{
-        // SAFETY: The hover tool id stays NUL-terminated and readable until copied.
-        let id=unsafe{string(id)}?;
-        // SAFETY: The hover call holds one initialized sample record for this read.
-        let raw=unsafe{sample.as_ref()}.ok_or("missing hover sample")?;
-        let sample=PointerSample::try_from(*raw)?;
-        session(|s|{
-            let paths=s.editor.hover_sample(&id,sample)?;
-            Ok(scene_json(Scene{groups:vec![(Transform::default(),paths,None)],unavailable:vec![]}))
-        })
-    })
+unsafe fn hover_scene(id:*const c_char,sample:*const CanvasPointerSample)->Result<Scene>{
+    // SAFETY: The hover tool id stays NUL-terminated and readable until copied.
+    let id=unsafe{string(id)}?;
+    // SAFETY: The hover call holds one initialized sample record for this read.
+    let raw=unsafe{sample.as_ref()}.ok_or("missing hover sample")?;
+    let sample=PointerSample::try_from(*raw)?;
+    let paths=session(|s|s.editor.hover_sample(&id,sample))?;
+    let groups=if paths.is_empty(){vec![]}else{vec![(Transform::default(),paths,None)]};
+    Ok(Scene{groups,unavailable:vec![]})
 }
 /// # Safety
 /// id must point to a valid NUL-terminated UTF-8 string.

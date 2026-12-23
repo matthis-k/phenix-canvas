@@ -39,6 +39,7 @@
 #include <QDir>
 #include <QDebug>
 #include <cstdio>
+#include <cstring>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -161,6 +162,11 @@ inline double cameraScale(const QTransform &t){return std::hypot(t.m11(),t.m12()
 inline QJsonObject sample(QPointF pos, double pressure, quint64 time) {
     return {{"position", QJsonObject{{"x", pos.x()}, {"y", pos.y()}}},
             {"pressure", std::clamp(pressure, 0.0, 1.0)}, {"time_ms", qint64(time)}};
+}
+using GeometryPacket=std::unique_ptr<CanvasGeometryPacket,decltype(&canvas_geometry_free)>;
+inline QJsonObject packetMetadata(const CanvasGeometryPacket *packet){
+    const auto *text=canvas_geometry_metadata(packet);
+    return text?QJsonDocument::fromJson(QByteArray::fromRawData(text,qsizetype(std::strlen(text)))).object():QJsonObject();
 }
 inline CanvasPointerSample pointerSample(QPointF pos,double pressure,quint64 time){
     CanvasPointerSample out{};
@@ -1089,14 +1095,14 @@ private:
     QHash<QString,PreparedGroup> m_preparedGroups;
     std::unique_ptr<CanvasOrderedBounds,decltype(&canvas_ordered_bounds_free)> m_sceneBounds{nullptr,canvas_ordered_bounds_free};
     QHash<QString,qsizetype> m_sceneSlots;
-    std::vector<PreparedGroup> m_preparedPreview,m_preparedOverlay;
+    std::vector<PreparedGroup> m_preparedPreview,m_preparedOverlay,m_hover;
     canvas_media::Cache m_images;
     // One finished page for painting without a GPU, until it changes.
     struct PageImage{QImage image;QTransform transform;quint64 revision=0;};
     PageImage m_pageImage;
     QJsonArray m_order, m_liveIds, m_layerOrder;
     QString m_sceneWireRevision;
-    QJsonObject m_view, m_preview, m_hover;
+    QJsonObject m_view, m_preview;
     QString m_viewPreference,m_notebookViewKey;
     QVariantMap m_pages;
     QRectF m_sheet;

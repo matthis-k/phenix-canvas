@@ -81,8 +81,8 @@ fn through_point_snaps_pen_down_preview_and_commit_without_steering_the_tip() ->
     action(SEGMENT,json!({"line_method":"through_point","curve_angle":90.,"lock_snaps":true,"geometry_snap_distance":8.}));
     gesture(SEGMENT,&[pen(100.,70.)]);
     let h=value(unsafe {
-        // SAFETY: `SEGMENT` remains a live, NUL-terminated tool id through this call.
-        canvas_hover(SEGMENT.as_ptr(),243.,138.)
+        // SAFETY: The tool id and initialized pen record both outlive this call.
+        canvas_hover_sample(SEGMENT.as_ptr(),&pen(243.,138.))
     });
     expect_preview_line(&h,(240.,135.),(240.,235.));
     let tap=[pen(243.,138.)];
