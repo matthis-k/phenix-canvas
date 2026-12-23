@@ -870,7 +870,6 @@ Popup {
                     svg:navItem.entry.icon||""
                     colorSample:navItem.toolDescriptor.icon_color_sample||""
                     sampleColorHex:colorSample?services.hex(services.toolColor(navItem.toolDescriptor.id,services.colorRevision)):""
-                    sampleBackdrop:radialWheel.navigationFill(navItem.modelData)
                     ink:radialWheel.currentEntry(navItem.modelData)?radialWheel.accentInk:services.uiOnSurface
                 }
                 Label {

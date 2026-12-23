@@ -41,7 +41,6 @@ ToolButton {
             width:iconButton.stackedVariantLabel&&!iconButton.compactRootLabel&&colorSample.length>0?30:24
             height:width
             sampleColorHex:iconButton.toolColorHex
-            sampleBackdrop:iconButton.checked?services.uiSelected:services.uiSurface
             visible:svg.length>0
             ink:colorSample.length>0?services.uiOnSurface:(iconButton.checked?services.uiPrimary:services.uiOnSurface)
         }
