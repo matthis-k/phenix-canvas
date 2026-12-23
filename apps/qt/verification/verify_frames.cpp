@@ -1,4 +1,247 @@
-if(liveViewportTest){
+// Frames on a page: boards, layers and live views.
+#include "verification.h"
+
+// The list of drawing boards and diagrams on a page.
+int ShellTest::framesIndex() {
+    constexpr auto layers="phenix.layers.manage";
+    constexpr auto board="phenix.layers.canvas-frame";
+    constexpr auto diagram="phenix.diagram.mermaid-frame";
+    const auto fixture=QUrl::fromLocalFile(dir.filePath("Frame collection.canvas"));
+    if(!canvas->open(fixture))return 8;
+    auto check=[](bool pass,const char *label){
+        std::fprintf(stderr,"Frames index: %s: %s\n",label,pass?"PASS":"FAIL");return pass;
+    };
+    auto click=[&](const QByteArray &name){
+        auto *item=qobject_cast<QQuickItem *>(findUi(name.constData()));
+        if(!item||!item->isVisible())return false;
+        const QPointF p=item->mapToScene({item->width()/2.,item->height()/2.});
+        static ulong t=56000;
+        QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+            window,t+=30,p,QPointF(window->mapToGlobal(p.toPoint())),Qt::LeftButton,Qt::LeftButton,QEvent::MouseButtonPress,Qt::NoModifier);
+        QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+            window,t+=30,p,QPointF(window->mapToGlobal(p.toPoint())),Qt::NoButton,Qt::LeftButton,QEvent::MouseButtonRelease,Qt::NoModifier);
+        settle();return true;
+    };
+    auto enter=[&]{return click("notebooksActionsButton")&&click("openFramesIndex")&&visible("framesIndexPanel");};
+    auto rows=[&]{return canvas->indexPlacements({board,diagram});};
+    auto shot=[&](const char *name){return artifacts.isEmpty()||capture(name);};
+    settle();
+    auto draw=[&](QPointF a,QPointF b,Qt::MouseButton button=Qt::LeftButton){
+        static ulong t=66000;
+        auto event=[&](QPointF p,QEvent::Type phase,Qt::MouseButton trigger,Qt::MouseButtons held){
+            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+                window,t+=30,p,QPointF(window->mapToGlobal(p.toPoint())),held,trigger,phase,Qt::NoModifier);
+        };
+        event(a,QEvent::MouseMove,Qt::NoButton,Qt::NoButton);
+        event(a,QEvent::MouseButtonPress,button,button);
+        if(a!=b)for(int i=1;i<=8;++i)event(a+(b-a)*i/8.,QEvent::MouseMove,Qt::NoButton,button);
+        event(b,QEvent::MouseButtonRelease,button,Qt::NoButton);settle();
+    };
+    auto choose=[&](const QString &label){
+        auto *overlay=qobject_cast<QQuickItem*>(window->contentItem());
+        auto find=[&](auto &&self,QQuickItem *parent)->QQuickItem*{
+            if(parent->isVisible()&&parent->objectName()=="canvasContextAction"&&parent->property("text")==label)return parent;
+            for(auto *child:parent->childItems())if(auto *result=self(self,child))return result;
+            return nullptr;
+        };
+        auto *item=find(find,overlay);
+        if(!item)return false;
+        const auto p=item->mapToScene({item->width()/2.,item->height()/2.});
+        draw(p,p);return true;
+    };
+    if(!canvas_view(R"({"scale":1,"offset":{"x":0,"y":0}})"))return 8;
+    canvas->extensionViewChanged();
+    if(!check(enter()&&click("addIndexedFrame")&&rows().isEmpty()&&canvas->tool()=="phenix.layers.frame",
+              "Notebook → Frames → Draw arms the ordinary frame gesture"))return 8;
+    draw({465,180},{465,180});
+    if(!check(rows().isEmpty(),"a tap does not create an accidental board"))return 8;
+    draw({465,180},{695,395});
+    if(!check(rows().size()==1,"drag creates the board at the drawn bounds"))return 8;
+    canvas->setTool("phenix.ink.pen");
+    if(!canvas->action(layers,QVariantMap{{"op","page"}}))return 8;
+    draw({465,235},{465,235},Qt::RightButton);
+    if(!check(visible("canvasContextBubble")&&shot("qt-board-context")&&choose("Edit inside")&&
+              canvas->menu(layers).value("rows_panel").toMap().value("title")=="Layers · Frame 1",
+              "right-click board border enters its layers without switching tools"))return 8;
+    draw({465,235},{465,235},Qt::RightButton);
+    if(!check(choose("Back to page")&&canvas->menu(layers).value("rows_panel").toMap().value("title")=="Layers · Page",
+              "the focused board's border offers a direct return to the page"))return 8;
+    draw({465,235},{465,235},Qt::RightButton);
+    if(!choose("Edit inside"))return 8;
+    const auto id=rows().first().toMap().value("id").toString();
+    auto key=[&](const char *prefix){return QByteArray(prefix)+id.toUtf8();};
+    if(!enter()||!check(visible(key("glyph-renameIndexFrame-"))&&visible(key("glyph-duplicateIndexFrame-")),
+        "frame actions render bundled vector glyphs instead of font symbols")||
+       !click(key("renameIndexFrame-")))return 8;
+    auto *name=findUi("indexedFrameRenameField");
+    if(!name||!name->setProperty("text","Rising")||!click("saveIndexedFrameName"))return 8;
+    if(!check(rows().first().toMap().value("name").toString()=="Rising"&&
+              canvas->menu(layers).value("rows_panel").toMap().value("title")=="Layers · Rising",
+              "renaming updates both the index and the layer scope title"))return 8;
+    if(!check(click(key("duplicateIndexFrame-"))&&rows().size()==2&&
+              rows().last().toMap().value("name").toString()=="Rising copy",
+              "Duplicate creates a separately named drawing board"))return 8;
+    if(!canvas->action("phenix.diagram.edit",QVariantMap{{"action","frame_create"},{"screen",QVariantMap{{"x",780},{"y",160}}},
+        {"source","flowchart LR\n    A[Start] --> B[Next]\n"}}))return 8;
+    if(!check(rows().size()==3&&shot("qt-frames-index"),
+              "drawing boards and a plugin diagram share the same index"))return 8;
+    auto *search=findUi("framesIndexSearch");
+    if(!search||!search->setProperty("text","Rising")||!click(key("indexFrame-")))return 8;
+    if(!check(visible("framesIndexPanel")&&canvas->extensionView().value("scale").isDouble(),
+              "a search result reveals its frame without leaving the index"))return 8;
+    if(!click("frameViewsTab"))return 8;
+    auto *view=findUi("newIndexedViewName");
+    if(!view||!view->setProperty("text","Review viewport")||!click("addIndexedView"))return 8;
+    const auto views=canvas->savedDestinations();
+    if(views.size()!=1)return 8;
+    const auto vid=views.first().toMap().value("id").toString().toUtf8();
+    if(!check(click("duplicateIndexFrame-"+vid)&&canvas->savedDestinations().size()==2&&shot("qt-frames-index-views"),
+              "a saved view is created and duplicated as a shortcut, not a placement"))return 8;
+                        // Exercise the common placement lifecycle with several real
+                        // providers mounted on one page. No network media requests.
+                        if(!check(invoke("framesIndexPanel","close")&&
+                           canvas_view(R"({"scale":1,"offset":{"x":0,"y":0}})"),"return from the index to the canvas"))return 8;
+                        canvas->extensionViewChanged();
+                        constexpr auto pdfType="phenix.media.pdf-frame";
+                        constexpr auto mediaType="phenix.media.playback-frame";
+                        constexpr auto wireType="phenix.wireframe.screen";
+                        constexpr auto previewType="phenix.layers.viewport-frame";
+                        const auto page=canvas->notebookPages().value("active").toString();
+                        auto all=[&]{return canvas->indexPlacements({board,diagram,pdfType,mediaType,wireType,previewType});};
+                        const auto pdfPath=dir.filePath("Two pages.pdf");
+                        {
+                            QPdfWriter pdf(pdfPath);
+                            pdf.setResolution(72);
+                            QPainter paint(&pdf);
+                            if(!paint.isActive())return 8;
+                            paint.drawText(QPoint(90,120),"First page");
+                            if(!pdf.newPage())return 8;
+                            paint.drawText(QPoint(90,120),"Second page");
+                        }
+                        if(!canvas->action(layers,QVariantMap{{"op","page"}}))return 8;
+                        // Seed real persisted resources without opening native
+                        // file dialogs; the interactive viewers below are genuine.
+                        const auto pdf=canvas_detail::object(canvas_pdf_frame_create(pdfPath.toUtf8().constData(),
+                            R"({"rect":[155,485,210,231],"page_count":2,"page":0})"));
+                        if(!check(pdf.value("ok").toBool(),"seed a two-page PDF frame")){qWarning()<<pdf;return 8;}
+                        const auto web=canvas_detail::object(canvas_media_frame_create("",
+                            R"({"kind":"web_image","url":"https://example.invalid/review.gif","rect":[625,485,235,185]})"));
+                        if(!check(web.value("ok").toBool(),"seed an unloaded web-image frame")){qWarning()<<web;return 8;}
+                        const auto youtube=canvas_detail::object(canvas_media_frame_create("",
+                            R"({"kind":"youtube","video_id":"dQw4w9WgXcQ","rect":[895,465,300,230]})"));
+                        if(!check(youtube.value("ok").toBool(),"add an unloaded YouTube frame")){qWarning()<<youtube;return 8;}
+                        canvas->extensionDocumentChanged();
+                        if(!check(canvas->action("phenix.wireframe.edit",QVariantMap{{"action","demo"},{"at",QVariantList{95.,115.}}}),
+                                  "add a wireframe to the same notebook")){qWarning()<<canvas->error();return 8;}
+                        if(!check(canvas->action(layers,QVariantMap{{"op","add_viewport"},{"name","Board view"},
+                            {"screen",QVariantMap{{"x",690.},{"y",718.}}},{"width",220},
+                            {"target",QVariantMap{{"page_id",page},{"center",QVariantList{560.,240.}},
+                                {"size",QVariantList{245.,180.}},{"rotation",0.}}}}),
+                            "add a live viewport to the mixed page")){qWarning()<<canvas->error();return 8;}
+                        settle();
+                        if(!check(all().size()==8&&visible("mermaidFrameDiagramTab")&&visible("pdf-frame-next"),
+                            "eight mixed placements coexist with active native PDF and Mermaid controls"))return 8;
+                        if(!click("pdf-frame-next"))return 8;
+                        const auto currentPdf=[&]{return canvas->frameRows(pdfType).first().toMap().value("payload").toMap().value("page").toInt();};
+                        if(!check(currentPdf()==1,"PDF page turn changes only its own placement"))return 8;
+                        const auto pdfRow=canvas->frameRows(pdfType).first().toMap();
+                        auto renamed=canvas->managePlacement(pdfRow.value("context").toString(),
+                            pdfRow.value("id").toString(),"rename","Mixed PDF");
+                        if(!check(renamed.value("ok").toBool()&&all().size()==8&&currentPdf()==1,
+                            "shared management preserves the PDF page and neighbouring placements"))return 8;
+                        canvas->undo();settle();
+                        if(!check(all().size()==8&&currentPdf()==1&&shot("qt-mixed-frames"),
+                            "undo of rename leaves neighbouring providers intact"))return 8;
+                        if(!canvas->save()||!canvas->open(fixture))return 8;
+                        settle();
+                        if(!check(all().size()==8&&currentPdf()==1,
+                            "all eight mixed placements and the PDF page survive notebook reopen"))return 8;
+    return canvas->save()?0:8;
+}
+
+// Layers inside a drawing board.
+int ShellTest::frameLayers() {
+    constexpr auto layers="phenix.layers.manage";
+    constexpr auto frameTool="phenix.layers.frame";
+    constexpr auto frameObject="phenix.layers.canvas-frame";
+    constexpr auto pen="phenix.ink.pen";
+    constexpr auto select="phenix.selection.select";
+    const auto fixture=QUrl::fromLocalFile(dir.filePath("Phoenix frames.canvas"));
+    if(!canvas->open(fixture)||!canvas_view(R"({"scale":1,"offset":{"x":0,"y":0}})"))return 8;
+    canvas->extensionViewChanged();
+    auto check=[](bool pass,const char *label){
+        std::fprintf(stderr,"Frame layers: %s: %s\n",label,pass?"PASS":"FAIL");return pass;
+    };
+    auto mouse=[&](QEvent::Type phase,QPointF p,Qt::MouseButton trigger,Qt::MouseButtons held){
+        static ulong t=48000;
+        QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+            window,t+=30,p,QPointF(window->mapToGlobal(p.toPoint())),held,trigger,phase,Qt::NoModifier);
+    };
+    auto drag=[&](QPointF a,QPointF b){
+        mouse(QEvent::MouseMove,a,Qt::NoButton,Qt::NoButton);
+        mouse(QEvent::MouseButtonPress,a,Qt::LeftButton,Qt::LeftButton);
+        if(a!=b)for(int i=1;i<=8;++i)mouse(QEvent::MouseMove,a+(b-a)*i/8.,Qt::NoButton,Qt::LeftButton);
+        mouse(QEvent::MouseButtonRelease,b,Qt::LeftButton,Qt::NoButton);
+        settle();
+    };
+    auto click=[&](const char *name){
+        auto *item=qobject_cast<QQuickItem *>(findUi(name));
+        if(!item||!item->isVisible())return false;
+        drag(item->mapToScene({item->width()/2.,item->height()/2.}),
+             item->mapToScene({item->width()/2.,item->height()/2.}));
+        return true;
+    };
+    auto menu=[&]{return canvas->menu(layers).value("rows_panel").toMap();};
+    auto title=[&]{return menu().value("title").toString();};
+    auto shot=[&](const char *name){return artifacts.isEmpty()||capture(name);};
+    auto tag=[&](const char *name){
+        const auto rows=canvas->frameRows(frameObject);
+        if(rows.isEmpty())return false;
+        bool ok=false;
+        const auto id=rows.last().toMap().value("id").toString().toLongLong(&ok);
+        return ok&&canvas->action(layers,QVariantMap{{"op","rename_frame"},{"id",id},{"name",name}});
+    };
+    auto layer=[](const QString &name){return QVariantMap{{"op","add"},{"name",name}};};
+    auto count=[&]{return canvas->frameRows("phenix.ink.stroke").size();};
+    settle();
+    canvas->setTool(frameTool);drag({470,180},{760,455});
+    if(!check(title()=="Layers · Frame 1"&&tag("Rising")&&canvas->action(layers,layer("Feathers")),
+              "dragging a freeform frame creates and focuses its layer stack"))return 8;
+    canvas->setTool(pen);drag({510,305},{715,250});
+    if(!check(count()==1,"drawing uses the focused frame's layer"))return 8;
+    canvas->setTool(select);drag({800,510},{800,510});
+    if(!check(title()=="Layers · Page","Select tap outside returns to the page stack"))return 8;
+    canvas->setTool(frameTool);drag({840,180},{1130,455});
+    if(!check(tag("Turning")&&canvas->action(layers,layer("Feathers")),
+              "a second frame can reuse the same layer name"))return 8;
+    canvas->setTool(pen);drag({880,310},{1080,252});
+    if(!check(count()==2,"both frame strokes render together"))return 8;
+    canvas->setTool(select);drag({800,510},{800,510});
+    if(!click("dockTool-phenix.layers.manage")||!visible("sidebarToolSettingsHost"))return 8;
+    drag({575,180},{575,180});
+    const auto *panel=findUi("toolSettingsPanel");
+    if(!check(title()=="Layers · Rising"&&panel&&panel->property("title").toString()==title()&&
+              visible("sidebarToolSettingsHost")&&shot("qt-frame-layer-both"),
+              "border tap updates the open Layers sidebar from Page to Rising"))return 8;
+    const auto beforeImage=window->grabWindow();
+    const QRect risingInk(500,237,226,86),turningInk(870,237,230,92);
+    const auto rows=menu().value("rows").toList();
+    if(rows.size()!=2||rows.first().toMap().value("label")!="Feathers")return 8;
+    const auto key=rows.first().toMap().value("key").toString();
+    auto command=QString("rowAction-%1-visible").arg(key).toUtf8();
+    if(!click(command.constData())||count()!=1)return 8;
+    const auto afterImage=window->grabWindow();
+    if(!check(afterImage.copy(risingInk)!=beforeImage.copy(risingInk)&&
+              afterImage.copy(turningInk)==beforeImage.copy(turningInk)&&shot("qt-frame-layer-rising-hidden"),
+              "the eye button hides Rising's Feathers and leaves Turning pixel-identical"))return 8;
+    if(!check(click("toolRowAction-Page")&&title()=="Layers · Page"&&shot("qt-frame-layer-page"),
+              "the sidebar's Page action returns to root layers"))return 8;
+    if(!canvas->save())return 8;
+    return 0;
+}
+
+// Frames that show another part of the page, live.
+int ShellTest::liveViewports() {
     constexpr auto type="phenix.layers.viewport-frame";
     constexpr auto layers="phenix.layers.manage";
     constexpr auto pen="phenix.ink.pen";

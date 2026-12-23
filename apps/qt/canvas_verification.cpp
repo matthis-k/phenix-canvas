@@ -1,6 +1,35 @@
 #include "canvas_item.h"
 #include <QSemaphore>
 
+namespace {
+// A readable scene in the form that Rust sends: numbers in one buffer, and
+// in the text only where they are.
+PreparedGroup wireGroup(QJsonObject wire,const PreparedGroup *prior=nullptr,bool live=false){
+    std::vector<double> data;
+    const auto span=[&](const QString &field,const QJsonArray &values){
+        const auto offset=data.size();
+        for(const auto &v:values){
+            if(field=="commands")appendCommand(data,v.toArray());
+            else data.push_back(v.toDouble());
+        }
+        return QJsonObject{{"offset",qint64(offset)},{"count",qint64(data.size()-offset)}};
+    };
+    auto paths=wire.value("paths").toArray();
+    for(qsizetype i=0;i<paths.size();++i){
+        auto path=paths.at(i).toObject();
+        for(const auto *field:{"commands","points","ribbon"})if(path.contains(field))path[field]=span(field,path.value(field).toArray());
+        if(auto patch=path.value("sequence_patch").toObject();!patch.isEmpty()){
+            patch["tail"]=span(patch.value("field").toString(),patch.value("tail").toArray());
+            path["sequence_patch"]=patch;
+        }
+        paths[i]=path;
+    }
+    wire["paths"]=paths;
+    PreparedGroup group;
+    if(!prepareTypedGroup(wire,prior,data.data(),data.size(),group,live))qFatal("invalid test scene");
+    return group;
+}
+}
 // Native replay, renderer parity, and benchmark entry points.
 bool CanvasItem::smoke(const QString &path) {
     if (!open(QUrl::fromLocalFile(path))) return smokeFailure("open", error());
@@ -423,13 +452,8 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
             QCoreApplication::sendEvent(m_window.data(),&event);
         };
         auto center=[&](){
-            const auto groups=m_hover.value("groups").toArray();
-            if(groups.isEmpty())return QPointF(qQNaN(),qQNaN());
-            const auto bounds=groups.first().toObject().value("bounds").toArray();
-            if(bounds.size()!=4)return QPointF(qQNaN(),qQNaN());
-            const auto at=QPointF((bounds[0].toDouble()+bounds[2].toDouble())/2.,
-                                  (bounds[1].toDouble()+bounds[3].toDouble())/2.);
-            return viewTransform(m_view).map(at);
+            if(m_hover.empty()||!m_hover.front().hasBounds)return QPointF(qQNaN(),qQNaN());
+            return viewTransform(m_view).map(m_hover.front().bounds.center());
         };
         auto tracks=[&](QPointF pos,const char *label){
             tabletMove(pos);
@@ -489,7 +513,7 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         ok &= tracks({width()-3.,210.},"viewport edge does not clamp ring center");
         ok &= tracks({width()-1.,210.},"last inside viewport pixel remains centered");
         tabletMove({width()+1.,210.});
-        ok &= check(m_hover.isEmpty()&&!m_penHoverValid,"outside viewport clears previous native ring and pen anchor");
+        ok &= check(m_hover.empty()&&!m_penHoverValid,"outside viewport clears previous native ring and pen anchor");
         ok &= tracks({width()-1.,210.},"returning from outside correctly restores the ring");
 
         QQuickItem chrome(this);
@@ -498,10 +522,10 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         ok &= tracks({397,200},"sidebar proximity does not clamp ring center");
         ok &= tracks({399,200},"last inside sidebar boundary remains centered");
         tabletMove({401,200});
-        ok &= check(m_hover.isEmpty()&&!m_penHoverValid,"sidebar clears previous native ring and pen anchor");
+        ok &= check(m_hover.empty()&&!m_penHoverValid,"sidebar clears previous native ring and pen anchor");
         ok &= tracks({399,200},"leaving sidebar restores the ring immediately");
         observeNativeBarrel({},false,false,true);
-        ok &= check(m_hover.isEmpty()&&!m_penHoverValid,"native Android hover-exit reset clears the visible ring and anchor");
+        ok &= check(m_hover.empty()&&!m_penHoverValid,"native Android hover-exit reset clears the visible ring and anchor");
         setInputExclusion(nullptr);
 
         ok &= check(addNotebookPage({{"size","iso"},{"number",4}})&&!m_sheet.isEmpty(),
@@ -705,7 +729,7 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         const auto one=m_order;
         ok &= check(one.size()==3&&adjusting(),"normal pen placement leaves one guide and its endpoints pending");
         tablet(QEvent::TabletMove,b,0.,Qt::NoButton,Qt::NoButton);
-        ok &= check(canvas_control_hit(guide,b.x(),b.y())&&!m_hover.value("groups").toArray().isEmpty(),
+        ok &= check(canvas_control_hit(guide,b.x(),b.y())&&!m_hover.empty(),
                     "pending endpoint is hittable by the host and responds to pen hover");
         penDrag(b,moved);
         ok &= check(m_order==one&&adjusting()&&!canvas_control_hit(guide,b.x(),b.y())&&canvas_control_hit(guide,moved.x(),moved.y()),
@@ -868,26 +892,23 @@ bool CanvasItem::inputScenario(const QString &name,const QString &path,const QSt
         for(int i=0;i<5;++i){
             const auto at=origin+QPointF(i*.75,i*.25);
             feedHover(at);
-            const auto groups=m_hover.value("groups").toArray();
-            if(groups.isEmpty()){follows=false;break;}
-            const auto bounds=groups.first().toObject().value("bounds").toArray();
-            if(bounds.size()!=4){follows=false;break;}
-            const auto center=viewTransform(m_view).map(QPointF((bounds[0].toDouble()+bounds[2].toDouble())*.5,
-                                                                (bounds[1].toDouble()+bounds[3].toDouble())*.5));
+            if(m_hover.empty()||!m_hover.front().hasBounds){follows=false;break;}
+            const auto center=viewTransform(m_view).map(m_hover.front().bounds.center());
             follows&=m_penHoverValid&&QLineF(center,at).length()<.02;
         }
         ok &= check(follows&&!m_drawing,"Android bridge tracks every subpixel move below Qt's mouse threshold");
-        const auto rawOverlay=m_hover;
+        const auto ring=[&]{return m_hover.empty()?QRectF():m_hover.front().bounds;};
+        const auto rawRing=ring();
         const auto rawPosition=m_penHoverPosition;
         QHoverEvent fallback(QEvent::HoverMove,origin,origin,origin);
         hoverMoveEvent(&fallback);
         QHoverEvent fallbackLeave(QEvent::HoverLeave,origin,origin,origin);
         hoverLeaveEvent(&fallbackLeave);
-        ok &= check(m_hover==rawOverlay&&m_penHoverPosition==rawPosition&&m_penHoverValid,
+        ok &= check(ring()==rawRing&&m_penHoverPosition==rawPosition&&m_penHoverValid,
                     "Qt synthetic mouse hover cannot move or clear the in-range native tip");
         observeNativeBarrel({},false,false,true);
         hoverMoveEvent(&fallback);
-        ok &= check(!m_nativePenHoverActive&&m_hover!=rawOverlay,
+        ok &= check(!m_nativePenHoverActive&&ring()!=rawRing,
                     "native proximity exit returns hover authority to Qt");
         setNativeBarrelBridge(false);
         // Exercise the real append path without timing a 20k-event
@@ -2438,7 +2459,7 @@ bool CanvasItem::benchmark(const QString &path,const QString &artifactDir) {
     const auto oldValues=liveRibbon(1008,1008);
     const auto nextValues=liveRibbon(1024,1008);
     auto prepareLive=[](const std::vector<double> &values,const canvas_ribbon::Geometry *prior,size_t keep,bool retain){
-        return canvas_ribbon::prepareSequence(values.size(),[&](size_t i){return values[i];},prior,keep,retain);
+        return canvas_ribbon::prepareTail(values.data()+keep*5,values.size()-keep*5,prior,keep,retain);
     };
     auto drawLive=[](QImage &image,const canvas_ribbon::Geometry &g,const QColor &color=Qt::black){
         image.fill(Qt::white);QPainter p(&image);canvas_ribbon::paint(p,g,color);
@@ -2824,7 +2845,7 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
     {
         QPainter p(&image);
         p.setRenderHint(QPainter::Antialiasing);
-        drawPreparedGroup(&p,prepareGroup(fixture));
+        drawPreparedGroup(&p,wireGroup(fixture));
     }
     auto check = [&](bool ok, const char *reason) {
         if (!ok) qWarning("Render contract: %s", reason);
@@ -2907,7 +2928,7 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
         }}};
     };
     auto previous=sequences(128,false);
-    auto prepared=prepareGroup(previous,nullptr,{},true);
+    auto prepared=wireGroup(previous,nullptr,true);
     for(const int count:{160,96,192,192}){
         auto next=sequences(count,true);
         auto wire=next;
@@ -2929,7 +2950,7 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
             paths.replace(i,path);
         }
         wire.insert("paths",paths);
-        auto retained=prepareGroup(next,&prepared,wire,true);
+        auto retained=wireGroup(wire,&prepared,true);
         if(next==previous){
             const auto oldView=canvas_render_geometry_view(prepared.primitives[0].geometry.get());
             const auto newView=canvas_render_geometry_view(retained.primitives[0].geometry.get());
@@ -2940,12 +2961,12 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
             const auto *newSections=retained.primitives[2].ribbon.sections(newCount);
             ok &= check(oldCount==newCount&&oldSections==newSections,"unchanged ribbon shares Rust sections");
         }
-        ok &= check(preparedImage(retained)==preparedImage(prepareGroup(next)),"incremental prepared geometry pixel equivalence");
+        ok &= check(preparedImage(retained)==preparedImage(wireGroup(next)),"incremental prepared geometry pixel equivalence");
         prepared=std::move(retained);previous=next;
     }
     // Recolor an unchanged uniform ribbon without rebuilding its
     // contour or changing its winding/overlap semantics.
-    auto uniformGroup=prepareGroup(sequences(128,false),nullptr,{},true);
+    auto uniformGroup=wireGroup(sequences(128,false),nullptr,true);
     preparedImage(uniformGroup);
     const auto &uniformGeometry=uniformGroup.primitives[2].ribbon;
     auto uniformReuse=canvas_ribbon::prepareTail(nullptr,0,&uniformGeometry,uniformGeometry.count(),true);
@@ -2953,7 +2974,7 @@ bool CanvasItem::renderChecks(const QString &artifactDir) {
         "unchanged uniform ribbon retains native contour");
     uniformGroup.primitives[2].ribbon=std::move(uniformReuse);
     uniformGroup.primitives[2].ribbonColor=Qt::red;
-    auto uniformReference=prepareGroup(sequences(128,false));
+    auto uniformReference=wireGroup(sequences(128,false));
     uniformReference.primitives[2].ribbonColor=Qt::red;
     ok &= check(preparedImage(uniformGroup)==preparedImage(uniformReference),"recolored retained contour pixel equivalence");
     // Append, undo, pan and zoom using

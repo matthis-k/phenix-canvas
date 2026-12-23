@@ -88,7 +88,10 @@ else()
 endif()
 option(CANVAS_BUILD_VERIFICATION "Include developer/CI verification commands" ${_verification_default})
 if(CANVAS_BUILD_VERIFICATION)
-    target_sources(phenix-canvas PRIVATE qt_verification_runner.cpp canvas_verification.cpp)
+    target_sources(phenix-canvas PRIVATE canvas_verification.cpp
+        verification/verification.cpp verification/verify_rendering.cpp verification/verify_clipboard.cpp verification/verify_tools.cpp
+        verification/verify_geometry.cpp verification/verify_pages.cpp verification/verify_panels.cpp
+        verification/verify_frames.cpp verification/verify_tablet.cpp verification/verify_states.cpp)
     target_compile_definitions(phenix-canvas PRIVATE CANVAS_BUILD_VERIFICATION)
 endif()
 # Flat contact attributes need modern GLSL, and the Qt Quick renderer
@@ -214,6 +217,11 @@ qt_add_qml_module(phenix-canvas
         SidebarNavigation.qml CanvasSidebarGrip.qml SidebarPresenter.qml SidebarPresenterHost.qml CanvasRailButton.qml CanvasDrawingTips.qml CanvasSemanticTrack.qml
         CanvasPenScroll.qml CanvasScrollView.qml CanvasListView.qml CanvasFlickable.qml CanvasStylusSlider.qml GuideAngleDial.qml
         CanvasSettingRow.qml CanvasRange.qml CanvasOptionCard.qml CanvasParameterHelp.qml CanvasPaletteSelector.qml
+        CanvasDockPanel.qml CanvasUtilityRow.qml CanvasUtilitySection.qml CanvasViewStat.qml CanvasDialRing.qml
+        ToolSettingsPanel.qml ToolLibraryPanel.qml QuickSettingPanel.qml ContextBubble.qml ObjectInspectorPanel.qml
+        ColorsPanel.qml PaletteManagerPanel.qml DocumentPalettePanel.qml PaperPanel.qml PageSizePanel.qml
+        PagePicker.qml NotebookPageList.qml NotebookExplorerPanel.qml PdfImportPanel.qml SharePanel.qml
+        SavedViewsPanel.qml FramesIndexPanel.qml InputSettingsPanel.qml
     RESOURCES presenters.json examples/ToolPopup.qml examples/Sidebar.qml
     RESOURCE_PREFIX /qt/qml
 )
