@@ -11,8 +11,9 @@ use tokio::time::timeout;
 
 pub type Step = Map<String, Value>;
 
-/// A gesture may last 30 seconds; anything beyond this is a hang.
-const ANSWER: Duration = Duration::from_secs(60);
+/// A gesture may move for 30 seconds and hold for another 30 before the
+/// application settles and takes pictures; anything beyond this is a hang.
+const ANSWER: Duration = Duration::from_secs(120);
 
 /// Where the application is and how it runs.
 #[derive(Clone, Debug)]

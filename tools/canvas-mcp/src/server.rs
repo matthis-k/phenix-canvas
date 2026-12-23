@@ -281,7 +281,11 @@ Gestures also take duration_ms, hold_ms, samples and frames: N, which returns N 
         let state = session.app.run(&command("state")).await;
         let state = match state {
             Ok(Ok(mut answer)) => answer.remove("state").unwrap_or_default(),
-            Ok(Err(e)) | Err(e) => return failed(e),
+            Ok(Err(e)) => return failed(e),
+            Err(e) => {
+                *slot = None;
+                return failed(format!("{e}. The session is over."));
+            }
         };
         content.insert(0, text(&json!({"problem": problem, "state": state})));
         if problem.is_some() {
@@ -412,6 +416,32 @@ mod tests {
 
     fn steps(value: Value) -> Vec<Step> {
         serde_json::from_value(value).unwrap()
+    }
+
+    /// A late answer must never be taken for the answer to the next command.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_application_lost_after_the_last_step_ends_the_session() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let app = directory.path().join("app");
+        let script = r#"#!/bin/sh
+echo '{"ready":true,"protocol":1}'
+read -r step && echo '{"ok":true}'
+read -r state
+"#;
+        std::fs::write(&app, script).unwrap();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let launch = Launch {
+            app,
+            visible: false,
+            window: None,
+        };
+        let canvas = Canvas::new(launch, directory.path().into());
+        let steps = steps(json!([{"do": "wait"}]));
+        let result = canvas.act(Parameters(Act { steps })).await;
+        assert_eq!(result.is_error, Some(true));
+        assert!(canvas.session.lock().await.is_none());
     }
 
     #[test]
