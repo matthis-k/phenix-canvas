@@ -142,7 +142,7 @@ fn cubic(a:Point,b:Point,c:Point,d:Point,t:f64)->Point{
 /// Arc-length sampling of the same centerline used by the underlying ink.
 /// Grain density is independent of collinear input event count. Batches of
 /// equal-alpha dabs avoid a separate render primitive for every grain.
-pub fn render(
+pub(crate) fn render(
     texture:Texture,samples:&[Sample],segments:impl Iterator<Item=PathCommand>,
     color:Color,width:f64,style_at:impl Fn(Sample)->DepositStyle+Sync,varying:bool,
     previous:Option<&TextureHistory>,retain:bool,out:&mut Vec<Primitive>

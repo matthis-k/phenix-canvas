@@ -193,7 +193,8 @@ bool CanvasItem::turnNotebookPage(int delta,bool offerNewPage) {
     const auto pages=m_pages.value("pages").toList();
     for(qsizetype i=0;i<pages.size();++i){
         if(pages[i].toMap().value("id")!=active)continue;
-        const auto next=i+delta;
+        auto next=i+delta;
+        while(next>=0&&next<pages.size()&&pages[next].toMap().value("hidden").toBool())next+=delta;
         if(next<0)return false;
         if(next>=pages.size()){
             if(offerNewPage)emit notebookAddPageRequested();
@@ -227,10 +228,106 @@ bool CanvasItem::duplicateNotebookPage(const QString &source) {
     return true;
 }
 
-bool CanvasItem::moveNotebookPage(const QString &source,const QString &target) {
-    if(!m_open||m_drawing||m_navigating||m_diagnosticRecording||source==target)return false;
-    if(!applyPageAction({{"action","move"},{"id",source},{"target",target}}))return false;
+QStringList CanvasItem::pageIds()const {
+    QStringList ids;
+    for(const auto &page:m_pages.value("pages").toList())ids.push_back(page.toMap().value("id").toString());
+    return ids;
+}
+
+bool CanvasItem::moveNotebookPages(const QStringList &ids,const QString &before) {
+    if(!m_open||m_drawing||m_navigating||m_diagnosticRecording)return false;
+    if(!applyPageAction({{"action","move"},{"ids",ids},{"before",before.isEmpty()?QVariant():QVariant(before)}}))return false;
     refreshPages();
+    return true;
+}
+
+bool CanvasItem::setNotebookPagesHidden(const QStringList &ids,bool hidden) {
+    if(!m_open||m_drawing||m_navigating||m_diagnosticRecording)return false;
+    bool ok=true;
+    for(const auto &id:ids)ok&=applyPageAction({{"action","layout"},{"id",id},{"hidden",hidden}});
+    refreshPages();
+    return ok;
+}
+
+QString CanvasItem::pageStore(const QString &name) {
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/pages-"+name+".canvas";
+}
+
+// Titles and bookmarks belong to this device, not to the file.
+bool CanvasItem::storePages(const QStringList &ids,const QString &name) {
+    emit inlineEditCommitRequested();
+    if(!m_open||m_drawing||m_navigating||m_diagnosticRecording||ids.isEmpty())return false;
+    const auto path=pageStore(name);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    for(const char *suffix:{"","-wal","-shm"})QFile::remove(path+QLatin1String(suffix));
+    drainAutosave();
+    QStringList ordered,titles;
+    for(const auto &id:pageIds())if(ids.contains(id)){ordered.push_back(id);titles.push_back(pageTitle(id));}
+    if(!applyPageAction({{"action","copy"},{"ids",ordered},{"path",path}}))return false;
+    QSettings().setValue("pages/"+name,titles);
+    return true;
+}
+
+bool CanvasItem::insertStoredPages(const QString &name,const QString &before) {
+    const auto path=pageStore(name);
+    if(!QFileInfo::exists(path))return false;
+    if(!changeNotebookPage({{"action","import_staged"},{"staged",path},{"notebook",m_notebookPath},
+        {"id",m_pages.value("active")},{"before",before.isEmpty()?QVariant():QVariant(before)}}))return false;
+    // The first new page is open now; the others follow it.
+    const auto ids=pageIds();
+    auto at=ids.indexOf(m_pages.value("active").toString());
+    QSettings preferences;
+    for(const auto &title:preferences.value("pages/"+name).toStringList()){
+        if(at>=ids.size())break;
+        if(!title.isEmpty())preferences.setValue(m_notebookViewKey+"/title/"+ids[at],title);
+        ++at;
+    }
+    refreshPages();
+    return true;
+}
+
+bool CanvasItem::copyNotebookPages(const QStringList &ids) {
+    if(!storePages(ids,"copied"))return false;
+    emit notebookPagesChanged();
+    return true;
+}
+
+bool CanvasItem::pasteNotebookPages(const QString &after) {
+    return insertStoredPages("copied",pageIds().value(pageIds().indexOf(after)+1));
+}
+
+bool CanvasItem::removeNotebookPages(const QStringList &ids) {
+    const auto order=pageIds();
+    if(ids.isEmpty()||std::all_of(order.begin(),order.end(),[&](const auto &id){return ids.contains(id);}))
+        return fail(tr("A notebook needs at least one page."));
+    if(!storePages(ids,"removed"))return false;
+    RemovedPages removed{m_notebookGeneration};
+    const auto first=std::find_if(order.begin(),order.end(),[&](const auto &id){return ids.contains(id);});
+    const auto next=std::find_if(first,order.end(),[&](const auto &id){return !ids.contains(id);});
+    if(next!=order.end())removed.before=*next;
+    const QVariantMap action{{"action","remove"},{"ids",ids}};
+    if(ids.contains(m_pages.value("active").toString())){
+        if(!changeNotebookPage(action))return false;
+    }else{
+        if(!applyPageAction(action))return false;
+        refreshPages();
+    }
+    QSettings preferences;
+    for(const auto &id:ids){
+        setNotebookPageBookmarked(id,false);
+        preferences.remove(m_notebookViewKey+"/title/"+id);
+        preferences.remove(m_notebookViewKey+"/page-"+id);
+    }
+    m_removedPages=removed;
+    emit notebookPagesRemoved(int(ids.size()));
+    return true;
+}
+
+bool CanvasItem::restoreNotebookPages() {
+    if(m_removedPages.notebook!=m_notebookGeneration)return false;
+    const auto before=pageIds().contains(m_removedPages.before)?m_removedPages.before:QString();
+    if(!insertStoredPages("removed",before))return false;
+    m_removedPages={};
     return true;
 }
 
@@ -245,13 +342,15 @@ bool CanvasItem::setNotebookPageSize(QVariantMap options) {
 }
 
 bool CanvasItem::setPaperStyle(const QVariantMap &values) {
-    const auto next=canvas_paper::Style::fromPreferences(values);
+    auto next=canvas_paper::Style::fromPreferences(values);
+    if(!values.contains("ink"))next.ink=m_paper.ink;
     const QColor requested(values.value("color").toString());
     const bool custom=values.value("customColor").toBool()&&requested.isValid()&&requested.alpha()==255;
     if(next==m_paper&&custom==m_customDevicePaper)return true;
     const auto oldDevice=devicePaperColor();
-    const bool changedGrid=next.pattern!=m_paper.pattern||next.x!=m_paper.x||next.y!=m_paper.y;
-    if(m_open&&changedGrid&&!applyPageAction({{"action","layout"},{"pattern",int(next.pattern)},{"x",next.x},{"y",next.y}}))return false;
+    const bool changedGrid=next.pattern!=m_paper.pattern||next.x!=m_paper.x||next.y!=m_paper.y||next.ink!=m_paper.ink;
+    if(m_open&&changedGrid&&!applyPageAction({{"action","layout"},{"pattern",int(next.pattern)},{"x",next.x},{"y",next.y},
+        {"ink",next.ink.isValid()?QVariant(rgbList(next.ink)):QVariant()}}))return false;
     m_paper=next;m_customDevicePaper=custom;
     invalidatePagePreview();
     refreshDevicePaper(oldDevice);
@@ -286,6 +385,7 @@ void CanvasItem::refreshPages() {
         m_paper.pattern=canvas_paper::Pattern(page.value("pattern").toInt());
         m_paper.x=page.value("x").toDouble();
         m_paper.y=page.value("y").toDouble();
+        m_paper.ink=canvas_paper::Style::rgb(page.value("ink"));
         break;
     }
     syncPaperFill();

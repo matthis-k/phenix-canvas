@@ -12,7 +12,9 @@ fixed physical width and height in millimetres. Choose dimensions from the
 ISO A presets or supply custom dimensions. Layout does not change document
 measurement calibration, object coordinates, or paint order. Paper pattern,
 spacing in Canvas units and snap preference use the shared paper lattice
-and are not objects. Rendering page edges and clipping are separate work.
+and are not objects. A pattern can have a color of its own; without one it
+follows the paper. A page can be hidden, which leaves it out when turning pages
+and when exporting the notebook. Rendering page edges and clipping are separate work.
 
 ## Editor integration
 
@@ -24,6 +26,10 @@ returns the new page only after storing the outgoing page, validating the
 incoming page and committing the active ID. The same transaction protects
 insertion and duplication, including page-scoped assets. Reorder edits only
 the catalog; they do not replace the live editor or clear its undo history.
+Removing a page deletes its artwork and assets; the ID is recorded and never
+given out again, because titles, views and links on a device still know it.
+Copied and removed pages are small notebooks of their own, so pasting and
+undoing a removal are the same operation as an import.
 Replace editor state, cancel
 page-scoped selections/previews, and mark the saved snapshot clean only after
 success. A failed operation does not move the persisted active page. Run
@@ -57,32 +63,44 @@ another notebook takes its place at the same path.
 
 ## Qt page workflow
 
-Open **Notebook** to see a single page list with rendered thumbnails and the
-active page highlighted. Tap a thumbnail to open it. Use the drag grips (or
-Up/Down on a focused grip) to reorder pages, and **Bookmarks** to filter them.
-On a wide display, **Keep open** leaves the list visible while you switch
-pages. **Add matching** inserts a blank page after the current one with the same
-size, pattern and authored paper palette. **Add page** opens the size chooser.
-**Rename**, **Size**, and **Duplicate** act on the active page in the same list.
+**Notebook** has two forms, and the grip at its edge moves between them.
+
+Wide, it lists the pages with a preview, their size and pattern. Tap a page to
+open it. The dots at its left are the handle: drag them to move the page, tap
+them to select it. With several pages selected, dragging one moves them all, and
+the bar above the list copies, cuts, hides or deletes them. **…** on a page holds
+its color, pattern, size, visibility, bookmark and name, and copies, cuts,
+duplicates or deletes it. Color, pattern and size open the page first, so every
+change is seen on the page. The round **+** adds a page like the open one after
+it; press and hold it for another size or to paste. A removed page can be
+brought back for as long as the notice is shown.
+
+Search finds a page by its name or number and Enter opens it. The filter shows
+only bookmarks, or hidden pages as well.
+
+Narrow, it holds the settings of the open page: paper color, pattern color,
+pattern, the distance of its lines, and size.
+
+Views, frames, imports, resources and palettes are under **…** at the top.
 Swipe left with three fingers on the canvas for the next page, or right
 for the previous page. The page changes once on release and never wraps.
 Swiping left from the last page opens the size chooser; it does not add
 a page unless you confirm. Page swipes are inactive during diagnostics.
 Two-finger pinch and stationary tap shortcuts are unchanged. If your
-operating system or accessibility service intercepts this gesture, use
-the previous/next buttons; you can also turn off three-finger page swipes
+operating system or accessibility service intercepts this gesture, open the page
+from the list; you can also turn off three-finger page swipes
 in App settings → Interaction.
 On a keyboard, Page Up and Page Down turn one page when the drawing
-surface has focus. Tap the page count to jump directly to a page number;
-the return button takes you back to the original page even after reordering.
+surface has focus.
 For fixed-size pages, **Fit page** shows the whole sheet upright; **Fit width**
 fills the available canvas width and starts at the top if the sheet is taller
-than the screen. These only change that page's local view, not its contents.
+than the screen; both are under **…**. They only change that page's local view,
+not its contents.
 Duplication keeps the original content but produces a new page ID and
-independent page data. **Page size** changes the current page; a page is
-either infinite or a sheet with exact physical dimensions. Choose DIN A0–A10 and its orientation
-or give custom width and height in millimetres. Set each page’s pattern and
-spacing in **Canvas paper**. The same Document colors editor operates on the
+independent page data. A page is either infinite or a sheet with exact physical
+dimensions: a preset with its orientation, or a width and height in millimetres.
+Separate horizontal and vertical distances of a pattern are under **Pattern →
+Exact spacing…**. The Document colors editor operates on the
 open page’s authored paint data; device color remains a device preference.
 
 The display maps millimetres to canvas units at 96 units per inch, starting at
@@ -106,21 +124,10 @@ and recently opened files. The search stays on this device and does not read
 page contents or scan unrelated folders. Use **Browse files…** for other
 notebooks. Clearing the search restores the list.
 
-### Jumping to a page
-
-The Notebook sidebar shows a scrollable list of page previews. Tap one to
-switch directly. The **Manage notebook pages** icon opens the full page controls.
-
-In **Notebook pages**, tap the page count, type a page number, and choose
-**Go**. **Back to page** returns to the page you jumped from, even after a
-reorder. The jump and return use the full notebook order and leave any
-Bookmarks filter on. The return shortcut resets when you open a notebook.
-
 ### Page bookmarks
 
-In **Notebook pages**, use the bookmark icon to mark or unmark the current
-page. **Bookmarks** filters the page list, where tapping a result jumps to
-that page; previous/next still follows the full notebook. Switch the filter
+**…** on a page marks or unmarks it. The filter next to the search shows only
+bookmarks; turning pages still follows the full notebook. Switch the filter
 off to reorder pages. Bookmarks persist on this device for the notebook path
 and stable page IDs. They follow reorder but are not copied onto duplicate
 pages, stored in the notebook file, or included in exports.

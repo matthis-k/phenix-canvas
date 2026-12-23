@@ -108,7 +108,7 @@ fn rejected_page_transitions_preserve_live_edits_and_backup_copies_every_page() 
     let layout = PageLayout { size: PageSize::iso_a(4, true).unwrap(), ..Default::default() };
     let second = clean.append_page_with_document(first, Some(&saved), layout, second_doc)?.info.id;
     clean.add_saved_destination("Second page", "canvas.page", 1, &json!({"page_id":second.get().to_string()}).to_string())?;
-    clean.move_page(second, second, first)?;
+    clean.move_pages(second, &[second], Some(first))?;
     let source = path_string(&clean_path);
     assert!(unsafe {
         // SAFETY: The local `source` CString holds the path until copied.

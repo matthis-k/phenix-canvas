@@ -579,7 +579,9 @@ public:
                                  const QRectF &region,bool paper);
     QVariantMap pagePaperStyle()const{return {
         {"pattern",int(m_paper.pattern)},{"x",m_paper.x},{"y",m_paper.y},
-        {"customColor",m_customDevicePaper},{"color",devicePaperColor().name()}
+        {"customColor",m_customDevicePaper},{"color",devicePaperColor().name()},
+        {"ink",m_paper.ink.isValid()?QVariant(rgbList(m_paper.ink)):QVariant()},
+        {"mark",effectivePaper().mark().name()}
     };}
     Q_INVOKABLE bool selectNotebookPage(const QString &id){
         if(id==m_pages.value("active").toString())return true;
@@ -591,6 +593,12 @@ public:
     }
 private:
     bool turnNotebookPage(int delta,bool offerNewPage);
+    static QString pageStore(const QString &name);
+    bool storePages(const QStringList &ids,const QString &name);
+    bool insertStoredPages(const QString &name,const QString &before);
+    QStringList pageIds()const;
+    // Where removed pages go when they are restored, and in which notebook.
+    struct RemovedPages{quint64 notebook=0;QString before;} m_removedPages;
 public:
     Q_INVOKABLE bool addNotebookPage(QVariantMap options);
     Q_INVOKABLE bool insertNotebookPage(QVariantMap options);
@@ -598,7 +606,16 @@ public:
         return changeNotebookPage({{"action","continue"}});
     }
     Q_INVOKABLE bool duplicateNotebookPage(const QString &source);
-    Q_INVOKABLE bool moveNotebookPage(const QString &source,const QString &target);
+    // Before a page, or to the end without one.
+    Q_INVOKABLE bool moveNotebookPages(const QStringList &ids,const QString &before);
+    Q_INVOKABLE bool setNotebookPagesHidden(const QStringList &ids,bool hidden);
+    // Copied pages can be pasted into any notebook. Removed ones come back with
+    // restoreNotebookPages until the next removal.
+    Q_INVOKABLE bool copyNotebookPages(const QStringList &ids);
+    Q_INVOKABLE bool canPasteNotebookPages()const{return QFileInfo::exists(pageStore("copied"));}
+    Q_INVOKABLE bool pasteNotebookPages(const QString &after);
+    Q_INVOKABLE bool removeNotebookPages(const QStringList &ids);
+    Q_INVOKABLE bool restoreNotebookPages();
     Q_INVOKABLE bool setNotebookPageSize(QVariantMap options);
     Q_INVOKABLE bool setPaperStyle(const QVariantMap &values);
     QVariantMap documentPaint() const {return m_documentPaint;}
@@ -610,9 +627,7 @@ public:
     Q_INVOKABLE void setUiPreference(const QString &key,const QVariant &value) {
         QSettings().setValue("ui/"+key,value);
     }
-    Q_INVOKABLE void saveSidebarPins(const QVariantList &pins) const {
-        QSettings().setValue("ui/sidebarPins",QJsonDocument(QJsonArray::fromVariantList(pins)).toJson(QJsonDocument::Compact));
-    }
+    // Tool ids to pin before anything was arranged: an older setting or the defaults.
     Q_INVOKABLE QVariantList sidebarPins() const;
     Q_INVOKABLE QVariantMap menu(const QString &id) {
         return object(canvas_menu(id.toUtf8().constData())).toVariantMap();
@@ -725,6 +740,7 @@ signals:
     void paperStyleChanged();
     void devicePaperChanged();
     void notebookPagesChanged();
+    void notebookPagesRemoved(int count);
     void documentToItemChanged();
     void inlineEditCommitRequested();
     void notebookChanged();

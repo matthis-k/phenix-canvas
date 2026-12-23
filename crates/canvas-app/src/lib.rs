@@ -627,7 +627,8 @@ fn page_wire(page:PageInfo)->Value{
     let grid=page.layout.paper.grid();
     let [x,y]=grid.spacing();
     let (width,height)=match page.layout.size{PageSize::Infinite=>(None,None),PageSize::Fixed{width_mm,height_mm}=>(Some(width_mm),Some(height_mm))};
-    json!({"id":page.id.get().to_string(),"width_mm":width,"height_mm":height,"pattern":grid.pattern as u32,"x":x,"y":y})
+    json!({"id":page.id.get().to_string(),"width_mm":width,"height_mm":height,"pattern":grid.pattern as u32,"x":x,"y":y,
+        "ink":page.layout.paper.ink(),"hidden":page.layout.hidden})
 }
 
 fn page_layout(input:&Value,base:PageLayout)->Result<PageLayout>{
@@ -643,9 +644,14 @@ fn page_layout(input:&Value,base:PageLayout)->Result<PageLayout>{
     }
     let paper=if let Some(pattern)=input["pattern"].as_u64(){
         let grid=PaperGrid::new(u32::try_from(pattern)?,input["x"].as_f64().ok_or("invalid paper spacing")?,input["y"].as_f64().ok_or("invalid paper spacing")?).ok_or("invalid grid")?;
-        PagePaper::new(grid,base.paper.snap())
+        PagePaper::new(grid,base.paper.snap()).with_ink(base.paper.ink())
     }else{base.paper};
-    Ok(PageLayout{size,paper})
+    // A present but empty color goes back to following the paper.
+    let paper=match input.get("ink"){
+        Some(ink)=>paper.with_ink(serde_json::from_value(ink.clone())?),
+        None=>paper,
+    };
+    Ok(PageLayout{size,paper,hidden:input["hidden"].as_bool().unwrap_or(base.hidden)})
 }
 
 #[no_mangle]
@@ -677,19 +683,21 @@ pub unsafe extern "C" fn canvas_notebook_page_action(input:*const c_char)->bool{
                 PageId::new(input[field].as_str().ok_or("missing page id")?.parse()?).ok_or_else(||"invalid page id".into())
             };
             let layout=match action {
-                "layout"=>Some(page_layout(&input,s.page.layout)?),
-                "continue"=>Some(s.page.layout),
+                "continue"=>Some(PageLayout{hidden:false,..s.page.layout}),
                 "append"|"insert"=>Some(page_layout(&input,PageLayout::default())?),
-                "switch"|"duplicate"|"move"|"import_staged"=>None,
+                "layout"|"switch"|"duplicate"|"move"|"remove"|"copy"|"import_staged"=>None,
                 _=>return Err("unknown page action".into()),
             };
             let target=match action {
-                "switch"|"duplicate"|"move" => Some(page_id("id")?),
+                "switch"|"duplicate" => Some(page_id("id")?),
                 "insert" => Some(page_id("after")?),
                 "continue" => Some(s.page.id),
                 _ => None,
             };
-            let move_to=if action=="move"{Some(page_id("target")?)}else{None};
+            let optional_page=|field:&str|if input[field].is_null(){Ok(None)}else{page_id(field).map(Some)};
+            let page_ids=||input["ids"].as_array().filter(|ids|!ids.is_empty()).ok_or("missing page ids")?.iter()
+                .map(|id|PageId::new(id.as_str().ok_or("missing page id")?.parse()?).ok_or_else(||"invalid page id".into()))
+                .collect::<Result<Vec<_>>>();
             let initial=if matches!(action,"append"|"insert"){
                 let paper=input.get("default_paper").cloned().map(serde_json::from_value).transpose()?;
                 Some(new_page_document(paper)?)
@@ -714,8 +722,14 @@ pub unsafe extern "C" fn canvas_notebook_page_action(input:*const c_char)->bool{
             if s.awaiting_first_save{s.save()?;}
             let notebook=s.notebook.clone().ok_or("notebook has not been saved")?;
             if action=="layout"{
-                let layout=layout.unwrap();
-                notebook.set_active_layout(s.page.id,layout)?;
+                let id=optional_page("id")?.unwrap_or(s.page.id);
+                if id!=s.page.id{
+                    let page=notebook.catalog()?.pages.into_iter().find(|page|page.id==id).ok_or("page is missing")?;
+                    notebook.set_layout(s.page.id,id,page_layout(&input,page.layout)?)?;
+                    return Ok(true)
+                }
+                let layout=page_layout(&input,s.page.layout)?;
+                notebook.set_layout(id,id,layout)?;
                 if layout!=s.page.layout{s.mark_recording_partial("notebook page layout changed during recording");}
                 s.page.layout=layout;
                 s.live=None;
@@ -723,8 +737,13 @@ pub unsafe extern "C" fn canvas_notebook_page_action(input:*const c_char)->bool{
                 s.editor.set_paper_grid(layout.capture_grid());
                 return Ok(true)
             }
-            if let Some(to)=move_to{
-                notebook.move_page(s.page.id,target.unwrap(),to)?;
+            if action=="copy"{
+                if s.dirty{s.save()?;}
+                notebook.copy_pages_to(&page_ids()?,std::path::Path::new(input["path"].as_str().ok_or("missing copy path")?))?;
+                return Ok(true)
+            }
+            if action=="move"{
+                notebook.move_pages(s.page.id,&page_ids()?,optional_page("before")?)?;
                 // Reordering metadata does not replace the live editor or
                 // discard the active page's unsaved edits and undo history.
                 return Ok(true)
@@ -737,7 +756,20 @@ pub unsafe extern "C" fn canvas_notebook_page_action(input:*const c_char)->bool{
             let (page,editor)=if let Some(document)=initial{
                 notebook.insert_page_after_prepared(s.page.id,outgoing,target,layout.unwrap(),document,prepare)?
             }else if let Some(staged)=staged{
-                notebook.insert_staged_pages_prepared(s.page.id,outgoing,&staged,prepare)?
+                let before=if input.get("before").is_some(){optional_page("before")?}else{
+                    let pages=notebook.catalog()?.pages;
+                    let at=pages.iter().position(|page|page.id==s.page.id).ok_or("page is missing")?;
+                    pages.get(at+1).map(|page|page.id)
+                };
+                notebook.insert_staged_pages_prepared(s.page.id,outgoing,before,&staged,prepare)?
+            }else if action=="remove"{
+                let pages=page_ids()?;
+                if !pages.contains(&s.page.id){
+                    // The open page keeps its editor and its undo history.
+                    notebook.remove_pages(s.page.id,outgoing,&pages)?;
+                    return Ok(true)
+                }
+                notebook.remove_pages_prepared(s.page.id,outgoing,&pages,prepare)?
             }else if action=="duplicate"{
                 notebook.duplicate_page_prepared(s.page.id,outgoing,target.unwrap(),prepare)?
             }else{
@@ -766,13 +798,12 @@ pub extern "C" fn canvas_tools() -> *mut c_char {
                     "choices":axis.options.map(|(label,target,_)|(label,target)),
                     "icons":axis.options.map(|(_,_,icon)|contributions.tools().find(|t|t.id()==icon).and_then(|t|t.icon())),
                 })).collect::<Vec<_>>(),
-                "group_pin":canvas_standard::DEFAULT_SHORTCUTS.contains(&g.id()),
                 "polygon":canvas_standard::polygon_variant(g.id()).map(|p|json!({
                     "sides":p.sides,"limits":canvas_standard::POLYGON_SIDES,"alias_for":p.alias_for,
                     "default_fallback":p.default_fallback,"side_fallbacks":p.side_fallbacks,
                 })),
             }));
-            json!({"id":g.id(),"label":g.label(),"browse_label":canvas_standard::browse_tool_label(g.id()),"variant":variant,"icon":g.icon(),"icon_color_sample":g.icon_color_sample(),"palette_foreground":g.palette_foreground(),"surfaces":g.surfaces(),"group":group,"gesture":g.gesture().is_some(),"requires_finger_ink":g.requires_finger_ink(),"file_input":g.file_input(),"menu":g.has_menu(),"readiness":canvas_standard::tool_readiness(g.id())})
+            json!({"id":g.id(),"label":g.label(),"browse_label":canvas_standard::browse_tool_label(g.id()),"variant":variant,"default_pin":canvas_standard::DEFAULT_SHORTCUTS.contains(&g.id()),"icon":g.icon(),"icon_color_sample":g.icon_color_sample(),"palette_foreground":g.palette_foreground(),"surfaces":g.surfaces(),"group":group,"gesture":g.gesture().is_some(),"requires_finger_ink":g.requires_finger_ink(),"file_input":g.file_input(),"menu":g.has_menu(),"readiness":canvas_standard::tool_readiness(g.id())})
         }).collect();
         let workspaces: Vec<_> = contributions.workspaces().collect();
         let bindings:Vec<_>=canvas_standard::DEFAULT_INPUT_BINDINGS.iter().map(|(source,mode,target)|

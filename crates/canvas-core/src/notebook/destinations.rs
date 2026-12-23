@@ -186,7 +186,7 @@ mod tests {
         // Not interpreted as a known kind, nor rewritten, altered, or skipped.
         let opaque = "something not necessarily JSON";
         let unknown = book.add_saved_destination("Future", "external.widget.v4", 732, opaque)?;
-        book.move_page(second, second, first)?;
+        book.move_pages(second, &[second], Some(first))?;
         book.rename_saved_destination(bookmark, "New title")?;
         book.snapshot_to(&copy.0)?;
         for restored in [Notebook::open(&path.0)?, Notebook::open(&copy.0)?] {

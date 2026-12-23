@@ -195,42 +195,8 @@ bool CanvasItem::action(const QString &id, const QVariant &input) {
 }
 
 QVariantList CanvasItem::sidebarPins() const {
-    QSettings prefs;
-    const auto defaults=object(canvas_tools()).value("default_shortcuts").toArray();
-    const auto read=[&](const char *key){
-        return QJsonDocument::fromJson(prefs.value(QString::fromLatin1(key)).toByteArray());
-    };
-    const auto saved=read("ui/sidebarPins");
-    if(saved.isArray())return saved.array().toVariantList();
-    const auto legacy=read("ui/pins");
-    if(!legacy.isArray())return defaults.toVariantList();
-
-    // The former Qt rail always replaced the construction family with
-    // a representative after Erase. Materialize that visible order
-    // once; future pin edits, including removing Geometry, are ordinary.
-    const QString preferred="phenix.geometry.construct.line";
-    const QString eraser="phenix.ink.eraser";
-    QSet<QString> guides;
-    QString representative;
-    for(const auto &entry:m_tools){
-        const auto tool=entry.toMap();
-        if(!tool.value("gesture").toBool() ||
-           tool.value("group").toMap().value("mode").toString()!=QStringLiteral("construct") ||
-           !tool.value("surfaces").toStringList().contains("canvas.surface.sidebar"))continue;
-        const auto id=tool.value("id").toString();
-        guides.insert(id);
-        if(representative.isEmpty()||id==preferred)representative=id;
-    }
-    auto pins=legacy.array().toVariantList();
-    if(!representative.isEmpty()){
-        pins.erase(std::remove_if(pins.begin(),pins.end(),[&](const QVariant &pin){
-            return guides.contains(pin.toString());
-        }),pins.end());
-        const auto at=pins.indexOf(eraser);
-        pins.insert(at<0?pins.size():at+1,representative);
-    }
-    saveSidebarPins(pins);
-    return pins;
+    const auto saved=QJsonDocument::fromJson(QSettings().value("ui/sidebarPins").toByteArray());
+    return (saved.isArray()?saved.array():object(canvas_tools()).value("default_shortcuts").toArray()).toVariantList();
 }
 
 void CanvasItem::setPaletteDrawingDefaults(const QVariantMap &values) {

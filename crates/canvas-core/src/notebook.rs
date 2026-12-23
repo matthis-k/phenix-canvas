@@ -100,6 +100,9 @@ pub struct PagePaper {
     pattern: PaperPattern,
     spacing: [f64; 2],
     snap: PaperSnap,
+    /// Lines or dots in a color of their own. Without one they follow the paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ink: Option<[u8; 3]>,
 }
 
 impl Default for PagePaper {
@@ -114,7 +117,16 @@ impl PagePaper {
             pattern: grid.pattern,
             spacing: grid.spacing(),
             snap: grid.pattern.available_snap(snap),
+            ink: None,
         }
+    }
+
+    pub fn with_ink(self, ink: Option<[u8; 3]>) -> Self {
+        Self { ink, ..self }
+    }
+
+    pub fn ink(self) -> Option<[u8; 3]> {
+        self.ink
     }
 
     pub fn grid(self) -> PaperGrid {
@@ -130,6 +142,9 @@ impl PagePaper {
 pub struct PageLayout {
     pub size: PageSize,
     pub paper: PagePaper,
+    /// Left out when turning pages and exporting. Its content is untouched.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl PageLayout {
@@ -148,7 +163,7 @@ impl PageLayout {
 
     fn validate(self) -> Result<()> {
         self.size.validate()?;
-        if self.paper != PagePaper::new(self.paper.grid(), self.paper.snap) {
+        if self.paper != PagePaper::new(self.paper.grid(), self.paper.snap).with_ink(self.paper.ink) {
             return Err("invalid paper pattern, spacing or snap".into());
         }
         Ok(())
@@ -245,9 +260,12 @@ impl Notebook {
     /// Creates a new notebook without overwriting an existing file.
     pub fn create(path: impl AsRef<Path>, layout: PageLayout) -> Result<Self> {
         layout.validate()?;
-        let notebook = Self {
-            path: path.as_ref().to_owned(), editor: None,
-        };
+        Self::create_with(path.as_ref(), |tx| insert_page(tx, PageId::FIRST, layout, &Document::default()))
+    }
+
+    /// `fill` has to insert at least the first page.
+    fn create_with(path: &Path, fill: impl FnOnce(&Transaction<'_>) -> Result<()>) -> Result<Self> {
+        let notebook = Self { path: path.to_owned(), editor: None };
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -255,7 +273,7 @@ impl Notebook {
         let result = notebook.write(|tx| {
             tx.execute_batch("CREATE TABLE document (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, payload BLOB NOT NULL);")?;
             init_schema(tx)?;
-            insert_page(tx, PageId::FIRST, layout, &Document::default())?;
+            fill(tx)?;
             tx.execute("INSERT INTO notebook (id,active) VALUES (1,1)", [])?;
             tx.execute("INSERT INTO document VALUES (1,?1,X'7B7D')", [FORMAT])?;
             Ok(())
@@ -265,6 +283,20 @@ impl Notebook {
             return Err(error);
         }
         Ok(notebook)
+    }
+
+    /// Write these pages, in this order, to a new notebook file.
+    pub fn copy_pages_to(&self, pages: &[PageId], path: impl AsRef<Path>) -> Result<Self> {
+        if pages.is_empty() {
+            return Err("no pages to copy".into());
+        }
+        Self::create_with(path.as_ref(), |tx| {
+            for (index, id) in pages.iter().enumerate() {
+                let page = self.load_page(*id)?;
+                insert_page(tx, checked_id(index as i64 + 1)?, page.info.layout, &page.document)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn catalog(&self) -> Result<PageCatalog> {
@@ -419,16 +451,17 @@ impl Notebook {
         })
     }
 
-    /// Insert all staged pages after the active page, preserving their
+    /// Insert all staged pages before a page, or at the end, preserving their
     /// order, layouts and page-local assets. Select the first imported page.
     /// No source page ever becomes globally addressed by its original ID.
     pub fn insert_staged_pages(
         &self,
         expected: PageId,
         outgoing: Option<&Document>,
+        before: Option<PageId>,
         source: &Notebook,
     ) -> Result<Page> {
-        self.insert_staged_pages_prepared(expected, outgoing, source, Ok)
+        self.insert_staged_pages_prepared(expected, outgoing, before, source, Ok)
     }
 
     /// Run fallible destination preparation before committing the notebook mutation.
@@ -436,6 +469,7 @@ impl Notebook {
         &self,
         expected: PageId,
         outgoing: Option<&Document>,
+        before: Option<PageId>,
         source: &Notebook,
         prepare: impl FnOnce(Page) -> Result<T>,
     ) -> Result<T> {
@@ -452,8 +486,8 @@ impl Notebook {
             if incoming.len() > MAX_PAGES - order.len() {
                 return Err("notebook page count exceeds limit".into());
             }
-            let at = order.iter().position(|id| *id == expected).ok_or("anchor page is missing")? + 1;
-            let mut last: i64 = tx.query_row("SELECT MAX(id) FROM notebook_page", [], |row| row.get(0))?;
+            let at = place_before(&order, before)?;
+            let mut last = last_page_id(tx)?;
             let mut first = None;
             let mut new_ids = Vec::with_capacity(incoming.len());
             for info in incoming {
@@ -496,28 +530,83 @@ impl Notebook {
         self.write(|tx| {
             prepare_page_insert(tx, expected, outgoing)?;
             let page = read_page(tx, FORMAT, source)?;
-            prepare(insert_and_select_page(tx, Some(source), page.info.layout, page.document)?)
+            let layout = PageLayout { hidden: false, ..page.info.layout };
+            prepare(insert_and_select_page(tx, Some(source), layout, page.document)?)
         })
     }
 
-    /// Move source to the target's current position and keep the active page.
-    /// A downward move inserts after target; an upward move inserts before it.
-    pub fn move_page(&self, expected: PageId, source: PageId, target: PageId) -> Result<()> {
+    /// Move pages before another one, or to the end. They keep their order
+    /// among each other, and the active page stays active.
+    pub fn move_pages(&self, expected: PageId, pages: &[PageId], before: Option<PageId>) -> Result<()> {
         self.write(|tx| {
             let version = require_active(tx, expected)?;
-            let mut order = if version < FORMAT { vec![PageId::FIRST] } else { page_order(tx)? };
-            let from = order.iter().position(|id| *id == source).ok_or("source page is missing")?;
-            let to = order.iter().position(|id| *id == target).ok_or("target page is missing")?;
-            if from != to {
-                order.remove(from);
-                order.insert(to, source);
-                store_page_order(tx, &order)?;
+            let order = if version < FORMAT { vec![PageId::FIRST] } else { page_order(tx)? };
+            if pages.iter().any(|id| !order.contains(id)) {
+                return Err("source page is missing".into());
+            }
+            let (moved, mut next): (Vec<_>, Vec<_>) = order.iter().partition(|id| pages.contains(id));
+            let at = match before {
+                // The first page after the anchor that does not move itself.
+                Some(anchor) if pages.contains(&anchor) => {
+                    let from = place_before(&order, Some(anchor))?;
+                    let stays = order[from..].iter().find(|id| !pages.contains(id)).copied();
+                    place_before(&next, stays)?
+                }
+                anchor => place_before(&next, anchor)?,
+            };
+            next.splice(at..at, moved);
+            if next != order {
+                store_page_order(tx, &next)?;
             }
             Ok(())
         })
     }
 
-    pub fn set_active_layout(&self, expected: PageId, layout: PageLayout) -> Result<()> {
+    /// Remove pages with everything on them. One page has to stay. If the active
+    /// page goes, the page after it (or else before it) becomes active.
+    /// `outgoing` holds unsaved edits of an active page that stays.
+    pub fn remove_pages_prepared<T>(
+        &self,
+        expected: PageId,
+        outgoing: Option<&Document>,
+        pages: &[PageId],
+        prepare: impl FnOnce(Page) -> Result<T>,
+    ) -> Result<T> {
+        self.write(|tx| {
+            let stays = !pages.contains(&expected);
+            prepare_page_insert(tx, expected, outgoing.filter(|_| stays))?;
+            let order = page_order(tx)?;
+            if pages.iter().any(|id| !order.contains(id)) {
+                return Err("page is missing".into());
+            }
+            let at = place_before(&order, Some(expected))?;
+            let kept = |id: &&PageId| !pages.contains(id);
+            let active = *order[at..].iter().find(kept)
+                .or_else(|| order[..at].iter().rev().find(kept))
+                .ok_or("a notebook needs a page")?;
+            set_active(tx, active)?;
+            // An ID is never given out again: titles, views and links on this
+            // device still know it.
+            let last = last_page_id(tx)?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS notebook_last_page (id INTEGER PRIMARY KEY CHECK(id=1), page INTEGER NOT NULL);")?;
+            tx.execute("INSERT INTO notebook_last_page VALUES (1,?1) ON CONFLICT(id) DO UPDATE SET page=excluded.page", [last])?;
+            let ordered = has_page_order(tx)?;
+            for id in pages {
+                if ordered {
+                    tx.execute("DELETE FROM notebook_page_order WHERE page=?1", [id.0])?;
+                }
+                tx.execute("DELETE FROM notebook_asset WHERE page=?1", [id.0])?;
+                tx.execute("DELETE FROM notebook_page WHERE id=?1", [id.0])?;
+            }
+            prepare(read_page(tx, FORMAT, active)?)
+        })
+    }
+
+    pub fn remove_pages(&self, expected: PageId, outgoing: Option<&Document>, pages: &[PageId]) -> Result<Page> {
+        self.remove_pages_prepared(expected, outgoing, pages, Ok)
+    }
+
+    pub fn set_layout(&self, expected: PageId, id: PageId, layout: PageLayout) -> Result<()> {
         let encoded = encode_layout(layout)?;
         self.write(|tx| {
             let version = require_active(tx, expected)?;
@@ -527,7 +616,7 @@ impl Notebook {
             promote(tx, version)?;
             let changed = tx.execute(
                 "UPDATE notebook_page SET layout=?1 WHERE id=?2",
-                params![encoded, expected.0],
+                params![encoded, id.0],
             )?;
             if changed != 1 {
                 return Err("notebook page is missing".into());
@@ -677,6 +766,26 @@ fn page_order(db: &Connection) -> Result<Vec<PageId>> {
     Ok(order)
 }
 
+fn place_before(order: &[PageId], before: Option<PageId>) -> Result<usize> {
+    match before {
+        Some(anchor) => order.iter().position(|id| *id == anchor).ok_or_else(|| "anchor page is missing".into()),
+        None => Ok(order.len()),
+    }
+}
+
+/// The highest page ID ever used, including removed pages.
+fn last_page_id(db: &Connection) -> Result<i64> {
+    let highest: i64 = db.query_row("SELECT MAX(id) FROM notebook_page", [], |row| row.get(0))?;
+    let recorded: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='notebook_last_page')",
+        [], |row| row.get(0),
+    )?;
+    if !recorded {
+        return Ok(highest);
+    }
+    Ok(highest.max(db.query_row("SELECT page FROM notebook_last_page WHERE id=1", [], |row| row.get(0))?))
+}
+
 fn store_page_order(db: &Connection, order: &[PageId]) -> Result<()> {
     // Separate optional metadata: old-format SQL and foreign keys still use
     // stable page IDs. Pages not yet in this table sort last by ascending ID.
@@ -709,13 +818,11 @@ fn prepare_page_insert(tx: &Transaction<'_>, expected: PageId, outgoing: Option<
 fn insert_and_select_page(
     tx: &Transaction<'_>, after: Option<PageId>, layout: PageLayout, document: Document,
 ) -> Result<Page> {
-    let (last, count): (i64, usize) = tx.query_row(
-        "SELECT MAX(id), COUNT(*) FROM notebook_page", [], |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let count: usize = tx.query_row("SELECT COUNT(*) FROM notebook_page", [], |row| row.get(0))?;
     if count >= MAX_PAGES {
         return Err("notebook page count exceeds limit".into());
     }
-    let id = checked_id(last.checked_add(1).ok_or("notebook page IDs exhausted")?)?;
+    let id = checked_id(last_page_id(tx)?.checked_add(1).ok_or("notebook page IDs exhausted")?)?;
     if let Some(anchor) = after {
         let mut order = page_order(tx)?;
         let position = order.iter().position(|id| *id == anchor).ok_or("anchor page is missing")? + 1;

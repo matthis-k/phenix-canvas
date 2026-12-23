@@ -36,6 +36,7 @@ fn layout(size: PageSize, pattern: PaperPattern, snap: PaperSnap) -> PageLayout 
     PageLayout {
         size,
         paper: PagePaper::new(PaperGrid::from_pattern(pattern, 24., 48.).unwrap(), snap),
+        hidden: false,
     }
 }
 
@@ -201,7 +202,7 @@ fn mixed_pages_keep_order_layout_content_assets_and_active_page() {
         PaperPattern::Hex,
         PaperSnap::Both,
     );
-    reopened.set_active_layout(third, custom).unwrap();
+    reopened.set_layout(third, third, custom).unwrap();
     assert_eq!(
         Notebook::open(case.file())
             .unwrap()
@@ -323,9 +324,9 @@ fn initialized_page_assets_and_duplicate_survive_reordering() {
     let inserted = book.insert_page_after(copy, None, Some(first), PageLayout::default(), Document::default()).unwrap().info.id;
     let ids = |book: &Notebook| book.catalog().unwrap().pages.into_iter().map(|p| p.id).collect::<Vec<_>>();
     assert_eq!(ids(&book), [first, inserted, second, copy]);
-    assert!(book.move_page(copy, first, second).is_err(), "stale active ID must fail");
-    book.move_page(inserted, copy, first).unwrap();
-    book.move_page(inserted, copy, second).unwrap();
+    assert!(book.move_pages(copy, &[first], None).is_err(), "stale active ID must fail");
+    book.move_pages(inserted, &[copy], Some(first)).unwrap();
+    book.move_pages(inserted, &[copy], None).unwrap();
     let tail = book.append_page(inserted, None, a4).unwrap().info.id;
     let reopened = Notebook::open(case.file()).unwrap();
     assert_eq!(reopened.catalog().unwrap().active, tail);
@@ -371,17 +372,17 @@ fn staged_insert_keeps_order_and_assets_and_rolls_back_on_late_failure() {
         PageLayout { size, ..PageLayout::default() }, artwork("import two", 52)).unwrap().info.id;
     let db = Connection::open(source_case.file()).unwrap();
     db.execute("UPDATE notebook_page SET payload=X'00' WHERE id=?1", [staged_last.get()]).unwrap();
-    assert!(target.insert_staged_pages(PageId::FIRST, Some(&outgoing), &source).is_err());
+    assert!(target.insert_staged_pages(PageId::FIRST, Some(&outgoing), Some(last_id), &source).is_err());
     let after_error = target.catalog().unwrap();
     assert_eq!(after_error.active, PageId::FIRST);
     assert_eq!(after_error.pages.len(), 2);
     assert_eq!(target.active_page().unwrap().document.asset(2).unwrap().bytes.as_ref(), &[11]);
-    assert!(target.insert_staged_pages(last_id, Some(&outgoing), &source).is_err());
+    assert!(target.insert_staged_pages(last_id, Some(&outgoing), None, &source).is_err());
 
     let db = Connection::open(source_case.file()).unwrap();
     db.execute("UPDATE notebook_page SET payload=?1 WHERE id=?2",
         rusqlite::params![serde_json::to_vec(&artwork("import two", 52)).unwrap(), staged_last.get()]).unwrap();
-    let imported = target.insert_staged_pages(PageId::FIRST, Some(&outgoing), &source).unwrap();
+    let imported = target.insert_staged_pages(PageId::FIRST, Some(&outgoing), Some(last_id), &source).unwrap();
     let catalog = target.catalog().unwrap();
     assert_eq!(catalog.active, imported.info.id);
     assert_eq!(catalog.pages.iter().map(|p| p.id.get()).collect::<Vec<_>>(), vec![1,3,4,2]);
@@ -500,4 +501,54 @@ fn resources_are_notebook_wide_portable_and_separate_from_pages() -> Result<()> 
     assert_eq!(entries[1].name, "Plan.pdf");
     assert_eq!(restored.resource_bytes(first)?, b"example document");
     Ok(())
+}
+
+#[test]
+fn several_pages_move_together_and_keep_their_order() {
+    let case = Case::new();
+    let book = Notebook::create(case.file(), PageLayout::default()).unwrap();
+    let mut ids = vec![PageId::FIRST];
+    for _ in 0..4 {
+        ids.push(book.append_page(*ids.last().unwrap(), None, PageLayout::default()).unwrap().info.id);
+    }
+    let active = ids[4];
+    let order = || book.catalog().unwrap().pages.iter().map(|page| page.id.get()).collect::<Vec<_>>();
+    book.move_pages(active, &[ids[3], ids[1]], Some(ids[0])).unwrap();
+    assert_eq!(order(), [2, 4, 1, 3, 5]);
+    // An anchor that moves itself stands for the next page that stays.
+    book.move_pages(active, &[ids[1], ids[0]], Some(ids[0])).unwrap();
+    assert_eq!(order(), [4, 2, 1, 3, 5]);
+    book.move_pages(active, &[ids[3]], None).unwrap();
+    assert_eq!(order(), [2, 1, 3, 5, 4]);
+    assert_eq!(book.catalog().unwrap().active, active);
+    assert!(book.move_pages(active, &[PageId::new(9).unwrap()], None).is_err());
+}
+
+#[test]
+fn removed_pages_come_back_from_their_copy_and_ids_are_not_reused() {
+    let case = Case::new();
+    let trash = Case::new();
+    let book = Notebook::create(case.file(), PageLayout::default()).unwrap();
+    let ruled = PageLayout { hidden: true, ..layout(PageSize::iso_a(5, false).unwrap(), PaperPattern::Ruled, PaperSnap::Off) };
+    let ruled = PageLayout { paper: ruled.paper.with_ink(Some([200, 40, 60])), ..ruled };
+    let first = PageId::FIRST;
+    let second = book.append_page_with_document(first, Some(&artwork("one", 1)), ruled, artwork("two", 2)).unwrap().info.id;
+    let third = book.append_page_with_document(second, None, PageLayout::default(), artwork("three", 3)).unwrap().info.id;
+
+    let copy = book.copy_pages_to(&[third, second], trash.file()).unwrap();
+    assert_eq!(copy.catalog().unwrap().pages.len(), 2);
+    // Unsaved edits of a page that goes are not worth an error.
+    let next = book.remove_pages(third, Some(&artwork("lost", 4)), &[third, second]).unwrap();
+    assert_eq!(next.info.id, first);
+    assert_eq!(next.document, artwork("one", 1));
+    assert!(book.remove_pages(first, None, &[first]).is_err(), "one page stays");
+    assert!(book.remove_pages(first, None, &[second]).is_err());
+
+    let unsaved = artwork("one, edited", 5);
+    let back = book.insert_staged_pages(first, Some(&unsaved), Some(first), &copy).unwrap();
+    assert_eq!(back.document, artwork("three", 3));
+    let pages = Notebook::open(case.file()).unwrap().catalog().unwrap().pages;
+    assert_eq!(pages.iter().map(|page| page.id.get()).collect::<Vec<_>>(), [4, 5, 1]);
+    assert_eq!(pages[1].layout, ruled);
+    assert_eq!(book.load_page(first).unwrap().document, unsaved);
 }
